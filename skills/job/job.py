@@ -777,7 +777,7 @@ def other_prs(cwd, mine, pr):
             prs = json.loads(r.stdout)
             # 이 브랜치 위에 쌓인 PR(base 가 이 브랜치)도 이 커밋을 담지만, 쌓은 쪽은 그 PR 이다
             others = [p["html_url"] for p in prs if p["head"]["ref"] not in mine and p["html_url"] != pr
-                      and (p.get("base") or {}).get("ref") not in mine]
+                      and (p.get("base") or {}).get("ref") not in mine - base_names(cwd)]
         except (ValueError, TypeError, KeyError) as e:
             return base, found, "gh api 의 답을 읽지 못했다(%s)" % type(e).__name__
         if others:
@@ -792,8 +792,13 @@ def stacked(cwd, mine, pr):
         print("다른 PR 위에 쌓은 브랜치인지 판정 못 함(%s). 막지 않는다" % unknown, file=sys.stderr)
     if not found:
         return None
-    return ("base 위로 옮겨야 한다: %s..HEAD 에 이 작업이 아닌 PR 의 커밋이 있다(%s). 그 PR 이 squash 로 병합되면 이 PR 이 "
-            "base 와 충돌한다" % (base, ", ".join("%s %s" % (short(sha), url) for sha, url in found)), base)
+    urls = {}
+    for sha, url in found:
+        urls.setdefault(url, []).append(short(sha))
+    return ("base 위로 옮겨야 한다: %s..HEAD 에 이 작업이 아닌 PR 의 커밋이 있다(%s). 그 PR 이 squash 로 병합되면 "
+            "(이미 병합됐어도) 이 PR 이 base 와 충돌한다"
+            % (base, ", ".join("%s 의 커밋 %d개: %s" % (url, len(s), " ".join(s[:3]) + (" …" if len(s) > 3 else ""))
+                               for url, s in urls.items())), base)
 
 
 def file_lines(files):

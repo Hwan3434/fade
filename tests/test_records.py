@@ -9,6 +9,9 @@ from unittest import mock
 
 from helpers import GATE, PERMISSION, ROOT, commit_and_switch, fake_gh, git_repo, hook, job, mistakes
 
+sys.path.insert(0, os.path.join(ROOT, "skills", "job"))
+import job as job_py  # noqa: E402  레포 자리를 알리는 함수를 바꿔 끼우는 단위 테스트가 쓴다
+
 
 def git_dir(cwd):
     return subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=cwd, capture_output=True,
@@ -218,8 +221,6 @@ class OrdinaryRepoTest(Base):
     레포 자리를 알리는 두 함수를 바꿔 끼워 본다."""
 
     def test_보통_레포는_기본_실수_기록에_쓴다(self):
-        sys.path.insert(0, os.path.join(ROOT, "skills", "job"))
-        import job as job_py
         ordinary = "/Users/someone/workspace/app"
         saved = {k: os.environ.get(k) for k in ("FADE_MISTAKES", "FADE_TRY_REPO", "HOME")}
         self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
@@ -235,15 +236,13 @@ class OrdinaryRepoTest(Base):
         self.assertEqual([m["what"] for m in mistakes(self.default_log())], ["지적"])
 
     def test_top_dir_이나_main_checkout_이_git_폴더_안이면_건너뛴다(self):
-        sys.path.insert(0, os.path.join(ROOT, "skills", "job"))
-        import job as job_py
         env = {k: v for k, v in os.environ.items() if k not in ("FADE_MISTAKES", "FADE_TRY_REPO")}
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(job_py, "under_temp", lambda path: False):
-            for top, main in (("/w/app/.git/worktrees/x/try", "/w/app"), ("/w/app", "/w/app/.git/try"),
-                              ("/w/app", "/w/app")):
+            for top, main, skips in (("/w/app/.git/worktrees/x/try", "/w/app", True), ("/w/app", "/w/app/.git/try", True),
+                                     ("/w/app", "/w/app", False), ("/w/app.git/x", "/w/app.git/x", False)):
                 with mock.patch.object(job_py, "main_checkout", lambda cwd: main), \
                         mock.patch.object(job_py, "top_dir", lambda cwd: top):
-                    self.assertEqual(job_py.skips_default(self.cwd), "/.git/" in top + main, (top, main))
+                    self.assertEqual(job_py.skips_default(self.cwd), skips, (top, main))
 
 
 class SlipKeyTest(Base):

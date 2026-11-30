@@ -32,11 +32,20 @@ def is_job_py(node):
 
 
 def direct_python_calls(source):
-    """파이썬을 부르는 목록([sys.executable, <경로>, ...])의 둘째 원소가 job.py 가 아닌 줄 번호들. 목록은 호출 인자든
-    변수에 담은 것이든 다 본다. 글자를 짜는 % 의 튜플이나 글자 비교는 부르는 것이 아니라 보지 않는다."""
-    return sorted(node.lineno for node in ast.walk(ast.parse(source))
-                  if isinstance(node, ast.List) and node.elts and is_python(node.elts[0])
-                  and not (len(node.elts) > 1 and is_job_py(node.elts[1])))
+    """파이썬을 부르는 인자 목록([sys.executable, <경로>, ...])에서 옵션(-I 따위) 다음 경로가 job.py 가 아닌 줄 번호들.
+    목록은 호출 인자든 변수에 담은 것이든 다 보고, 튜플은 호출의 인자로 바로 넘긴 것만 본다. 글자를 짜는 % 의 튜플이나
+    글자 비교는 부르는 것이 아니라 보지 않는다."""
+    tree = ast.parse(source)
+    seqs = [n for n in ast.walk(tree) if isinstance(n, ast.List)]
+    seqs += [a for n in ast.walk(tree) if isinstance(n, ast.Call) for a in n.args if isinstance(a, ast.Tuple)]
+    found = []
+    for seq in seqs:
+        if not seq.elts or not is_python(seq.elts[0]):
+            continue
+        rest = [e for e in seq.elts[1:] if not (isinstance(e, ast.Constant) and str(e.value).startswith("-"))]
+        if not (rest and is_job_py(rest[0])):
+            found.append(seq.lineno)
+    return sorted(found)
 
 
 def read(rel):
@@ -64,19 +73,23 @@ class DirectHookCallTest(unittest.TestCase):
            "    argv = [sys.executable, GATE]\n"
            "    return subprocess.run(argv)\n"
            "def shell():\n"
-           "    return subprocess.run(['python3', os.path.join(ROOT, 'hooks', 'merge_gate.py')])\n")
+           "    return subprocess.run(['python3', os.path.join(ROOT, 'hooks', 'merge_gate.py')])\n"
+           "def tup(path):\n"
+           "    return subprocess.run((sys.executable, path))\n")
     GOOD = ("import subprocess, sys\n"
             "from helpers import JOB, ROOT\n"
             "def a():\n"
             "    return subprocess.run([sys.executable, JOB, 'show'])\n"
             "def b():\n"
             "    return subprocess.run([sys.executable, os.path.join(ROOT, 'skills', 'job', 'job.py'), 'mark'])\n"
+            "def d():\n"
+            "    return subprocess.run([sys.executable, '-I', JOB, 'show'])\n"
             "def c(hooks):\n"
             "    assert 'python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/merge_gate.py\"' in hooks\n"
             "    return '\"%s\" \"%s\"' % (sys.executable, 'hook.py')\n")
 
     def test_파이썬을_job_py_가_아닌_것에_부르는_곳을_모두_찾는다(self):
-        self.assertEqual(direct_python_calls(self.BAD), [4, 6, 9])
+        self.assertEqual(direct_python_calls(self.BAD), [4, 6, 9, 11])
 
     def test_job_py_를_부르는_곳과_글자로만_다루는_곳은_걸리지_않는다(self):
         self.assertEqual(direct_python_calls(self.GOOD), [])

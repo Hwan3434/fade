@@ -22,10 +22,11 @@ def git(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
 
 
-def pulls(ref, number, state="open"):
-    """`gh api repos/o/r/commits/<sha>/pulls` 의 답(그 커밋이 든 PR 목록)."""
-    return 0, json.dumps([{"head": {"ref": ref}, "html_url": "https://github.com/o/r/pull/%d" % number,
-                           "state": state}]), ""
+def pulls(ref, number, state="open", merged_at=None):
+    """`gh api repos/o/r/commits/<sha>/pulls` 의 답(그 커밋이 든 PR 목록). 병합된 PR 은 state 가 closed 이고
+    merged_at 에 시각이 있다."""
+    return 0, json.dumps([{"head": {"ref": ref}, "base": {"ref": "main"}, "state": state, "merged_at": merged_at,
+                           "html_url": "https://github.com/o/r/pull/%d" % number}]), ""
 
 
 class Base(unittest.TestCase):
@@ -100,13 +101,13 @@ class StartTest(Base):
         self.assertNotIn("멈춤", job(self.cwd, "show", env=env).stdout.split("\n")[0])
 
     def test_닫히거나_병합된_다른_PR_도_다른_PR_이다(self):
-        for state in ("closed", "merged"):
-            with self.subTest(state=state):
+        for merged_at in (None, "2026-11-01T00:00:00Z"):
+            with self.subTest(merged_at=merged_at):
                 git(self.cwd, "switch", "-q", "main")
                 for b in ("feat/a", "feat/b"):
                     subprocess.run(["git", "branch", "-q", "-D", b], cwd=self.cwd, capture_output=True)
                 a = self.stack()
-                r = job(self.cwd, "start", "B", env=self.env({a: pulls("feat/a", 1, state)}))
+                r = job(self.cwd, "start", "B", env=self.env({a: pulls("feat/a", 1, "closed", merged_at)}))
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn(STACKED, r.stderr)
 
@@ -165,6 +166,26 @@ class CheckTest(Base):
         self.fill(env)
         r = job(self.cwd, "check", env=env)
         self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_base_브랜치에서_시작해도_base_로_가는_다른_PR_을_잡는다(self):
+        # 지금 브랜치가 main 이면, base 가 main 인 PR 을 「이 브랜치 위에 쌓인 PR」로 빼서는 안 된다
+        git(self.cwd, "update-ref", "refs/remotes/origin/main", "HEAD")
+        git(self.cwd, "switch", "-q", "-c", "feat/a")
+        commit_file(self.cwd, "a.txt", "a\n", "A 작업")
+        a = git(self.cwd, "rev-parse", "HEAD")
+        git(self.cwd, "switch", "-q", "main")
+        git(self.cwd, "merge", "-q", "--ff-only", "feat/a")
+        r = job(self.cwd, "start", "B", env=self.env({a: pulls("feat/a", 1)}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(STACKED, r.stderr)
+
+    def test_PR_하나의_커밋이_여럿이어도_주소는_한_번만_적는다(self):
+        a = self.stack()
+        commit_file(self.cwd, "a2.txt", "a\n", "A 작업 2")
+        a2 = git(self.cwd, "rev-parse", "HEAD")
+        r = job(self.cwd, "start", "B", env=self.env({a: pulls("feat/a", 1), a2: pulls("feat/a", 1)}))
+        self.assertEqual(r.stderr.count("https://github.com/o/r/pull/1"), 1, r.stderr)
+        self.assertIn("커밋 2개", r.stderr)
 
     def test_head_ref_가_달라도_기록한_PR_주소와_같으면_이_작업의_PR_이다(self):
         b = self.own()
