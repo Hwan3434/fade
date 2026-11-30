@@ -12,11 +12,14 @@
 실수 기록은 작업과 레포를 넘어 모이는 한 파일(~/.claude/fade/mistakes.jsonl, 환경 변수 FADE_MISTAKES 로 바꾼다)이다.
 써 보기로 띄운 세션에는 FADE_TRY_REPO 에 써 볼 레포를 준다. 그 세션의 job.py 는 그 레포 밖의 작업 기록을 건드리지 않고,
 FADE_MISTAKES 를 정하지 않았으면 기본 실수 기록에도 쓰지 않는다.
-stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 줄씩 붙는다. 레포가 OS 임시 폴더 아래에 있으면(테스트, 써 보기)
-FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 이 작업에서 붙인 줄의 빈 pr 칸을 채운다.
+stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 줄씩 붙는다. 레포가 OS 임시 폴더 아래나 다른 레포의 .git 안에
+있으면(테스트, 써 보기) FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 이 작업에서 붙인 줄의 빈 pr 칸을 채운다.
 
   job.py start   <제목> [--pr-only] [--unattended]
                                          작업을 시작한다. PR 까지만이면 --pr-only, 계획서가 「사용자: 없음」이면 --unattended
+                                         origin/<base>..HEAD 에 이 작업이 아닌 PR 의 커밋이 있으면(다른 작업 브랜치 위에 땄다)
+                                         시작하지 않는다(check 와 같은 검사). base 는 origin/HEAD, 없으면 origin/main,
+                                         origin/master 다. fetch 하지 않는다. 판정하지 못하면(원격 없음, gh 실패) 알림 한 줄만 낸다
                                          옵션은 다른 인자의 앞뒤 어디에 써도 읽는다(--paths 는 뒤의 인자를 모두 경로로 받으니 맨 끝에 쓴다). 모르는 옵션(-- 로 시작하고 띄어쓰기가 없는 인자)은
                                          어느 명령에서든 받지 않는다. -- 로 시작하는 한 단어를 제목, 요약, 이유 같은 값으로 넣으려면
                                          그 앞에 -- 를 따로 둔다. 그 뒤의 인자는 모두 값이다 (job.py stop -- --x)
@@ -74,7 +77,8 @@ FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 
   job.py ask     <질문>                  사용자에게 물은 것을 남긴다. 답을 적기 전까지 show 의 상태 줄 바로 아래에 번호째 나온다.
                                          보고에는 첫 줄인 기록 주소 다음에 번호째 다시 적는다
   job.py answered <번호> <답>            사용자에게 받은 답을 적는다
-  job.py stop    <이유>                  해결하지 못했거나 사용자 결정이 필요해 멈춘다. 병합을 막고 실수 기록에 남긴다
+  job.py stop    <이유>                  해결하지 못했거나 사용자 결정이 필요해 멈춘다. 병합을 막고 실수 기록에 남긴다.
+                                         start 가 거부해 기록이 없으면 멈춘 기록을 새로 만든다. base 위로 다시 딴 뒤의 start 가 그것을 덮는다
   job.py resume  <누가 무엇을 근거로 풀었나>
                                          사람(또는 사람이 맡긴 리드)이 멈춘 이유를 확인한 뒤 멈춤을 푼다. 멈춘 이유와 푼 근거가
                                          기록에 남는다. dispatch 워커와, 그 워크트리에서 start 를 친 것이 분명한 사람 없는 작업의 세션은
@@ -98,7 +102,9 @@ FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 
   job.py mark    <줄 번호> key|handled <값>
                                          실수 기록 한 줄의 key(같은 실수끼리 묶는 이름)나 처리를 적는다. git 레포 밖에서도 돈다
   job.py pr      <PR 주소>
-  job.py check                           병합 조건을 본다. 빠진 것을 모두 찍고, 있으면 종료 코드 1
+  job.py check                           병합 조건을 본다. 빠진 것을 모두 찍고, 있으면 종료 코드 1. 병합 조건에 더해,
+                                         start 와 같이 다른 PR 의 커밋이 섞였는지 본다(병합 훅은 이것을 보지 않는다).
+                                         이 작업의 PR 은 head 브랜치가 지금 브랜치나 앞 이름이거나 주소가 기록한 PR 인 것이다
   job.py merged  <병합 커밋> [<base CI 결과>]
   job.py show [--full] [--save]          기록. 첫 줄은 상태다. 기본은 완료 기준마다 한 줄(이름, 종료 코드, 커밋)이다.
                                          --full 이면 명령 전문, 파일 경로, 로그 내용도 붙인다. PR 의 기록 댓글에는 --full 을 단다.
@@ -555,16 +561,23 @@ def main_checkout(cwd):
     return os.path.dirname(common) if r.returncode == 0 and os.path.basename(common) == ".git" else common
 
 
+def throwaway(cwd):
+    """써 보기나 테스트로 만든 버릴 레포인가: OS 임시 폴더 아래이거나, 다른 레포의 git 폴더 안이다.
+    써 보기 레포를 `$(git rev-parse --absolute-git-dir)/try-x` 에 만들어 진짜 실수 기록에 쌓인 일이 있다."""
+    inside = lambda path: (os.sep + ".git" + os.sep) in os.path.realpath(path) + os.sep
+    return under_temp(main_checkout(cwd)) or inside(top_dir(cwd)) or inside(main_checkout(cwd))
+
+
 def skips_default(cwd):
-    """임시 폴더의 레포(테스트, 써 보기)나 써 보기 세션(FADE_TRY_REPO)에서 FADE_MISTAKES 를 정하지 않았으면 기본 실수
+    """버릴 레포(throwaway)나 써 보기 세션(FADE_TRY_REPO)에서 FADE_MISTAKES 를 정하지 않았으면 기본 실수
     기록에 손대지 않는다. 붙이기(add_mistake)와 채우기(fill_pr)가 이것을 본다. mark 는 전역 기록을 고치는 명령이라
-    git 레포 안에서 부를 때만 임시 폴더를 본다."""
-    return not os.environ.get("FADE_MISTAKES") and bool(os.environ.get("FADE_TRY_REPO") or under_temp(main_checkout(cwd)))
+    git 레포 안에서 부를 때만 버릴 레포인지 본다."""
+    return not os.environ.get("FADE_MISTAKES") and bool(os.environ.get("FADE_TRY_REPO") or throwaway(cwd))
 
 
 def add_mistake(cwd, state, source, what, key=""):
     """실수 기록에 한 줄을 붙인다. 파일과 폴더가 없으면 만든다. 쓴 파일의 경로를 돌려준다.
-    임시 폴더의 레포에서 FADE_MISTAKES 를 정하지 않았으면 쓰지 않고 None 을 돌려준다. 훅도 이 함수로 쓴다."""
+    임시 폴더나 다른 레포의 .git 안의 레포에서 FADE_MISTAKES 를 정하지 않았으면 쓰지 않고 None 을 돌려준다. 훅도 이 함수로 쓴다."""
     repo = main_checkout(cwd)
     if skips_default(cwd):
         return None
@@ -629,10 +642,11 @@ def fill_lines(lines, pr, repo, names, since):
 def mark(args):
     if len(args) < 3 or args[1] not in ("key", "handled"):
         sys.exit("job.py mark <줄 번호> key|handled <값>")
-    # 고치는 것은 전역 기록이라, 임시 폴더 판정은 git 레포 안에서 부를 때만 한다(hardener 는 레포 밖에서도 부른다)
+    # 고치는 것은 전역 기록이라, 버릴 레포 판정은 git 레포 안에서 부를 때만 한다(hardener 는 레포 밖에서도 부른다)
     if not os.environ.get("FADE_MISTAKES") and (os.environ.get("FADE_TRY_REPO") or
-                                                (git_dir(os.getcwd()) and under_temp(main_checkout(os.getcwd())))):
-        sys.exit("써 보기 세션이나 임시 폴더의 레포에서는 FADE_MISTAKES 를 정하지 않으면 기본 실수 기록을 고치지 않는다")
+                                                (git_dir(os.getcwd()) and throwaway(os.getcwd()))):
+        sys.exit("써 보기 세션이나 임시 폴더, 다른 레포의 .git 안의 레포에서는 FADE_MISTAKES 를 정하지 않으면 "
+                 "기본 실수 기록을 고치지 않는다")
     path = mistakes_path()
     if not os.path.exists(path):
         sys.exit("실수 기록에 없는 줄이다: %s (0줄)" % args[0])
@@ -715,6 +729,76 @@ def missing(state, cwd):
             out.append("사람이 볼 것 %d: %s. 푼 커밋(%s) 뒤로 바뀌어 낡았다. 마지막 커밋(%s)에서 다시 확인하고 푼다"
                        % (n, h, at(d), s))
     return out
+
+
+GITHUB = re.compile(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$")
+
+
+def origin_base(cwd):
+    """비교할 원격 base: origin/HEAD 가 가리키는 브랜치, 없으면 origin/main, 없으면 origin/master. fetch 하지 않는다."""
+    r = subprocess.run(["git", "rev-parse", "--abbrev-ref", "refs/remotes/origin/HEAD"], cwd=cwd, capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout.strip().startswith("origin/"):
+        return r.stdout.strip()
+    for ref in ("origin/main", "origin/master"):
+        if subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/remotes/" + ref], cwd=cwd,
+                          capture_output=True).returncode == 0:
+            return ref
+    return None
+
+
+def other_prs(cwd, mine, pr):
+    """origin/<base>..HEAD 의 커밋 가운데 이 작업이 아닌 PR 에 든 것. (base, [(커밋, PR 주소)], 판정 못 한 이유) 를 돌려준다.
+    이 작업의 PR 은 head.ref 가 mine(지금 브랜치와 앞 이름들)에 들거나 주소가 pr 과 같은 것이다. base.ref 가 mine 에 드는
+    PR 은 이 브랜치 위에 쌓인 것이라 치지 않는다. 닫혔거나 병합된 PR 도 다른 PR 이다. 아직 push 하지 않은 커밋은 GitHub 이 422 로 답하니 PR 이 없는 커밋이다."""
+    url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=cwd, capture_output=True, text=True)
+    if url.returncode != 0:
+        return None, [], "원격 origin 이 없다"
+    repo = GITHUB.search(url.stdout.strip())
+    if not repo:
+        return None, [], "origin 이 GitHub 레포가 아니다: " + url.stdout.strip()
+    base = origin_base(cwd)
+    if not base:
+        return None, [], "origin/HEAD, origin/main, origin/master 가 모두 없다"
+    shas = subprocess.run(["git", "rev-list", base + "..HEAD"], cwd=cwd, capture_output=True, text=True)
+    if shas.returncode != 0:
+        return base, [], "git rev-list %s..HEAD 실패: %s" % (base, shas.stderr.strip())
+    found = []
+    for sha in shas.stdout.split():
+        try:
+            r = subprocess.run(["gh", "api", "repos/%s/%s/commits/%s/pulls" % (repo.group(1), repo.group(2), sha)],
+                               cwd=cwd, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return base, found, "gh 를 부르지 못했다(%s)" % type(e).__name__
+        if r.returncode != 0:
+            if "HTTP 422" in r.stderr:
+                continue
+            return base, found, "gh api 실패: " + (r.stderr.strip().split("\n") or [""])[-1]
+        try:
+            prs = json.loads(r.stdout)
+            # 이 브랜치 위에 쌓인 PR(base 가 이 브랜치)도 이 커밋을 담지만, 쌓은 쪽은 그 PR 이다
+            others = [p["html_url"] for p in prs if p["head"]["ref"] not in mine and p["html_url"] != pr
+                      and (p.get("base") or {}).get("ref") not in mine - base_names(cwd)]
+        except (ValueError, TypeError, KeyError) as e:
+            return base, found, "gh api 의 답을 읽지 못했다(%s)" % type(e).__name__
+        if others:
+            found.append((sha, others[0]))
+    return base, found, None
+
+
+def stacked(cwd, mine, pr):
+    """다른 PR 위에 쌓은 브랜치면 막는 글을 돌려준다. 판정하지 못하면 stderr 에 알림 한 줄만 남기고 막지 않는다."""
+    base, found, unknown = other_prs(cwd, mine, pr)
+    if unknown:
+        print("다른 PR 위에 쌓은 브랜치인지 판정 못 함(%s). 막지 않는다" % unknown, file=sys.stderr)
+    if not found:
+        return None
+    urls = {}
+    for sha, url in found:
+        urls.setdefault(url, []).append(short(sha))
+    return ("base 위로 옮겨야 한다: %s..HEAD 에 이 작업이 아닌 PR 의 커밋이 있다(%s). 그 PR 이 squash 로 병합되면 "
+            "(이미 병합됐어도) 이 PR 이 base 와 충돌한다"
+            % (base, ", ".join("%s 의 커밋 %d개: %s" % (url, len(s), " ".join(s[:3]) + (" …" if len(s) > 3 else ""))
+                               for url, s in urls.items())), base)
 
 
 def file_lines(files):
@@ -1213,7 +1297,14 @@ def need_files(cwd, paths):
     return [os.path.abspath(p) for p in paths]
 
 
-NOT_WRITTEN = "임시 폴더의 레포라 실수 기록에 쓰지 않았다(FADE_MISTAKES 를 정하면 쓴다)"
+NOT_WRITTEN = "임시 폴더나 다른 레포의 .git 안에 있는 레포라 실수 기록에 쓰지 않았다(FADE_MISTAKES 를 정하면 쓴다)"
+
+
+def new_state(cwd, title, options):
+    return {"title": title, "scope": "pr" if "--pr-only" in options else "merge", "started": time.time(),
+            "branch": branch(cwd), "unattended": "--unattended" in options,
+            "red": None, "green": None, "no_test": None, "evidence": [], "tried": [], "try_na": None,
+            "human": [], "questions": [], "review": None, "door": None, "stopped": None, "pr": None, "merged": None}
 
 
 def main(argv):
@@ -1245,19 +1336,23 @@ def main(argv):
         hold(cwd)  # 다시 읽기, 고치기, 저장 사이에 다른 job.py 가 끼지 못하게 한다(오래 도는 명령 동안은 run 이 놓는다)
     state = load(cwd)
     if cmd == "start":
-        if state and not state["merged"] and state.get("branch") == branch(cwd):
+        # 시작을 거부당하고 stop 으로만 만든 기록(unstarted)은, base 위로 다시 딴 뒤의 start 가 덮는다
+        if state and not state["merged"] and not state.get("unstarted") and state.get("branch") == branch(cwd):
             sys.exit("이 브랜치에는 이미 시작한 작업이 있다: " + state["title"])
         if len(args) != 1 or not args[0].strip():
             sys.exit("작업 제목은 하나다\n" + usage("start"))
-        state = {"title": args[0], "scope": "pr" if "--pr-only" in options else "merge", "started": time.time(),
-                 "branch": branch(cwd), "unattended": "--unattended" in options,
-                 "red": None, "green": None, "no_test": None, "evidence": [], "tried": [], "try_na": None,
-                 "human": [], "questions": [], "review": None, "door": None, "stopped": None, "pr": None, "merged": None}
+        stack = stacked(cwd, {branch(cwd)}, None)
+        if stack:
+            sys.exit("%s\n시작하지 않았다. %s 에서 브랜치를 다시 따라. 사람 없는 작업이면 `job.py stop \"<이유>\"` 으로 "
+                     "남기고 끝내라" % stack)
+        state = new_state(cwd, args[0], options)
         save(cwd, state)
         print("작업을 시작했다: 「%s」 (범위: %s%s)" % (brief(args[0]), "PR 까지" if state["scope"] == "pr" else "병합까지",
                                                    ", 사람 없음" if state["unattended"] else ""))
         print("기록 전체는 `job.py show`, 병합 조건에서 빠진 것은 `job.py check` 로 본다")
         return
+    if state is None and cmd == "stop":  # start 가 거부한 작업도 멈춤을 남겨 병합을 막고 보고하게 한다
+        state = dict(new_state(cwd, "(시작하지 못한 작업)", ()), unstarted=True)
     if state is None:
         sys.exit("작업 기록이 없다. job.py start 부터 한다")
     need = {"scope": 1, "red": 1, "no-test": 1, "evidence": 2, "log": 2, "tried": 1, "try-na": 1, "human": 1,
@@ -1507,6 +1602,9 @@ def main(argv):
         return
     elif cmd == "check":
         left = missing(state, cwd)
+        stack = stacked(cwd, {branch(cwd), *state.get("branches", [])}, state["pr"])
+        if stack:
+            left.append("%s. %s 에서 브랜치를 다시 따고 이 작업의 커밋만 옮긴다" % stack)
         print("\n".join("- " + m for m in left) if left else "병합 조건을 모두 채웠다")
         sys.exit(1 if left else 0)
     else:

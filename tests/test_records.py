@@ -5,8 +5,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from helpers import GATE, PERMISSION, ROOT, commit_and_switch, fake_gh, git_repo, hook, job, mistakes
+
+sys.path.insert(0, os.path.join(ROOT, "skills", "job"))
+import job as job_py  # noqa: E402  레포 자리를 알리는 함수를 바꿔 끼우는 단위 테스트가 쓴다
 
 
 def git_dir(cwd):
@@ -162,19 +166,83 @@ class TempRepoTest(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(os.path.exists(self.default_log()))
 
-    def test_임시_폴더_밖의_레포는_기본_실수_기록에_쓴다(self):
+    def in_git_dir(self):
+        """이 체크아웃의 git 폴더 안(임시 폴더 밖)에 만든 레포. PR 42 의 써 보기 레포가 이 자리에 있었다."""
         common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=ROOT,
                                 capture_output=True, text=True).stdout.strip()
-        if any(os.path.realpath(common).startswith(os.path.realpath(t) + os.sep)
-               for t in (tempfile.gettempdir(), "/tmp")):
-            self.skipTest("이 체크아웃이 임시 폴더 아래에 있다")
-        outside = tempfile.TemporaryDirectory(dir=common)  # 이 체크아웃의 git 폴더는 임시 폴더가 아니다
-        self.addCleanup(outside.cleanup)
-        subprocess.run(["git", "init", "-q", outside.name], check=True)
-        commit_and_switch(outside.name, "feat/x")
-        job(outside.name, "start", "작업")
-        self.assertEqual(job(outside.name, "slip", "user", "k", "지적", env=self.no_log_env()).returncode, 0)
+        inside = tempfile.TemporaryDirectory(dir=common)
+        self.addCleanup(inside.cleanup)
+        subprocess.run(["git", "init", "-q", inside.name], check=True)
+        commit_and_switch(inside.name, "feat/x")
+        job(inside.name, "start", "작업")
+        return inside.name
+
+    def test_다른_레포의_git_폴더_안_레포는_기본_실수_기록에_쓰지_않는다(self):
+        inside = self.in_git_dir()
+        r = job(inside, "slip", "user", "k", "지적", env=self.no_log_env())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(".git 안", r.stdout)
+        self.assertIn("임시 폴더", r.stdout)
+        self.assertEqual(job(inside, "stop", "멈춤", env=self.no_log_env()).returncode, 0)
+        self.assertFalse(os.path.exists(self.default_log()))
+
+    def test_다른_레포의_git_폴더_안_레포에서는_훅도_쓰지_않고_막기는_한다(self):
+        inside = self.in_git_dir()
+        env = self.no_log_env()
+        bin_ = tempfile.TemporaryDirectory()
+        self.addCleanup(bin_.cleanup)
+        env["PATH"] = fake_gh(bin_.name, 0) + os.pathsep + env["PATH"]
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": inside,
+                   "tool_input": {"command": "gh pr merge 3 --squash"}}
+        gate = json.loads(hook(GATE, json.dumps(payload), env=env).stdout)["hookSpecificOutput"]
+        self.assertEqual(gate["permissionDecision"], "deny")
+        self.assertFalse(os.path.exists(self.default_log()))
+
+    def test_다른_레포의_git_폴더_안_레포에서는_mark_도_기본_실수_기록을_고치지_않는다(self):
+        inside = self.in_git_dir()
+        log = self.default_log()
+        os.makedirs(os.path.dirname(log))
+        with open(log, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"time": "2026-01-01T00:00:00+0000", "what": "x", "key": "", "handled": ""}) + "\n")
+        r = job(inside, "mark", "1", "key", "k", env=self.no_log_env())
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(".git 안", r.stderr)
+        self.assertEqual(mistakes(log)[0]["key"], "")
+
+    def test_FADE_MISTAKES_를_정하면_git_폴더_안_레포도_그_파일에_쓴다(self):
+        inside = self.in_git_dir()
+        path, env = self.own_log()
+        self.assertEqual(job(inside, "slip", "user", "k", "지적", env=env).returncode, 0)
+        self.assertEqual([m["what"] for m in mistakes(path)], ["지적"])
+
+
+class OrdinaryRepoTest(Base):
+    """임시 폴더도 다른 레포의 .git 안도 아닌 보통 레포는 기본 실수 기록에 쓴다. 테스트의 레포는 모두 임시 폴더에 있어,
+    레포 자리를 알리는 두 함수를 바꿔 끼워 본다."""
+
+    def test_보통_레포는_기본_실수_기록에_쓴다(self):
+        ordinary = "/Users/someone/workspace/app"
+        saved = {k: os.environ.get(k) for k in ("FADE_MISTAKES", "FADE_TRY_REPO", "HOME")}
+        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+                                 for k, v in saved.items()])
+        os.environ.pop("FADE_MISTAKES")
+        os.environ.pop("FADE_TRY_REPO", None)
+        os.environ["HOME"] = self.home.name  # 진짜 홈의 실수 기록에 닿지 않게
+        with mock.patch.object(job_py, "under_temp", lambda path: False), \
+                mock.patch.object(job_py, "main_checkout", lambda cwd: ordinary), \
+                mock.patch.object(job_py, "top_dir", lambda cwd: ordinary):
+            self.assertFalse(job_py.skips_default(self.cwd))
+            self.assertEqual(job_py.add_mistake(self.cwd, {}, "user", "지적", "k"), self.default_log())
         self.assertEqual([m["what"] for m in mistakes(self.default_log())], ["지적"])
+
+    def test_top_dir_이나_main_checkout_이_git_폴더_안이면_건너뛴다(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("FADE_MISTAKES", "FADE_TRY_REPO")}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(job_py, "under_temp", lambda path: False):
+            for top, main, skips in (("/w/app/.git/worktrees/x/try", "/w/app", True), ("/w/app", "/w/app/.git/try", True),
+                                     ("/w/app", "/w/app", False), ("/w/app.git/x", "/w/app.git/x", False)):
+                with mock.patch.object(job_py, "main_checkout", lambda cwd: main), \
+                        mock.patch.object(job_py, "top_dir", lambda cwd: top):
+                    self.assertEqual(job_py.skips_default(self.cwd), skips, (top, main))
 
 
 class SlipKeyTest(Base):

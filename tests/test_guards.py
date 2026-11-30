@@ -1,4 +1,5 @@
-"""검사를 지키는 검사: 훅이 죽으면 테스트가 실패하는가, 감싸는 명령의 표가 하나인가, 줄 나누기, 특정 앱 이름, README 언어."""
+"""검사를 지키는 검사: 훅이 죽으면 테스트가 실패하는가, 테스트가 훅을 helpers.hook 밖에서 부르지 않는가, 감싸는 명령의 표가 하나인가, 줄 나누기, 특정 앱 이름, README 언어."""
+import ast
 import glob
 import json
 import os
@@ -15,6 +16,38 @@ job = merge_gate.job
 APP_NAMES = ("데스크톱", "desktop", "code 탭", "claude cli", "cowork", "claude.ai")
 
 
+def is_python(node):
+    """sys.executable, 또는 python 으로 시작하는 글자."""
+    if isinstance(node, ast.Attribute):
+        return node.attr == "executable" and isinstance(node.value, ast.Name) and node.value.id == "sys"
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("python")
+
+
+def is_job_py(node):
+    """job.py 경로: helpers 의 JOB, 또는 끝이 "job.py" 인 os.path.join(...)."""
+    if isinstance(node, ast.Name):
+        return node.id == "JOB"
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "join"
+            and bool(node.args) and isinstance(node.args[-1], ast.Constant) and node.args[-1].value == "job.py")
+
+
+def direct_python_calls(source):
+    """파이썬을 부르는 인자 목록([sys.executable, <경로>, ...])에서 옵션(-I 따위) 다음 경로가 job.py 가 아닌 줄 번호들.
+    목록은 호출 인자든 변수에 담은 것이든 다 보고, 튜플은 호출의 인자로 바로 넘긴 것만 본다. 글자를 짜는 % 의 튜플이나
+    글자 비교는 부르는 것이 아니라 보지 않는다."""
+    tree = ast.parse(source)
+    seqs = [n for n in ast.walk(tree) if isinstance(n, ast.List)]
+    seqs += [a for n in ast.walk(tree) if isinstance(n, ast.Call) for a in n.args if isinstance(a, ast.Tuple)]
+    found = []
+    for seq in seqs:
+        if not seq.elts or not is_python(seq.elts[0]):
+            continue
+        rest = [e for e in seq.elts[1:] if not (isinstance(e, ast.Constant) and str(e.value).startswith("-"))]
+        if not (rest and is_job_py(rest[0])):
+            found.append(seq.lineno)
+    return sorted(found)
+
+
 def read(rel):
     with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
         return f.read()
@@ -25,6 +58,50 @@ class HookHelperTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             hook(GATE, "{깨진")
         self.assertEqual(hook(GATE, "{깨진", crash=True).stdout.strip(), "")
+
+
+class DirectHookCallTest(unittest.TestCase):
+    """훅은 죽어도 종료 코드 0 으로 끝나니, 훅을 직접 부르는 테스트는 훅이 죽어도 통과할 수 있다. helpers.hook 만 그 죽음을
+    잡는다. 훅을 부르는 테스트를 상수 이름으로만 찾다가 경로를 인자로 받는 도우미를 놓친 일이 있어, 상수가 아니라
+    파이썬을 부르는 목록 전부를 본다. helpers.py 밖에서 파이썬으로 부를 수 있는 것은 job.py 뿐이다."""
+
+    BAD = ("import subprocess, sys\n"
+           "from helpers import GATE\n"
+           "def call(path, payload):\n"
+           "    return subprocess.run([sys.executable, path], input=payload, capture_output=True, text=True)\n"
+           "def gate():\n"
+           "    argv = [sys.executable, GATE]\n"
+           "    return subprocess.run(argv)\n"
+           "def shell():\n"
+           "    return subprocess.run(['python3', os.path.join(ROOT, 'hooks', 'merge_gate.py')])\n"
+           "def tup(path):\n"
+           "    return subprocess.run((sys.executable, path))\n")
+    GOOD = ("import subprocess, sys\n"
+            "from helpers import JOB, ROOT\n"
+            "def a():\n"
+            "    return subprocess.run([sys.executable, JOB, 'show'])\n"
+            "def b():\n"
+            "    return subprocess.run([sys.executable, os.path.join(ROOT, 'skills', 'job', 'job.py'), 'mark'])\n"
+            "def d():\n"
+            "    return subprocess.run([sys.executable, '-I', JOB, 'show'])\n"
+            "def c(hooks):\n"
+            "    assert 'python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/merge_gate.py\"' in hooks\n"
+            "    return '\"%s\" \"%s\"' % (sys.executable, 'hook.py')\n")
+
+    def test_파이썬을_job_py_가_아닌_것에_부르는_곳을_모두_찾는다(self):
+        self.assertEqual(direct_python_calls(self.BAD), [4, 6, 9, 11])
+
+    def test_job_py_를_부르는_곳과_글자로만_다루는_곳은_걸리지_않는다(self):
+        self.assertEqual(direct_python_calls(self.GOOD), [])
+
+    def test_helpers_py_밖의_테스트는_파이썬으로_job_py_만_부른다(self):
+        found = []
+        for path in sorted(glob.glob(os.path.join(ROOT, "tests", "*.py"))):
+            if os.path.basename(path) == "helpers.py":
+                continue
+            with open(path, encoding="utf-8") as f:
+                found += ["%s:%d" % (os.path.relpath(path, ROOT), n) for n in direct_python_calls(f.read())]
+        self.assertEqual(found, [], "훅은 helpers.hook 으로 부른다. 훅이 죽으면 테스트가 실패하게 한다")
 
 
 class WrapperTableTest(unittest.TestCase):

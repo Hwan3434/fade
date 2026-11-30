@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -66,19 +67,26 @@ def hook(path, payload, env=None, crash=False):
     return r
 
 
-def fake_gh(dirpath, exit_code, output="", error="", head=None, head_exit=0):
+def fake_gh(dirpath, exit_code=0, output="", error="", head=None, head_exit=0, api=None):
     """PATH 앞에 둘 가짜 gh.
 
     `gh pr checks` 는 exit_code, output, error 로 답한다. `gh pr view` 는 head 가 있으면 그 커밋을 내고
     head_exit 로 끝나며, head 가 없으면 PR 을 못 찾은 오류로 끝난다.
+    `gh api <경로>` 는 api 가 있을 때만 받는다. api 는 커밋 SHA 에서 (종료 코드, stdout, stderr) 로 가는 dict 이고,
+    경로에 든 SHA 가 없으면 빈 목록([])으로 답한다(그 커밋에 PR 이 없다).
     """
     path = os.path.join(dirpath, "gh")
     if head is None:
         view = "printf '%s' 'no pull requests found' >&2\n  exit 1\n"
     else:
         view = "printf '%s\\n' " + repr(head) + "\n  exit " + str(head_exit) + "\n"
+    answers = ""
+    if api is not None:
+        cases = "".join("    *%s*) printf '%%s' %s; printf '%%s' %s >&2; exit %d;;\n"
+                        % (sha, shlex.quote(out), shlex.quote(err), code) for sha, (code, out, err) in api.items())
+        answers = "if [ \"$1\" = api ]; then\n  case \"$2\" in\n" + cases + "  esac\n  printf '[]'\n  exit 0\nfi\n"
     with open(path, "w") as f:
-        f.write("#!/bin/sh\nif [ \"$2\" = view ]; then\n  " + view + "fi\n"
+        f.write("#!/bin/sh\n" + answers + "if [ \"$2\" = view ]; then\n  " + view + "fi\n"
                 "printf '%s' " + repr(output) + "\nprintf '%s' " + repr(error) + " >&2\nexit "
                 + str(exit_code) + "\n")
     os.chmod(path, 0o755)
