@@ -273,6 +273,23 @@ class GateTest(unittest.TestCase):
                     result="\n".join("%6d\t%s" % (i, l) for i, l in enumerate(lines, 1)))
         self.assertIsNone(self.gate())
 
+    def test_빈_문맥_줄이_많은_짧은_조각을_Read_로_다_읽으면_받는다(self):
+        # PR 의 리뷰에서 실제로 났다. Read 는 빈 문맥 줄을 「7\t 」로, 끝 빈 줄을 「24\t」로 낸다. 줄 끝 공백을 먼저 지우고
+        # 번호 머리를 찾으면 이 줄들이 번호 없는 줄로 잡혀, 짧은 출력은 번호 없는 출력으로 취급되고 한 줄도 맞지 않았다
+        subprocess.run(["git", "switch", "-q", "main"], cwd=self.cwd, check=True)
+        commit_file(self.cwd, "b.py", "x = 1\n\n\ny = 2\n\n\nz = 3\n", "빈 줄이 많은 파일")
+        subprocess.run(["git", "switch", "-q", "feat/x"], cwd=self.cwd, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "merge", "-q", "--no-edit",
+                        "main"], cwd=self.cwd, check=True)
+        commit_file(self.cwd, "b.py", "x = 1\n\n\ny = 20\n\n\nz = 3\n", "가운데 한 줄")
+        self.assertEqual(job(self.cwd, "review-files", "main").returncode, 0)
+        with open(self.patch, encoding="utf-8", newline="") as f:
+            lines = f.read().split("\n")
+        self.t.reviewer()
+        self.t.tool("Read", {"file_path": self.patch},
+                    result="\n".join("%d\t%s" % (i, l) for i, l in enumerate(lines, 1)))
+        self.assertIsNone(self.gate())
+
     def test_첫_줄에_wc_출력이_붙은_파일을_Read_로_읽어도_받는다(self):
         # PR 34 리뷰에서 실제로 났다. `wc -l <조각> && cat <조각>` 의 출력이 파일로 빠져 그 파일을 Read 로 읽으니, 1번 줄이
         # wc 출력이고 2번 줄부터 조각이었다. 첫 줄에만 자리를 맞춰 보던 훅이 한 줄도 읽지 않았다고 막았다
