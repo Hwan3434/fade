@@ -6,9 +6,7 @@ import tempfile
 import textwrap
 import unittest
 
-from helpers import ROOT
-
-RUN = os.path.join(ROOT, "tests", "run.py")
+from helpers import RUN
 
 PASS = """
 import unittest

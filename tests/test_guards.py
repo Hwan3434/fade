@@ -24,9 +24,10 @@ def is_python(node):
 
 
 def is_job_py(node):
-    """job.py 경로: helpers 의 JOB, 또는 끝이 "job.py" 인 os.path.join(...)."""
+    """훅이 아닌, 파이썬으로 불러도 되는 스크립트의 경로: helpers 의 JOB(job.py)과 RUN(tests/run.py), 또는 끝이
+    "job.py" 인 os.path.join(...)."""
     if isinstance(node, ast.Name):
-        return node.id == "JOB"
+        return node.id in ("JOB", "RUN")
     return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "join"
             and bool(node.args) and isinstance(node.args[-1], ast.Constant) and node.args[-1].value == "job.py")
 
@@ -34,13 +35,16 @@ def is_job_py(node):
 def direct_python_calls(source):
     """파이썬을 부르는 인자 목록([sys.executable, <경로>, ...])에서 옵션(-I 따위) 다음 경로가 job.py 가 아닌 줄 번호들.
     목록은 호출 인자든 변수에 담은 것이든 다 보고, 튜플은 호출의 인자로 바로 넘긴 것만 본다. 글자를 짜는 % 의 튜플이나
-    글자 비교는 부르는 것이 아니라 보지 않는다."""
+    글자 비교는 부르는 것이 아니라 보지 않는다. `-m unittest` 는 훅이 아니라 테스트 러너를 부르는 것이라 보지 않는다(tests/run.py)."""
     tree = ast.parse(source)
     seqs = [n for n in ast.walk(tree) if isinstance(n, ast.List)]
     seqs += [a for n in ast.walk(tree) if isinstance(n, ast.Call) for a in n.args if isinstance(a, ast.Tuple)]
     found = []
     for seq in seqs:
         if not seq.elts or not is_python(seq.elts[0]):
+            continue
+        words = [e.value if isinstance(e, ast.Constant) else None for e in seq.elts[1:3]]
+        if words == ["-m", "unittest"]:
             continue
         rest = [e for e in seq.elts[1:] if not (isinstance(e, ast.Constant) and str(e.value).startswith("-"))]
         if not (rest and is_job_py(rest[0])):
@@ -63,7 +67,8 @@ class HookHelperTest(unittest.TestCase):
 class DirectHookCallTest(unittest.TestCase):
     """훅은 죽어도 종료 코드 0 으로 끝나니, 훅을 직접 부르는 테스트는 훅이 죽어도 통과할 수 있다. helpers.hook 만 그 죽음을
     잡는다. 훅을 부르는 테스트를 상수 이름으로만 찾다가 경로를 인자로 받는 도우미를 놓친 일이 있어, 상수가 아니라
-    파이썬을 부르는 목록 전부를 본다. helpers.py 밖에서 파이썬으로 부를 수 있는 것은 job.py 뿐이다."""
+    파이썬을 부르는 목록 전부를 본다. helpers.py 밖에서 파이썬으로 부를 수 있는 것은 job.py, 테스트 실행기
+    tests/run.py, 그것이 모듈마다 부르는 `-m unittest` 뿐이다."""
 
     BAD = ("import subprocess, sys\n"
            "from helpers import GATE\n"
@@ -75,7 +80,9 @@ class DirectHookCallTest(unittest.TestCase):
            "def shell():\n"
            "    return subprocess.run(['python3', os.path.join(ROOT, 'hooks', 'merge_gate.py')])\n"
            "def tup(path):\n"
-           "    return subprocess.run((sys.executable, path))\n")
+           "    return subprocess.run((sys.executable, path))\n"
+           "def module():\n"
+           "    return subprocess.run([sys.executable, '-m', 'merge_gate'])\n")
     GOOD = ("import subprocess, sys\n"
             "from helpers import JOB, ROOT\n"
             "def a():\n"
@@ -84,12 +91,16 @@ class DirectHookCallTest(unittest.TestCase):
             "    return subprocess.run([sys.executable, os.path.join(ROOT, 'skills', 'job', 'job.py'), 'mark'])\n"
             "def d():\n"
             "    return subprocess.run([sys.executable, '-I', JOB, 'show'])\n"
+            "def e(folder):\n"
+            "    return subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', folder])\n"
+            "def f():\n"
+            "    return subprocess.run([sys.executable, RUN, '-j', '1'])\n"
             "def c(hooks):\n"
             "    assert 'python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/merge_gate.py\"' in hooks\n"
             "    return '\"%s\" \"%s\"' % (sys.executable, 'hook.py')\n")
 
     def test_파이썬을_job_py_가_아닌_것에_부르는_곳을_모두_찾는다(self):
-        self.assertEqual(direct_python_calls(self.BAD), [4, 6, 9, 11])
+        self.assertEqual(direct_python_calls(self.BAD), [4, 6, 9, 11, 13])
 
     def test_job_py_를_부르는_곳과_글자로만_다루는_곳은_걸리지_않는다(self):
         self.assertEqual(direct_python_calls(self.GOOD), [])
