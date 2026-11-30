@@ -35,7 +35,7 @@ FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 
                                          명령을 돌려 출력 전체를 파일로 남기고 증거로 붙인다. 출력은 종료 코드가 0 이 아닐 때만
                                          끝 40줄을 찍는다. 전체는 로그 파일에 있다. log 와 red 는 파이프(|, |&)가 든 명령
                                          (뒤 명령의 종료 코드가 남는다), 레포 밖 OS 임시 폴더의 스크립트, 리드만 할 기록
-                                         (human-done, contrasted, hardened, resume)을 부르는 명령을 받지 않는다
+                                         (human-done, contrasted, hardened, resume, attended)을 부르는 명령을 받지 않는다
   job.py tried   <무엇을 어떻게> <파일>... [--paths <경로>...]
                                          직접 써 본 기록과 그 화면·출력 파일
                                          --paths 는 그 증거나 써 보기가 기대는 레포 안의 파일과 폴더다. 적으면 그 경로가
@@ -79,6 +79,17 @@ FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 
                                          사람(또는 사람이 맡긴 리드)이 멈춘 이유를 확인한 뒤 멈춤을 푼다. 멈춘 이유와 푼 근거가
                                          기록에 남는다. dispatch 워커와, 그 워크트리에서 start 를 친 것이 분명한 사람 없는 작업의 세션은
                                          스스로 풀지 못한다(fade 훅 lead_gate 가 막는다)
+  job.py attended <누가 무엇을 근거로 바꿨나>
+                                         사람 없음(--unattended)으로 시작한 작업을, 사람이 자리에 있다고 확인한 뒤 사람 있음으로
+                                         바꾼다. 그 뒤 승인 창은 거부되지 않고 사용자에게 간다. 멈춤은 따로 resume 으로 푼다.
+                                         이미 사람 있음인 작업은 받지 않는다. 리드만 남긴다(fade 훅 lead_gate 가 워커를 막는다)
+  job.py hooks   <레포> <경로>...         워커를 띄우기 전에 리드가 돌린다. 그 레포의 .claude/settings.json,
+                                         .claude/settings.local.json, 사용자 ~/.claude/settings.json 의 PreToolUse 훅과
+                                         permissions.ask·deny 규칙에 경로마다 Edit·Write 입력을 넣어 보고, ask·deny 가 나오는
+                                         경로와 이유를 찍는다. 경로가 폴더면 그 안의 가짜 파일로 넣는다. 켜진 플러그인의
+                                         hooks.json 은 보지 않는다. 종료 코드: 걸리는 것 없음 0, ask·deny 있음 1, 훅 실패
+                                         (0·2 아닌 종료 코드, 시간 초과, 읽을 수 없는 JSON, 돌리지 못하는 훅)나 경로 없음 2.
+                                         job 기록이 없는 폴더(git 레포가 아니어도)에서 돈다
   job.py slip    review|ci|try|user <key> <무엇을 잘못했나>
                                          리뷰에서 고친 막는 지적, CI 실패, 써 보기(tester)가 찾은 버그, 사용자 지적을 실수 기록에
                                          남긴다. key 는 같은 실수끼리 묶는 이름(영문 소문자, 숫자, -)이다. 같은 실수의 key 가
@@ -103,6 +114,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -208,8 +220,8 @@ def run(cwd, command):
     return r.returncode, r.stdout
 
 
-LEAD_COMMANDS = ("human-done", "contrasted", "hardened", "resume")
-LEAD_WORDS = re.compile(r"job\.py\W+(human-done|contrasted|hardened|resume)\b")  # 해석하지 못한 명령에 쓴다
+LEAD_COMMANDS = ("human-done", "contrasted", "hardened", "resume", "attended")
+LEAD_WORDS = re.compile(r"job\.py\W+(human-done|contrasted|hardened|resume|attended)\b")  # 해석하지 못한 명령에 쓴다
 
 
 def unquoted_pipe(command):
@@ -301,7 +313,7 @@ def refused(cwd, command):
     tokens = parsed[1] if parsed else []
     if (any(os.path.basename(t) == "job.py" and nxt in LEAD_COMMANDS for t, nxt in zip(tokens, tokens[1:]))
             if parsed else LEAD_WORDS.search(command)):
-        return ("리드나 사람만 남길 기록(human-done, contrasted, hardened, resume)을 log·red 로 감싸 부르지 않는다. "
+        return ("리드나 사람만 남길 기록(human-done, contrasted, hardened, resume, attended)을 log·red 로 감싸 부르지 않는다. "
                 "사람이 확인한 뒤 사람이나 리드가 직접 부른다")
     if not parsed or under_temp(top_dir(cwd)):
         return None  # 레포 자신이 임시 폴더 아래면(테스트, 써 보기) 그 안의 스크립트를 부른다
@@ -747,6 +759,8 @@ def show(state, cwd, full=False):
             lines.append("- 물은 것: %d. %s → %s" % (q["id"], q["question"], q["answer"]))
     if state.get("unattended"):
         lines.append("- 사람 없음: 승인 창이 뜨면 기다리지 않고 거부된다")
+    for a in state.get("attended", []):
+        lines.append("- 사람 있음으로 바뀜(커밋 %s): %s" % (at(a), a["by"]))
     for r in state.get("resumed", []):
         lines.append("- 멈췄다 풀림(커밋 %s): %s → %s" % (at(r), r["stop"], r["by"]))
     if state.get("stopped"):
@@ -805,6 +819,164 @@ def show(state, cwd, full=False):
     if state["merged"]:
         lines.append("- 병합: " + state["merged"]["commit"] + (" · " + state["merged"]["ci"] if state["merged"]["ci"] else ""))
     return mask("\n".join(lines))
+
+
+# hooks: 워커를 띄우기 전에 그 작업이 대상 레포의 확인 요구(PreToolUse 훅의 ask·deny, permissions.ask·deny)에 걸리는가.
+# 형식은 Claude Code 문서(hooks, permissions)를 따른다.
+HOOK_TIMEOUT = 60  # 훅에 timeout 이 없을 때 기다리는 초. Claude Code 의 기본(600초)보다 짧게 끊고 훅 실패로 알린다
+PROBE = "fade-hooks-probe"  # 경로가 폴더일 때 그 안에 있다고 치는 가짜 파일
+TOOL_NAMES = re.compile(r"[A-Za-z0-9_\- ,|]*")  # matcher 가 이 글자뿐이면 도구 이름 목록이다(정확히 맞춘다)
+RULE = re.compile(r"(\w+)(?:\((.*)\))?$")
+# 규칙이 편집에 걸리는 도구. Edit 규칙은 파일을 고치는 도구 모두에 걸리고, Write(path) 는 경로에 맞추지 않으며,
+# Read deny 는 같은 경로의 편집도 막는다
+RULE_TOOLS = {"ask": ("Edit",), "deny": ("Edit", "Read")}
+
+
+def matcher_hits(matcher, tool):
+    if matcher in (None, "", "*"):
+        return True
+    if TOOL_NAMES.fullmatch(matcher):
+        return tool in [n.strip() for n in re.split(r"[|,]", matcher)]
+    return re.search(matcher, tool) is not None
+
+
+def glob_re(pattern):
+    """gitignore 식 글롭을 정규식으로: ** 는 / 를 넘고, * 와 ? 는 넘지 않는다."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        else:
+            out += {"*": "[^/]*", "?": "[^/]"}.get(pattern[i], re.escape(pattern[i]))
+            i += 1
+    return out
+
+
+def rule_hits(spec, path, repo, base):
+    """규칙의 괄호 안(spec)이 편집할 절대 경로에 맞는가. // 는 절대 경로, ~/ 는 홈, / 는 설정의 기준 폴더(base),
+    그 밖은 레포 아래 어느 깊이에서든이다. 폴더에 맞으면 그 안의 파일에도 맞는다."""
+    if spec is None or spec in ("*", "**"):
+        return True
+    spec = spec.rstrip("/")
+    if spec.startswith("//"):
+        full = spec[1:]
+    elif spec.startswith("~/"):
+        full = os.path.join(os.path.expanduser("~"), spec[2:])
+    elif spec.startswith("/"):
+        full = base + spec
+    else:
+        rel = os.path.relpath(path, repo)
+        spec = spec[2:] if spec.startswith("./") else spec
+        return not rel.startswith("..") and re.fullmatch("(?:.*/)?" + glob_re(spec) + "(?:/.*)?", rel) is not None
+    return re.fullmatch(glob_re(full) + "(?:/.*)?", path) is not None
+
+
+def run_hook(command, timeout, repo, payload):
+    """훅 명령을 돌린 판정: (ask|deny|훅 실패, 이유) 또는 None(통과)."""
+    p = subprocess.Popen(command, shell=True, cwd=repo, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, start_new_session=True,
+                         env=dict(os.environ, CLAUDE_PROJECT_DIR=repo))
+    try:
+        out, err = p.communicate(json.dumps(payload), timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)  # 셸이 띄운 자식까지 죽여야 파이프가 닫힌다
+        p.communicate()
+        return "훅 실패", "%s초 안에 끝나지 않았다" % timeout
+    if p.returncode == 2:
+        return "deny", err.strip() or "종료 코드 2"
+    if p.returncode != 0:
+        return "훅 실패", "종료 코드 %d %s" % (p.returncode, err.strip()[-300:])
+    if not out.strip().startswith("{"):
+        return None  # 빈 출력이나 JSON 이 아닌 글은 결정이 없다
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return "훅 실패", "읽을 수 없는 JSON: " + out.strip()[:200]
+    decision = (data.get("hookSpecificOutput") or {}).get("permissionDecision")
+    if decision in ("ask", "deny"):
+        return decision, (data["hookSpecificOutput"].get("permissionDecisionReason") or "")
+    if data.get("decision") == "block":  # 옛 형식. 아직 deny 로 받는다
+        return "deny", data.get("reason") or ""
+    return None
+
+
+def hooks_check(args):
+    if len(args) < 2:
+        print("레포와 고칠 경로를 하나 이상 준다\n" + usage("hooks"))
+        sys.exit(2)
+    repo = os.path.abspath(args[0])
+    if not os.path.isdir(repo):
+        print("레포 폴더가 없다: " + repo)
+        sys.exit(2)
+    home = os.path.expanduser("~")
+    sources = [(os.path.join(repo, ".claude", "settings.json"), repo),
+               (os.path.join(repo, ".claude", "settings.local.json"), repo),
+               (os.path.join(home, ".claude", "settings.json"), os.path.join(home, ".claude"))]
+    found, read = {}, []  # (판정, 경로, 출처, 이유) → 도구들
+
+    def note(verdict, shown, tool, where_, why):
+        found.setdefault((verdict, shown, where_, " ".join(why.split())), []).append(tool)
+
+    targets = []
+    for shown in args[1:]:
+        path = os.path.normpath(os.path.join(repo, shown))
+        targets.append((shown, os.path.join(path, PROBE) if os.path.isdir(path) or shown.endswith("/") else path))
+    for file, base in sources:
+        if not os.path.isfile(file):
+            continue
+        read.append(file)
+        try:
+            with open(file, encoding="utf-8") as f:
+                settings = json.load(f)
+        except ValueError as e:
+            note("훅 실패", "-", "-", file, "읽을 수 없는 JSON: %s" % e)
+            continue
+        for kind in ("ask", "deny"):
+            for rule in (settings.get("permissions") or {}).get(kind) or []:
+                m = RULE.match(rule.strip())
+                if not m or m.group(1) not in RULE_TOOLS[kind]:
+                    continue
+                for shown, path in targets:
+                    if rule_hits(m.group(2), path, repo, base):
+                        for tool in ("Edit", "Write"):
+                            note(kind, shown, tool, "%s permissions.%s `%s`" % (file, kind, rule), "")
+        for group in (settings.get("hooks") or {}).get("PreToolUse") or []:
+            for tool in ("Edit", "Write"):
+                try:
+                    hit = matcher_hits(group.get("matcher"), tool)
+                except re.error as e:
+                    note("훅 실패", "-", tool, file, "읽을 수 없는 matcher `%s`: %s" % (group.get("matcher"), e))
+                    continue
+                if not hit:
+                    continue
+                for h in group.get("hooks") or []:
+                    where_ = "%s PreToolUse 훅 `%s`" % (file, h.get("command") or h.get("type"))
+                    for shown, path in targets:
+                        if h.get("type") != "command":
+                            note("훅 실패", shown, tool, where_, "type 이 %s 인 훅은 이 검사가 돌리지 못한다" % h.get("type"))
+                            continue
+                        tool_input = ({"file_path": path, "old_string": "", "new_string": "", "replace_all": False}
+                                      if tool == "Edit" else {"file_path": path, "content": ""})
+                        payload = {"session_id": "fade-hooks-check", "transcript_path": "", "cwd": repo,
+                                   "permission_mode": "default", "hook_event_name": "PreToolUse", "tool_name": tool,
+                                   "tool_input": tool_input, "tool_use_id": "fade-hooks-check"}
+                        verdict = run_hook(h["command"], h.get("timeout") or HOOK_TIMEOUT, repo, payload)
+                        if verdict:
+                            note(verdict[0], shown, tool, where_, verdict[1])
+    print("본 설정: %s. 켜진 플러그인의 hooks.json 은 보지 않았다" % (", ".join(read) or "없음"))
+    for (verdict, shown, where_, why), tools in found.items():
+        print("%s: %s (%s) — %s%s" % (verdict, shown, ", ".join(dict.fromkeys(tools)), where_, ": " + why if why else ""))
+    verdicts = {k[0] for k in found}
+    if "훅 실패" in verdicts:
+        print("결과: 훅 실패 — 판정하지 못한 것이 있다. 워커를 띄우지 않고 사용자에게 알린다")
+        sys.exit(2)
+    if verdicts:
+        print("결과: 걸림 — ask·deny 가 나오는 경로가 있다. 사용자: 없음으로 띄우면 이 자리에서 멈춘다")
+        sys.exit(1)
+    print("결과: 통과 — 걸리는 경로가 없다")
+    sys.exit(0)
 
 
 # bug.patch 를 조각으로 나누는 크기(UTF-8 바이트). Bash 도구가 출력을 통째로 보여 주는 한도(약 30000바이트) 아래다.
@@ -1051,6 +1223,8 @@ def main(argv):
     if cmd == "mark":
         mark(args)
         return
+    if cmd == "hooks":
+        hooks_check(args)
     if not git_dir(cwd):
         sys.exit("git 레포 안에서 돌린다")
     if cmd not in ("show", "check"):
@@ -1073,7 +1247,7 @@ def main(argv):
     if state is None:
         sys.exit("작업 기록이 없다. job.py start 부터 한다")
     need = {"scope": 1, "red": 1, "no-test": 1, "evidence": 2, "log": 2, "tried": 1, "try-na": 1, "human": 1,
-            "human-done": 2, "contrasted": 1, "hardened": 1, "resume": 1,
+            "human-done": 2, "contrasted": 1, "hardened": 1, "resume": 1, "attended": 1,
             "review": 1, "review-files": 1, "door": 2, "ask": 1, "answered": 2, "stop": 1, "slip": 1, "pr": 1, "merged": 1}
     if len(args) < need.get(cmd, 0):
         sys.exit(usage(cmd))
@@ -1277,6 +1451,14 @@ def main(argv):
         state.setdefault("resumed", []).append({"stop": state["stopped"], "by": args[0], "at": time.time(), **where(cwd)})
         said = "멈춤을 풀었다: %s (멈춘 이유: %s)" % (brief(args[0]), brief(state["stopped"]))
         state["stopped"] = None
+    elif cmd == "attended":
+        if not state.get("unattended"):
+            sys.exit("이미 사람 있음인 작업이다")
+        if not args[0].strip():
+            sys.exit("누가 무엇을 근거로 바꿨는지가 비었다\n" + usage("attended"))
+        state["unattended"] = False
+        state.setdefault("attended", []).append({"by": args[0], "at": time.time(), **where(cwd)})
+        said = "사람 있음으로 바꿨다: %s. 이제 승인 창이 사용자에게 간다" % brief(args[0])
     elif cmd == "slip":
         keys = list(dict.fromkeys(r["key"] for r in reversed(mistake_rows()) if r.get("key")))
         if args[0] not in SOURCES or len(args) != 3 or not KEY.fullmatch(args[1]) or not args[2].strip():
