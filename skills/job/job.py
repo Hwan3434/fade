@@ -828,9 +828,14 @@ HOOK_TIMEOUT = 60  # 훅에 timeout 이 없을 때 기다리는 초. Claude Code
 PROBE = "fade-hooks-probe"  # 경로가 폴더일 때 그 안에 있다고 치는 가짜 파일
 TOOL_NAMES = re.compile(r"[A-Za-z0-9_\- ,|]*")  # matcher 가 이 글자뿐이면 도구 이름 목록이다(정확히 맞춘다)
 RULE = re.compile(r"(\w+)(?:\((.*)\))?$")
-# 규칙이 편집에 걸리는 도구. Edit 규칙은 파일을 고치는 도구 모두에 걸리고, Write(path) 는 경로에 맞추지 않으며,
-# Read deny 는 같은 경로의 편집도 막는다
-RULE_TOOLS = {"ask": ("Edit",), "deny": ("Edit", "Read")}
+
+
+def rule_tools(kind, name, spec):
+    """규칙이 걸리는 편집 도구들. Edit 규칙은 파일을 고치는 도구 모두에 걸리고, Read deny 는 같은 경로의 편집도 막는다.
+    Write(path) 는 경로에 맞추지 않지만, 괄호 없는 Write 는 Write 도구 전부다."""
+    if name == "Edit" or (name == "Read" and kind == "deny"):
+        return ("Edit", "Write")
+    return ("Write",) if name == "Write" and spec is None else ()
 
 
 def matcher_hits(matcher, tool):
@@ -903,6 +908,41 @@ def run_hook(command, timeout, repo, payload):
     return None
 
 
+def settings_check(settings, file, base, repo, targets, note):
+    """설정 파일 하나의 permissions.ask·deny 규칙과 PreToolUse 훅을 경로마다 견줘 note 로 적는다."""
+    for kind in ("ask", "deny"):
+        for rule in (settings.get("permissions") or {}).get(kind) or []:
+            m = RULE.match(rule.strip())
+            tools = rule_tools(kind, m.group(1), m.group(2)) if m else ()
+            for shown, path in targets:
+                if tools and rule_hits(m.group(2), path, repo, base):
+                    for tool in tools:
+                        note(kind, shown, tool, "%s permissions.%s `%s`" % (file, kind, rule), "")
+    for group in (settings.get("hooks") or {}).get("PreToolUse") or []:
+        for tool in ("Edit", "Write"):
+            try:
+                hit = matcher_hits(group.get("matcher"), tool)
+            except re.error as e:
+                note("훅 실패", "-", tool, file, "읽을 수 없는 matcher `%s`: %s" % (group.get("matcher"), e))
+                continue
+            if not hit:
+                continue
+            for h in group.get("hooks") or []:
+                where_ = "%s PreToolUse 훅 `%s`" % (file, h.get("command") or h.get("type"))
+                for shown, path in targets:
+                    if h.get("type") != "command":
+                        note("훅 실패", shown, tool, where_, "type 이 %s 인 훅은 이 검사가 돌리지 못한다" % h.get("type"))
+                        continue
+                    tool_input = ({"file_path": path, "old_string": "", "new_string": "", "replace_all": False}
+                                  if tool == "Edit" else {"file_path": path, "content": ""})
+                    payload = {"session_id": "fade-hooks-check", "transcript_path": "", "cwd": repo,
+                               "permission_mode": "default", "hook_event_name": "PreToolUse", "tool_name": tool,
+                               "tool_input": tool_input, "tool_use_id": "fade-hooks-check"}
+                    verdict = run_hook(h["command"], h.get("timeout") or HOOK_TIMEOUT, repo, payload)
+                    if verdict:
+                        note(verdict[0], shown, tool, where_, verdict[1])
+
+
 def hooks_check(args):
     if len(args) < 2:
         print("레포와 고칠 경로를 하나 이상 준다\n" + usage("hooks"))
@@ -930,42 +970,9 @@ def hooks_check(args):
         read.append(file)
         try:
             with open(file, encoding="utf-8") as f:
-                settings = json.load(f)
-        except ValueError as e:
-            note("훅 실패", "-", "-", file, "읽을 수 없는 JSON: %s" % e)
-            continue
-        for kind in ("ask", "deny"):
-            for rule in (settings.get("permissions") or {}).get(kind) or []:
-                m = RULE.match(rule.strip())
-                if not m or m.group(1) not in RULE_TOOLS[kind]:
-                    continue
-                for shown, path in targets:
-                    if rule_hits(m.group(2), path, repo, base):
-                        for tool in ("Edit", "Write"):
-                            note(kind, shown, tool, "%s permissions.%s `%s`" % (file, kind, rule), "")
-        for group in (settings.get("hooks") or {}).get("PreToolUse") or []:
-            for tool in ("Edit", "Write"):
-                try:
-                    hit = matcher_hits(group.get("matcher"), tool)
-                except re.error as e:
-                    note("훅 실패", "-", tool, file, "읽을 수 없는 matcher `%s`: %s" % (group.get("matcher"), e))
-                    continue
-                if not hit:
-                    continue
-                for h in group.get("hooks") or []:
-                    where_ = "%s PreToolUse 훅 `%s`" % (file, h.get("command") or h.get("type"))
-                    for shown, path in targets:
-                        if h.get("type") != "command":
-                            note("훅 실패", shown, tool, where_, "type 이 %s 인 훅은 이 검사가 돌리지 못한다" % h.get("type"))
-                            continue
-                        tool_input = ({"file_path": path, "old_string": "", "new_string": "", "replace_all": False}
-                                      if tool == "Edit" else {"file_path": path, "content": ""})
-                        payload = {"session_id": "fade-hooks-check", "transcript_path": "", "cwd": repo,
-                                   "permission_mode": "default", "hook_event_name": "PreToolUse", "tool_name": tool,
-                                   "tool_input": tool_input, "tool_use_id": "fade-hooks-check"}
-                        verdict = run_hook(h["command"], h.get("timeout") or HOOK_TIMEOUT, repo, payload)
-                        if verdict:
-                            note(verdict[0], shown, tool, where_, verdict[1])
+                settings_check(json.load(f), file, base, repo, targets, note)
+        except Exception as e:  # 예외로 죽으면 종료 코드 1 이 「걸림」과 겹친다. 그 설정을 판정하지 못한 것으로 적는다
+            note("훅 실패", "-", "-", file, "설정을 읽지 못했다(%s: %s)" % (type(e).__name__, e))
     print("본 설정: %s. 켜진 플러그인의 hooks.json 은 보지 않았다" % (", ".join(read) or "없음"))
     for (verdict, shown, where_, why), tools in found.items():
         print("%s: %s (%s) — %s%s" % (verdict, shown, ", ".join(dict.fromkeys(tools)), where_, ": " + why if why else ""))
@@ -1215,6 +1222,8 @@ def main(argv):
     cmd, cwd = argv[1], os.getcwd()
     if cmd not in COMMANDS:
         sys.exit(__doc__)
+    if cmd == "hooks":  # 작업 기록을 건드리지 않고 경로를 그대로 받는다. 거부도 종료 코드 2 로만 끝낸다(1 은 걸림)
+        hooks_check(argv[2:])
     args, options, paths = parse(cmd, argv[2:])
     trial = os.environ.get("FADE_TRY_REPO")
     if trial and cmd != "mark":  # 써 보기로 띄운 세션이 지시에 나온 진짜 워크트리로 cd 해 그 기록을 바꾼 일이 있다
@@ -1224,8 +1233,6 @@ def main(argv):
     if cmd == "mark":
         mark(args)
         return
-    if cmd == "hooks":
-        hooks_check(args)
     if not git_dir(cwd):
         sys.exit("git 레포 안에서 돌린다")
     if cmd not in ("show", "check"):
