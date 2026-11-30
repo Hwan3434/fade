@@ -1161,9 +1161,9 @@ def review_files(cwd, state, base):
               "병합된 뒤의 작업부터 듣는다. 그 변경 자체는 bug.patch 에 든다")
     if emptied:
         print("bug.patch 가 비었다: 바뀐 파일이 모두 읽을 대상이 아니라고 표시돼 있다. 버그 축은 읽을 것이 없으니 "
-              "code-review 를 부르지 않고 그 사실을 리뷰 요약에 적어 남긴다. 명세 리뷰어는 diff.patch 로 본다")
+              "버그 축 리뷰어(`fade:bug-reviewer`)를 띄우지 않고 그 사실을 리뷰 요약에 적어 남긴다. 명세 리뷰어는 diff.patch 로 본다")
     if parts:
-        print("bug.patch 가 %d바이트를 넘어 파일 단위 조각 %d개로도 썼다. 조각마다 code-review 를 부른다(`medium <조각 경로>`):"
+        print("bug.patch 가 %d바이트를 넘어 파일 단위 조각 %d개로도 썼다. 조각마다 `fade:bug-reviewer` 를 띄워 조각 경로를 준다:"
               % (PART_BYTES, len(parts)))
         for p in parts:
             print("  %s: %d줄, %s" % (p["path"], p["lines"], ", ".join(p["files"])))
@@ -1422,7 +1422,7 @@ def main(argv):
                          "--dropped=<수> 로 적고 이유를 요약에 쓴다" % prev["left"])
         # spec_head 는 명세 리뷰어가 마지막으로 본 커밋이다. 다음 review-files 가 그 뒤의 diff 만 준다
         # after 는 이 리뷰의 버그 축을 판정한 세션 기록의 시작이다. 같은 커밋에서 다시 남기면 앞 리뷰의 것을 물려받아,
-        # 리뷰 훅이 앞 리뷰가 본 code-review 로 판정한다
+        # 리뷰 훅이 앞 리뷰가 본 리뷰어 기록으로 판정한다
         # bug_from 은 이 리뷰의 bug.patch 가 시작한 커밋(없으면 base 와의 전체)이다. 같은 커밋에서 다시 만든 bug.patch 가
         # 비지 않고 앞 리뷰가 본 것과 같게 한다
         same = bool(prev) and prev.get("head") == now
