@@ -162,7 +162,6 @@ class GateTest(unittest.TestCase):
         self.t.tool("Bash", {"command": "cat a.py"}, result=text)
         self.denied()
 
-
     def test_앞_리뷰_전에_읽은_것은_다음_리뷰의_증거가_아니다(self):
         self.t.reviewer()
         early = time.time()
@@ -174,6 +173,7 @@ class GateTest(unittest.TestCase):
         self.t._write(self.t.current, {"type": "user", "timestamp": iso(early), "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": "x", "content": self.patch_text()}]}})
         self.assertIn("부른 흔적이 없다", self.denied())
+
     def test_같은_커밋에서_리뷰를_다시_남기면_앞_리뷰가_본_것으로_받는다(self):
         # --dropped 를 빠뜨려 같은 커밋에서 다시 적는 경우. 새 커밋이 없으니 앞 리뷰를 받은 그 읽기로 판정한다
         self.t.reviewer()
@@ -187,7 +187,6 @@ class GateTest(unittest.TestCase):
     def test_review_files_가_버그_축의_patch_를_쓴다(self):
         with open(self.patch, encoding="utf-8") as f:
             self.assertIn("+a = 2", f.read())
-
 
     def test_리뷰어가_도구를_하나도_부르지_않았으면_받지_않는다(self):
         self.t.reviewer()
@@ -213,6 +212,7 @@ class GateTest(unittest.TestCase):
                 reason = self.denied()
                 self.assertIn("a.py: %d-%d" % (n - 9, n), reason)
                 self.assertIn("fade:bug-reviewer", reason)
+
     def test_bug_patch_를_일부만_읽었으면_받지_않는다(self):
         with open(self.patch, "a") as f:
             f.write("".join("+%d\n" % i for i in range(3000)))  # 한 번에 읽는 2000줄을 넘긴다
@@ -367,14 +367,13 @@ class GateTest(unittest.TestCase):
         self.t.tool("Bash", {"command": "cat bug.patch"}, result=self.patch_text())
         self.assertIsNone(self.gate())
 
-
     def test_폴더를_알_수_없는_review_는_세션_폴더의_기록으로_판정한다(self):
         self.assertIn("부른 흔적이 없다", self.denied('cd "$WT" && job.py review 0 "x"'))
+
     def test_다른_파일의_diff_는_치지_않는다(self):
         self.t.reviewer()
         self.t.tool("Bash", {"command": "git diff HEAD~1..HEAD -- other.py"}, result="diff --git a/other.py b/other.py\n+x")
         self.denied()
-
 
     def test_같은_리뷰어_기록이라도_받은_리뷰_앞의_읽기는_치지_않는다(self):
         # 리뷰어를 이어 부르면(SendMessage) 한 기록에 앞뒤 리뷰가 다 든다. 줄의 시각으로 거른다
@@ -465,6 +464,7 @@ class GateTest(unittest.TestCase):
     def test_오류로_끝난_리뷰어_호출은_부른_것이_아니다(self):
         self.t.call(error=True)
         self.assertIn("부른 흔적이 없다", self.denied())
+
     def test_받은_리뷰보다_앞의_읽기는_다음_리뷰의_증거가_아니다(self):
         self.t.reviewer()
         self.read_patch()
@@ -483,20 +483,19 @@ class GateTest(unittest.TestCase):
         commit_file(self.cwd, "a.py", "a = 3\n", "고침")
         self.assertIn("review-files", self.denied())
 
-
     def test_리뷰어를_부르지도_않았으면_막는다(self):
         self.t.tool("Skill", {"skill": "code-review", "args": "medium bug.patch"})  # 다른 리뷰는 치지 않는다
         self.t.tool("Bash", {"command": "cat bug.patch"}, result=self.patch_text())
         reason = self.denied()
         self.assertIn("부른 흔적이 없다", reason)
         self.assertIn("fade:bug-reviewer", reason)
+
     def test_오류로_끝난_명령의_출력도_보인_것이다(self):
         # 종료 코드가 0 이 아닌 Bash 결과도 출력은 모델에 그대로 보인다(cat bug.patch; ls 없는파일)
         self.t.reviewer()
         self.t.tool("Bash", {"command": "cat bug.patch; ls 없는파일"},
                     result=self.patch_text() + "\nls: 없는파일: No such file or directory", error=True)
         self.assertIsNone(self.gate())
-
 
     def test_두_번에_나눈_리뷰어의_합으로_받는다(self):
         lines = self.patch_text().splitlines()
@@ -518,6 +517,7 @@ class GateTest(unittest.TestCase):
         self.assertIn("a.py: 11-15", reason)
         self.assertIn("`fade:bug-reviewer` 로 마저 읽는다", reason)
         self.assertIn("본체", reason)  # 본체가 읽은 것은 치지 않는다는 것을 알린다
+
     def test_조각을_부르지_않았으면_그_조각의_절대_경로와_원인을_알린다(self):
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
         big = "".join("value_%d = %d\n" % (i, i) for i in range(1500))
@@ -536,13 +536,13 @@ class GateTest(unittest.TestCase):
             self.assertIn("`%s`" % os.path.join(os.path.realpath(self.cwd), ".fade-review", "parts", name), reason)
         self.assertIn("띄우지 않은 것으로 보인다", reason)
 
-
     def test_본체가_나머지를_읽은_것은_합에_치지_않는다(self):
         lines = self.patch_text().splitlines()
         self.t.reviewer(shape="cli")
         self.t.tool("Bash", {"command": "head -3"}, result="\n".join(lines[:3]))
         self.t.tool("Bash", {"command": "tail -n +4"}, result="\n".join(lines[3:]), path=self.t.path)  # 본체 기록
         self.denied()
+
     def test_범위가_다른_diff_를_읽었으면_그렇게_알린다(self):
         # 다시 하는 리뷰에서 bug.patch 대신 브랜치 전체 diff 를 읽으면 파일 머리는 같고 index 줄과 hunk 머리가 다르다
         other = []
@@ -588,11 +588,11 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.patch_text(), before)
         self.assertIsNone(self.gate())
 
-
     def test_같은_커밋의_다시_남기기도_앞_리뷰_뒤의_리뷰어가_없으면_받지_않는다(self):
         self.assertEqual(job(self.cwd, "review", "0", "버그 축만").returncode, 0)  # 훅 없이 남긴 리뷰
         time.sleep(0.01)
         self.assertIn("부른 흔적이 없다", self.denied())
+
     def test_job_과_무관한_명령은_해석하지_못해도_조용하다(self):
         for command in ("echo 'oops", "cat <<'END-NOTES'\nit's\nEND-NOTES"):
             payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": self.cwd,
