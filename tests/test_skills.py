@@ -53,6 +53,18 @@ class ModelNameTest(unittest.TestCase):
             self.assertFalse(names_model(line), line)
 
 
+class BugReviewTest(unittest.TestCase):
+    def test_플러그인이_code_review_스킬에_기대지_않는다(self):
+        # 버그 축 리뷰의 지시문과 실행 방식은 fade 가 소유한다. 바깥 스킬의 글이 바뀌면 리뷰 훅이 꺼진다
+        found = ["%s:%d" % (rel, n) for rel in plugin_files() for n, line in enumerate(read(rel).splitlines(), 1)
+                 if "code-review" in line or "code_review" in line]
+        self.assertEqual(found, [])
+
+    def test_job_의_버그_축은_bug_reviewer_를_띄운다(self):
+        review = read("skills/job/stages/review.md")
+        self.assertIn("`fade:bug-reviewer`", review)
+
+
 class CleanupTest(unittest.TestCase):
     def setUp(self):
         self.cleanup = section(read("skills/dispatch/SKILL.md"), "정리")

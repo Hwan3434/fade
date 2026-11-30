@@ -3,6 +3,7 @@ import glob
 import json
 import os
 import re
+import sys
 import unittest
 
 from helpers import AGENTS, ROOT
@@ -35,13 +36,27 @@ class AgentsTest(unittest.TestCase):
         self.assertTrue(body.strip(), name)
         return meta, body
 
-    def test_에이전트는_셋이다(self):
+    def test_에이전트는_넷이다(self):
         self.assertEqual(sorted(os.path.basename(p) for p in glob.glob(os.path.join(AGENTS, "*.md"))),
-                         ["hardener.md", "reviewer.md", "tester.md"])
+                         ["bug-reviewer.md", "hardener.md", "reviewer.md", "tester.md"])
 
     def test_reviewer_는_읽기_도구만_가진다(self):
         meta, _ = self.agent("reviewer")
         self.assertEqual(tool_set(meta["tools"]), {"Read", "Grep", "Glob"})
+
+    def test_bug_reviewer_는_읽기_도구만_가진다(self):
+        meta, _ = self.agent("bug-reviewer")
+        self.assertEqual(tool_set(meta["tools"]), {"Read", "Grep", "Glob"})
+
+    def test_리뷰_훅이_찾는_표식이_bug_reviewer_본문에_있다(self):
+        # 훅은 하위 에이전트 기록의 prompt_snapshot(에이전트 본문)에서 이 표식으로 리뷰어 기록을 찾는다.
+        # frontmatter 의 description 은 다른 에이전트의 에이전트 목록에도 들어가니 표식이 거기 있으면 안 된다
+        sys.path.insert(0, os.path.join(ROOT, "hooks"))
+        import review_gate
+        meta, body = self.agent("bug-reviewer")
+        self.assertIn(review_gate.MARKER, body)
+        self.assertNotIn(review_gate.MARKER, meta["description"])
+        self.assertEqual(review_gate.REVIEWER, "fade:" + meta["name"])
 
     def test_tester_는_편집_도구가_없다(self):
         meta, _ = self.agent("tester")
