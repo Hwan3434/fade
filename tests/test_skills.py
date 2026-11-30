@@ -352,7 +352,8 @@ class DispatchAttendedTest(unittest.TestCase):
         first = self.first_directive()
         self.assertIn("사용자: <있음|없음>", first)
         self.assertNotIn("사용자: 없음", first)
-        self.assertTrue(first.startswith("fade:job 스킬로 아래 계획서를 수행한다"))  # lead_gate 가 이 머리로 워커를 가린다
+        dispatched = re.search(r'^DISPATCHED = "(.*?)"', read("hooks/lead_gate.py"), re.M).group(1)
+        self.assertTrue(first.startswith(dispatched))  # lead_gate 가 이 머리로 워커를 가린다
 
     def test_띄우기_전에_확인_요구_검사를_돌리고_걸리면_띄우지_않고_묻는다(self):
         check = section(self.text, "띄우기 전 확인 요구 검사")

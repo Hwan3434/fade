@@ -121,14 +121,14 @@ class HooksCheckTest(unittest.TestCase):
     def test_훅_자체가_실패하면_종료_코드_2(self):
         cases = {"다른 종료 코드": ("sys.exit(3)\n", {}),
                  "읽을 수 없는 JSON": ("print('{not json')\n", {}),
-                 "시간 초과": ("time.sleep(5)\n", {"timeout": 1})}
+                 "시간 초과": ("time.sleep(30)\n", {"timeout": 1})}
         for name, (body, extra) in cases.items():
             self.hook_settings(".claude/settings.json", self.script(body), **extra)
             started = time.time()
             r = self.check("src/a.py")
             self.assertEqual(r.returncode, 2, name + r.stdout + r.stderr)
             self.assertIn("훅 실패", r.stdout, name)
-            self.assertLess(time.time() - started, 4, name)
+            self.assertLess(time.time() - started, 20, name)  # 훅의 30초를 기다리지 않았다
 
     def test_훅_실패와_ask_가_함께면_2(self):
         self.settings(".claude/settings.json", {"hooks": {"PreToolUse": [
@@ -265,12 +265,12 @@ class AttendedTest(unittest.TestCase):
     def test_사람_있음으로_바꾸면_승인_창을_사용자에게_넘긴다(self):
         job(self.cwd, "start", "작업", "--unattended")
         self.assertIsNotNone(self.ask_permission())
-        r = job(self.cwd, "attended", "이정환이 리드 대화에서 .githooks 편집을 승인하겠다고 했다")
+        r = job(self.cwd, "attended", "사용자가 리드 대화에서 .githooks 편집을 승인하겠다고 했다")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIsNone(self.ask_permission())
         show = job(self.cwd, "show").stdout
         self.assertIn("사람 있음으로 바뀜(커밋 ", show)
-        self.assertIn("이정환이 리드 대화에서 .githooks 편집을 승인하겠다고 했다", show)
+        self.assertIn("사용자가 리드 대화에서 .githooks 편집을 승인하겠다고 했다", show)
         self.assertNotIn("- 사람 없음:", show)
 
     def test_멈춤과_따로다(self):
