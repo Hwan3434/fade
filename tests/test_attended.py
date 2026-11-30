@@ -229,9 +229,15 @@ class HooksCheckTest(unittest.TestCase):
             self.assertEqual(r.returncode, 2, name + r.stdout + r.stderr)
             self.assertIn("훅 실패", r.stdout, name)
 
-    def test_옵션처럼_보이는_경로와_써_보기_세션에서도_검사한다(self):
+    def test_모르는_옵션은_2_로_거부하고_대시_두_개_뒤는_경로다(self):
+        # 모든 명령이 모르는 옵션을 받지 않는다. hooks 는 그 거부도 종료 코드 2 로 끝낸다(1 은 걸림)
         r = self.check("--x")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("모르는 옵션: --x", r.stderr)
+        r = self.check("--", "--x")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_써_보기_세션에서도_검사한다(self):
         env = dict(self.env, FADE_TRY_REPO=self.home)  # 리드 폴더 밖을 가리키는 써 보기 세션
         r = job(self.lead, "hooks", self.repo, "src/a.py", env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
