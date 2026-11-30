@@ -216,6 +216,32 @@ class HooksCheckTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("prompt", r.stdout)
 
+    def test_설정_모양이_어긋나도_훅_실패로_2(self):
+        # 예외로 죽으면 종료 코드 1 이 「걸림」과 겹친다
+        cases = {"command 가 없는 훅": {"hooks": {"PreToolUse": [{"matcher": "", "hooks": [{"type": "command"}]}]}},
+                 "객체가 아닌 설정": [],
+                 "문자열이 아닌 규칙": {"permissions": {"ask": [1]}},
+                 "숫자가 아닌 timeout": {"hooks": {"PreToolUse": [{"matcher": "", "hooks": [
+                     {"type": "command", "command": self.script(""), "timeout": "x"}]}]}}}
+        for name, data in cases.items():
+            self.settings(".claude/settings.json", data)
+            r = self.check("src/a.py")
+            self.assertEqual(r.returncode, 2, name + r.stdout + r.stderr)
+            self.assertIn("훅 실패", r.stdout, name)
+
+    def test_옵션처럼_보이는_경로와_써_보기_세션에서도_검사한다(self):
+        r = self.check("--x")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        env = dict(self.env, FADE_TRY_REPO=self.home)  # 리드 폴더 밖을 가리키는 써 보기 세션
+        r = job(self.lead, "hooks", self.repo, "src/a.py", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_괄호_없는_Write_규칙은_Write_를_건다(self):
+        self.settings(".claude/settings.json", {"permissions": {"ask": ["Write"]}})
+        r = self.check("src/a.py")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("src/a.py (Write)", r.stdout)
+
     def test_리드_폴더가_git_레포가_아니어도_돈다(self):
         self.assertFalse(os.path.isdir(os.path.join(self.lead, ".git")))
         self.assertEqual(self.check("src/a.py").returncode, 0)
