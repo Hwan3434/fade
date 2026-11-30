@@ -516,8 +516,8 @@ class GateTest(unittest.TestCase):
         reason = self.denied()
         rest = [n for n in sorted(os.listdir(os.path.dirname(first))) if n != "01.patch"]
         for name in rest:
-            self.assertIn("`medium %s`" % os.path.join(os.path.realpath(self.cwd), ".fade-review", "parts", name), reason)
-        self.assertIn("부르지 않은 것으로 보인다", reason)
+            self.assertIn("`%s`" % os.path.join(os.path.realpath(self.cwd), ".fade-review", "parts", name), reason)
+        self.assertIn("띄우지 않은 것으로 보인다", reason)
 
 
     def test_본체가_나머지를_읽은_것은_합에_치지_않는다(self):
