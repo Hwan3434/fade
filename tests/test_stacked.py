@@ -155,6 +155,17 @@ class CheckTest(Base):
         self.fill(env)
         self.assertEqual(job(self.cwd, "check", env=env).returncode, 0)
 
+    def test_이_브랜치_위에_다른_PR_이_쌓여도_아래_브랜치의_check_는_통과한다(self):
+        # GitHub 은 default 브랜치에 없는 커밋이면 그 커밋이 든 열린 PR 을 모두 돌려준다. 위에 쌓은 PR 의 base 는 이 브랜치다
+        b = self.own()
+        env = self.env({b: (0, json.dumps([
+            {"head": {"ref": "feat/b"}, "base": {"ref": "main"}, "html_url": "https://github.com/o/r/pull/2"},
+            {"head": {"ref": "feat/c"}, "base": {"ref": "feat/b"}, "html_url": "https://github.com/o/r/pull/3"}]), "")})
+        self.assertEqual(job(self.cwd, "start", "B", env=env).returncode, 0)
+        self.fill(env)
+        r = job(self.cwd, "check", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
     def test_head_ref_가_달라도_기록한_PR_주소와_같으면_이_작업의_PR_이다(self):
         b = self.own()
         job(self.cwd, "start", "B", env=self.env({}))
