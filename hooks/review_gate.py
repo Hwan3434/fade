@@ -89,11 +89,13 @@ def outputs_of(part):
     """도구 출력 하나를 견줄 꼴들. Read 결과처럼 모든 줄에 번호 머리(「12\t」)가 있으면 (번호, 줄) 목록 하나로, 아니면 줄
     목록 하나로 낸다. 번호가 있으면 그 번호로 자리를 잡는다(짧은 출력이 같은 글자의 다른 자리에 맞지 않게)."""
     # Read 는 \n 으로만 줄을 센다. splitlines 는 \x0c, U+2028 에서도 잘라 자리가 어긋난다
-    raw = [line.rstrip() for line in lines_of(result_text(part))]
-    marks = [READ_PREFIX.match(line) for line in raw]
+    # 번호 머리는 줄 끝 공백을 지우기 전에 찾는다. 빈 문맥 줄 「7\t 」을 먼저 지우면 「7」만 남아 번호 없는 줄로 잡힌다
+    whole = lines_of(result_text(part))
+    raw = [line.rstrip() for line in whole]
+    marks = [READ_PREFIX.match(line) for line in whole]
     # 줄 안의 \x0c 같은 글자로 줄이 쪼개지면 번호 없는 줄이 섞인다. 대부분 번호가 있으면 Read 결과로 본다
     if raw and sum(1 for m in marks if m) >= 0.9 * len(raw):
-        return [[(int(m.group(0).strip()), line[m.end():]) for m, line in zip(marks, raw) if m]]
+        return [[(int(m.group(0).strip()), line[m.end():].rstrip()) for m, line in zip(marks, whole) if m]]
     return [raw]
 
 
