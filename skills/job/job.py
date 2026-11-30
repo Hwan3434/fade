@@ -748,8 +748,8 @@ def origin_base(cwd):
 
 def other_prs(cwd, mine, pr):
     """origin/<base>..HEAD 의 커밋 가운데 이 작업이 아닌 PR 에 든 것. (base, [(커밋, PR 주소)], 판정 못 한 이유) 를 돌려준다.
-    이 작업의 PR 은 head.ref 가 mine(지금 브랜치와 앞 이름들)에 들거나 주소가 pr 과 같은 것이다. 닫혔거나 병합된 PR 도
-    다른 PR 이다. 아직 push 하지 않은 커밋은 GitHub 이 422 로 답하니 PR 이 없는 커밋이다."""
+    이 작업의 PR 은 head.ref 가 mine(지금 브랜치와 앞 이름들)에 들거나 주소가 pr 과 같은 것이다. base.ref 가 mine 에 드는
+    PR 은 이 브랜치 위에 쌓인 것이라 치지 않는다. 닫혔거나 병합된 PR 도 다른 PR 이다. 아직 push 하지 않은 커밋은 GitHub 이 422 로 답하니 PR 이 없는 커밋이다."""
     url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=cwd, capture_output=True, text=True)
     if url.returncode != 0:
         return None, [], "원격 origin 이 없다"
@@ -775,7 +775,9 @@ def other_prs(cwd, mine, pr):
             return base, found, "gh api 실패: " + (r.stderr.strip().split("\n") or [""])[-1]
         try:
             prs = json.loads(r.stdout)
-            others = [p["html_url"] for p in prs if p["head"]["ref"] not in mine and p["html_url"] != pr]
+            # 이 브랜치 위에 쌓인 PR(base 가 이 브랜치)도 이 커밋을 담지만, 쌓은 쪽은 그 PR 이다
+            others = [p["html_url"] for p in prs if p["head"]["ref"] not in mine and p["html_url"] != pr
+                      and (p.get("base") or {}).get("ref") not in mine]
         except (ValueError, TypeError, KeyError) as e:
             return base, found, "gh api 의 답을 읽지 못했다(%s)" % type(e).__name__
         if others:
