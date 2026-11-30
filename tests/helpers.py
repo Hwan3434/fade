@@ -1,6 +1,7 @@
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,6 +34,21 @@ def git_repo():
     d = tempfile.TemporaryDirectory()
     subprocess.run(["git", "init", "-q", d.name], check=True)
     return d
+
+
+def copied(src, dir=None):
+    """src 를 새 임시 폴더에 수정 시각까지 그대로 복사한다. 클래스에서 한 번 만든 레포를 테스트마다 새것처럼 쓰려고.
+    job.py 는 기록을 .git 안에, review-files 는 파일의 수정 시각을 기록에 두니 둘 다 함께 옮겨야 한다."""
+    d = tempfile.TemporaryDirectory(dir=dir)
+    shutil.copytree(src, d.name, symlinks=True, dirs_exist_ok=True)
+    return d
+
+
+def must(r):
+    """setUpClass 처럼 self.assertEqual 을 쓸 수 없는 곳에서, 명령이 실패하면 그 오류로 멈춘다."""
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return r
 
 
 def commit_and_switch(cwd, branch):

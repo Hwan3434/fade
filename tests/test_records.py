@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from helpers import GATE, PERMISSION, ROOT, commit_and_switch, fake_gh, git_repo, hook, job, mistakes
+from helpers import GATE, PERMISSION, ROOT, commit_and_switch, copied, fake_gh, git_repo, hook, job, mistakes, must
 
 sys.path.insert(0, os.path.join(ROOT, "skills", "job"))
 import job as job_py  # noqa: E402  레포 자리를 알리는 함수를 바꿔 끼우는 단위 테스트가 쓴다
@@ -28,14 +28,21 @@ def try_file(cwd, name="out.txt"):
 
 
 class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # 레포와 작업 기록을 클래스마다 한 번 만들고 테스트마다 복사해 쓴다. 테스트가 바꿔도 원본은 그대로다
+        origin = git_repo()
+        cls.addClassCleanup(origin.cleanup)
+        cls.origin = origin.name
+        commit_and_switch(cls.origin, "feat/x")
+        must(job(cls.origin, "start", "작업", "--unattended"))
+
     def setUp(self):
-        self.repo = git_repo()
+        self.repo = copied(self.origin)
         self.addCleanup(self.repo.cleanup)
         self.cwd = self.repo.name
-        commit_and_switch(self.cwd, "feat/x")
         self.home = tempfile.TemporaryDirectory()  # 진짜 홈의 실수 기록에 닿지 않게 홈도 바꾼다
         self.addCleanup(self.home.cleanup)
-        self.assertEqual(job(self.cwd, "start", "작업", "--unattended").returncode, 0)
 
     def own_log(self):
         path = os.path.join(self.home.name, "log", "mistakes.jsonl")

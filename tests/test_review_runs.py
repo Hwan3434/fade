@@ -7,7 +7,7 @@ import tempfile
 import time
 import unittest
 
-from helpers import AGENTS, READMES, ROOT, commit_and_switch, commit_file, hook, job
+from helpers import AGENTS, READMES, ROOT, commit_and_switch, commit_file, copied, hook, job, must
 
 REVIEW_GATE = os.path.join(ROOT, "hooks", "review_gate.py")
 REVIEWER = "fade:bug-reviewer"
@@ -92,25 +92,31 @@ class Transcript:
 
 
 class GateTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # 리뷰 훅은 OS 임시 폴더의 레포(써 보기, 테스트)를 판정하지 않는다. 그래서 이 체크아웃의 git 폴더 안에 레포를 둔다.
+        # 레포, 작업 기록, bug.patch 는 한 번 만들고 테스트마다 복사해 쓴다. 테스트가 커밋하고 기록을 바꿔도 원본은 그대로다
+        cls.common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=ROOT,
+                                    capture_output=True, text=True).stdout.strip()
+        origin = tempfile.TemporaryDirectory(dir=cls.common)
+        cls.addClassCleanup(origin.cleanup)
+        cls.origin = origin.name
+        subprocess.run(["git", "init", "-q", "-b", "main", cls.origin], check=True)
+        commit_file(cls.origin, "a.py", "a = 1\n", "처음")
+        commit_and_switch(cls.origin, "feat/x")
+        commit_file(cls.origin, "a.py", "a = 2\n", "구현")
+        must(job(cls.origin, "start", "작업"))
+        time.sleep(0.01)
+        must(job(cls.origin, "review-files", "main"))
+
     def setUp(self):
-        # 리뷰 훅은 OS 임시 폴더의 레포(써 보기, 테스트)를 판정하지 않는다. 그래서 이 체크아웃의 git 폴더 안에 레포를 둔다
-        common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=ROOT,
-                                capture_output=True, text=True).stdout.strip()
-        self.repo = tempfile.TemporaryDirectory(dir=common)
+        self.repo = copied(self.origin, dir=self.common)
         self.addCleanup(self.repo.cleanup)
         self.cwd = self.repo.name
-        subprocess.run(["git", "init", "-q", "-b", "main", self.cwd], check=True)
-        commit_file(self.cwd, "a.py", "a = 1\n", "처음")
-        commit_and_switch(self.cwd, "feat/x")
-        commit_file(self.cwd, "a.py", "a = 2\n", "구현")
         self.logs = tempfile.TemporaryDirectory()
         self.addCleanup(self.logs.cleanup)
         self.t = Transcript(self.logs.name)
         time.sleep(0.01)
-        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
-        time.sleep(0.01)
-        r = job(self.cwd, "review-files", "main")
-        self.assertEqual(r.returncode, 0, r.stderr)
         self.patch = os.path.join(self.cwd, ".fade-review", "bug.patch")
 
     def fresh(self):
@@ -672,16 +678,23 @@ class DropTest(unittest.TestCase):
     """남은 막는 지적 수가 앞 리뷰보다 줄었는데 그 사이 slip 도 새 red 도 없으면 받지 않는다. 오탐이나 결정과 어긋나
     빼는 수는 --dropped=<수> 로 따로 받는다."""
 
+    @classmethod
+    def setUpClass(cls):
+        # 레포와 「막는 지적 둘」 리뷰까지 남긴 기록을 한 번 만들고 테스트마다 복사해 쓴다
+        origin = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(origin.cleanup)
+        cls.origin = origin.name
+        subprocess.run(["git", "init", "-q", cls.origin], check=True)
+        commit_and_switch(cls.origin, "feat/x")
+        must(job(cls.origin, "start", "작업"))
+        must(job(cls.origin, "review", "2", "막는 지적 둘"))
+
     def setUp(self):
-        d = tempfile.TemporaryDirectory()
+        d = copied(self.origin)
         self.addCleanup(d.cleanup)
         self.cwd = d.name
-        subprocess.run(["git", "init", "-q", self.cwd], check=True)
-        commit_and_switch(self.cwd, "feat/x")
         self.log = os.path.join(self.cwd, ".git", "mistakes.jsonl")
         self.env = dict(os.environ, FADE_MISTAKES=self.log)
-        job(self.cwd, "start", "작업")
-        self.assertEqual(job(self.cwd, "review", "2", "막는 지적 둘").returncode, 0)
         time.sleep(0.01)
 
     def review(self, *args):
@@ -737,14 +750,21 @@ class ReviewFilesTest(unittest.TestCase):
     """레포가 .gitattributes 로 읽을 대상이 아니라고 표시한 파일은 리뷰용 diff 에서 빼고, 뺀 이름과 줄 수를 남긴다.
     bug.patch 가 한 번에 읽기 어려운 크기면 파일 단위로 나눈 조각도 쓴다."""
 
+    @classmethod
+    def setUpClass(cls):
+        # 레포와 작업 기록을 한 번 만들고 테스트마다 복사해 쓴다
+        origin = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(origin.cleanup)
+        cls.origin = origin.name
+        subprocess.run(["git", "init", "-q", "-b", "main", cls.origin], check=True)
+        commit_file(cls.origin, "a.py", "a = 1\n", "처음")
+        commit_and_switch(cls.origin, "feat/x")
+        must(job(cls.origin, "start", "작업"))
+
     def setUp(self):
-        d = tempfile.TemporaryDirectory()
+        d = copied(self.origin)
         self.addCleanup(d.cleanup)
         self.cwd = d.name
-        subprocess.run(["git", "init", "-q", "-b", "main", self.cwd], check=True)
-        commit_file(self.cwd, "a.py", "a = 1\n", "처음")
-        commit_and_switch(self.cwd, "feat/x")
-        job(self.cwd, "start", "작업")
 
     def files(self, attributes, branch_attributes=None, **changes):
         """attributes 는 base(main)에 둔 표시, branch_attributes 는 이 브랜치가 더한 표시다."""

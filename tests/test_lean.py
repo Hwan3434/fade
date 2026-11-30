@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import READMES, ROOT, commit_and_switch, commit_file, git_repo, job
+from helpers import READMES, ROOT, commit_and_switch, commit_file, copied, git_repo, job, must
 
 GIT = ["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid"]
 
@@ -16,16 +16,23 @@ def lines(n, word="줄"):
 
 
 class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # 레포와 작업 기록을 클래스마다 한 번 만들고 테스트마다 복사해 쓴다. 테스트가 바꿔도 원본은 그대로다
+        origin = git_repo()
+        cls.addClassCleanup(origin.cleanup)
+        cls.origin = origin.name
+        commit_and_switch(cls.origin, "feat/x")
+        commit_file(cls.origin, "src/a.py", "a = 1\n")
+        commit_file(cls.origin, "src/b.py", "b = 1\n")
+        must(job(cls.origin, "start", "작업"))
+
     def setUp(self):
-        self.repo = git_repo()
+        self.repo = copied(self.origin)
         self.addCleanup(self.repo.cleanup)
         self.cwd = self.repo.name
         self.out = tempfile.TemporaryDirectory()  # 레포 밖의 폴더
         self.addCleanup(self.out.cleanup)
-        commit_and_switch(self.cwd, "feat/x")
-        commit_file(self.cwd, "src/a.py", "a = 1\n")
-        commit_file(self.cwd, "src/b.py", "b = 1\n")
-        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
 
     def shot(self, name="shot.png"):
         # 증거 파일은 tester 가 남기는 자리(git 폴더 안 fade-try/)에 둔다. 레포 밖 임시 폴더의 파일은 받지 않는다
