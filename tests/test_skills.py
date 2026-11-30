@@ -348,5 +348,38 @@ class RepoWayTest(unittest.TestCase):
         self.assertTrue(any("승인 규칙" in c for c in cases), cases)
 
 
+class DispatchAttendedTest(unittest.TestCase):
+    """dispatch 가 사람 확인이 필요한 작업을 「사용자: 없음」으로 띄워 바로 멈추지 않게 한다(이슈 39)."""
+
+    def setUp(self):
+        self.text = read("skills/dispatch/SKILL.md")
+
+    def first_directive(self):
+        body = section(self.text, "2. 워커 띄우기")
+        m = re.search(r"첫 지시문은 아래뿐이다.*?```markdown\n(.*?)```", body, re.S)
+        self.assertIsNotNone(m)
+        return m.group(1)
+
+    def test_첫_지시문의_사용자를_고정하지_않는다(self):
+        first = self.first_directive()
+        self.assertIn("사용자: <있음|없음>", first)
+        self.assertNotIn("사용자: 없음", first)
+        dispatched = re.search(r'^DISPATCHED = "(.*?)"', read("hooks/lead_gate.py"), re.M).group(1)
+        self.assertTrue(first.startswith(dispatched))  # lead_gate 가 이 머리로 워커를 가린다
+
+    def test_띄우기_전에_확인_요구_검사를_돌리고_걸리면_띄우지_않고_묻는다(self):
+        check = section(self.text, "띄우기 전 확인 요구 검사")
+        self.assertIn("job.py hooks <레포> <경로>", check)
+        for word in ("띄우지 않고", "사람 있음으로 띄울지", "범위를 바꿀지", "남아 있겠다고"):
+            self.assertIn(word, check, word)
+        self.assertNotIn("사용자는 워커가 뜨면 자리를 떠나니", self.text)
+
+    def test_멈춘_작업을_사람_있음으로_바꾸면_워커에_알린다(self):
+        for name in ("skills/dispatch/SKILL.md", "skills/job/SKILL.md"):
+            text = read(name)
+            self.assertIn("job.py attended", text, name)
+            self.assertIn("「사용자: 있음으로 바뀌었다」", text, name)
+
+
 if __name__ == "__main__":
     unittest.main()
