@@ -87,7 +87,7 @@ Subagents the skills launch. No model is fixed.
 | `hooks/permission_gate.py` | In work with nobody watching, refuses an approval prompt instead of waiting on it |
 | `hooks/destructive_gate.py` | Blocks a few irreversible commands, such as deleting the home folder or force-pushing to the default branch. **The only hook that applies to every session with fade installed** |
 | `bin/` | The entry point that lets `job.py` be called without a path |
-| `tests/` | Tests for all of the above. Run on every PR |
+| `tests/` | Tests for all of the above. Run on every PR. `python3 tests/run.py` runs each module in its own process, in parallel (`-v` for verbose output) |
 
 - The first four judge only in a worktree that has a `job` record. Where `job` is not used, they do nothing.
 - If a hook crashes, it does not block and hands over to the normal permission flow.
