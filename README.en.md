@@ -72,6 +72,7 @@ Subagents the skills launch. No model is fixed.
 | Agent | What it does |
 |---|---|
 | `reviewer` | Does not trust the implementer's report; checks the plan against the diff. Read-only |
+| `bug-reviewer` | Reads the diff under review to its last line and looks only for correctness bugs. Read-only |
 | `tester` | Uses the result like a user and only reports. Does not fix |
 | `hardener` | Groups the mistakes of finished work and drafts check proposals. Proposes only |
 
@@ -81,7 +82,7 @@ Subagents the skills launch. No model is fixed.
 |---|---|
 | `skills/job/job.py` | The work record. Test failure and pass are recorded only when confirmed by running the command itself. The record lives in the worktree's git folder, so it is never committed |
 | `hooks/merge_gate.py` | Right before a merge, checks that work's record and CI. Blocks if anything is missing |
-| `hooks/review_gate.py` | Right before a review is recorded, checks that the review really read the diff to the end |
+| `hooks/review_gate.py` | Right before a review is recorded, finds the `bug-reviewer` subagent transcript and checks that it really read the diff to the end |
 | `hooks/lead_gate.py` | Keeps a worker from doing the lead's work itself (clearing a human check, the comparison, deleting a merged worktree) |
 | `hooks/permission_gate.py` | In work with nobody watching, refuses an approval prompt instead of waiting on it |
 | `hooks/destructive_gate.py` | Blocks a few irreversible commands, such as deleting the home folder or force-pushing to the default branch. **The only hook that applies to every session with fade installed** |
