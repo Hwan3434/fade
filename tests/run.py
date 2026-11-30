@@ -23,9 +23,10 @@ import time
 def run_module(folder, name, verbose):
     start = time.monotonic()
     r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", folder, "-p", name]
-                       + (["-v"] if verbose else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    ran = re.search(r"^Ran (\d+) tests? in", r.stdout, re.M)
-    return name, r.returncode, int(ran.group(1)) if ran else 0, time.monotonic() - start, r.stdout
+                       + (["-v"] if verbose else []), capture_output=True, text=True)
+    # unittest 는 결과를 stderr 에 쓴다. 테스트가 stdout 에 찍은 같은 꼴의 줄에 속지 않게 stderr 의 마지막 줄을 센다
+    ran = re.findall(r"^Ran (\d+) tests? in", r.stderr, re.M)
+    return name, r.returncode, int(ran[-1]) if ran else 0, time.monotonic() - start, r.stdout + r.stderr
 
 
 def main():
@@ -42,9 +43,10 @@ def main():
     # 큰 모듈이 오래 걸린다. 먼저 띄워 마지막에 혼자 남지 않게 한다
     names.sort(key=lambda n: -os.path.getsize(os.path.join(a.dir, n)))
 
+    workers = max(1, min(a.jobs, len(names)))
     start = time.monotonic()
     results = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, a.jobs)) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         jobs = [pool.submit(run_module, a.dir, n, a.verbose) for n in names]
         for job in concurrent.futures.as_completed(jobs):
             name, code, ran, took, out = job.result()
@@ -59,7 +61,7 @@ def main():
             print("\n" + "=" * 70 + "\n%s 의 출력\n" % name[:-3] + "=" * 70 + "\n" + out, flush=True)
     total = sum(ran for _, _, ran, _ in results)
     print("-" * 70)
-    print("Ran %d tests in %.1fs (모듈 %d개, 프로세스 %d개)" % (total, time.monotonic() - start, len(names), a.jobs))
+    print("Ran %d tests in %.1fs (모듈 %d개, 프로세스 %d개)" % (total, time.monotonic() - start, len(names), workers))
     if failed:
         print("FAILED (모듈: %s)" % ", ".join(n[:-3] for n, _ in failed))
         return 1

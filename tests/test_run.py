@@ -82,6 +82,7 @@ class RunTest(unittest.TestCase):
         r = self.run_tests()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("Ran 4 tests", r.stdout)
+        self.assertIn("프로세스 2개", r.stdout)  # 모듈 수보다 많이 띄우지 않는다
         self.assertIn("OK", r.stdout)
 
     def test_하나라도_실패하면_0_이_아니고_실패한_테스트_이름과_출력이_보인다(self):
@@ -91,6 +92,7 @@ class RunTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("test_깨지는_테스트", r.stdout)
         self.assertIn("일부러 실패", r.stdout)
+        self.assertIn("실패 직전 출력", r.stdout)  # 테스트가 찍은 출력도 그대로 보인다
         self.assertIn("test_broken", r.stdout)
         self.assertIn("Ran 4 tests", r.stdout)
         self.assertIn("FAILED", r.stdout)
@@ -113,6 +115,13 @@ class RunTest(unittest.TestCase):
             seen = f.read().split()
         self.assertEqual(len(seen), 3)
         self.assertEqual(len(set(seen)), 3, seen)  # 실수 기록 경로도 모듈마다 다르다
+
+    def test_테스트_출력_안의_Ran_줄에_속지_않고_unittest_의_마지막_줄을_센다(self):
+        self.module("test_one", 'import unittest\n\nclass T(unittest.TestCase):\n'
+                                '    def test_a(self):\n        print("Ran 99 tests in 0.1s")\n')
+        r = self.run_tests()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("Ran 1 tests in", r.stdout)
 
     def test_v_는_통과한_모듈의_출력도_보인다(self):
         self.module("test_one", PASS)
