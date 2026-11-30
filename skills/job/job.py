@@ -12,8 +12,8 @@
 실수 기록은 작업과 레포를 넘어 모이는 한 파일(~/.claude/fade/mistakes.jsonl, 환경 변수 FADE_MISTAKES 로 바꾼다)이다.
 써 보기로 띄운 세션에는 FADE_TRY_REPO 에 써 볼 레포를 준다. 그 세션의 job.py 는 그 레포 밖의 작업 기록을 건드리지 않고,
 FADE_MISTAKES 를 정하지 않았으면 기본 실수 기록에도 쓰지 않는다.
-stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 줄씩 붙는다. 레포가 OS 임시 폴더 아래에 있으면(테스트, 써 보기)
-FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 이 작업에서 붙인 줄의 빈 pr 칸을 채운다.
+stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 줄씩 붙는다. 레포가 OS 임시 폴더 아래나 다른 레포의 .git 안에
+있으면(테스트, 써 보기) FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 이 작업에서 붙인 줄의 빈 pr 칸을 채운다.
 
   job.py start   <제목> [--pr-only] [--unattended]
                                          작업을 시작한다. PR 까지만이면 --pr-only, 계획서가 「사용자: 없음」이면 --unattended
@@ -555,16 +555,23 @@ def main_checkout(cwd):
     return os.path.dirname(common) if r.returncode == 0 and os.path.basename(common) == ".git" else common
 
 
+def throwaway(cwd):
+    """써 보기나 테스트로 만든 버릴 레포인가: OS 임시 폴더 아래이거나, 다른 레포의 git 폴더 안이다.
+    써 보기 레포를 `$(git rev-parse --absolute-git-dir)/try-x` 에 만들어 진짜 실수 기록에 쌓인 일이 있다."""
+    inside = lambda path: (os.sep + ".git" + os.sep) in os.path.realpath(path) + os.sep
+    return under_temp(main_checkout(cwd)) or inside(top_dir(cwd)) or inside(main_checkout(cwd))
+
+
 def skips_default(cwd):
-    """임시 폴더의 레포(테스트, 써 보기)나 써 보기 세션(FADE_TRY_REPO)에서 FADE_MISTAKES 를 정하지 않았으면 기본 실수
+    """버릴 레포(throwaway)나 써 보기 세션(FADE_TRY_REPO)에서 FADE_MISTAKES 를 정하지 않았으면 기본 실수
     기록에 손대지 않는다. 붙이기(add_mistake)와 채우기(fill_pr)가 이것을 본다. mark 는 전역 기록을 고치는 명령이라
-    git 레포 안에서 부를 때만 임시 폴더를 본다."""
-    return not os.environ.get("FADE_MISTAKES") and bool(os.environ.get("FADE_TRY_REPO") or under_temp(main_checkout(cwd)))
+    git 레포 안에서 부를 때만 버릴 레포인지 본다."""
+    return not os.environ.get("FADE_MISTAKES") and bool(os.environ.get("FADE_TRY_REPO") or throwaway(cwd))
 
 
 def add_mistake(cwd, state, source, what, key=""):
     """실수 기록에 한 줄을 붙인다. 파일과 폴더가 없으면 만든다. 쓴 파일의 경로를 돌려준다.
-    임시 폴더의 레포에서 FADE_MISTAKES 를 정하지 않았으면 쓰지 않고 None 을 돌려준다. 훅도 이 함수로 쓴다."""
+    임시 폴더나 다른 레포의 .git 안의 레포에서 FADE_MISTAKES 를 정하지 않았으면 쓰지 않고 None 을 돌려준다. 훅도 이 함수로 쓴다."""
     repo = main_checkout(cwd)
     if skips_default(cwd):
         return None
@@ -629,10 +636,11 @@ def fill_lines(lines, pr, repo, names, since):
 def mark(args):
     if len(args) < 3 or args[1] not in ("key", "handled"):
         sys.exit("job.py mark <줄 번호> key|handled <값>")
-    # 고치는 것은 전역 기록이라, 임시 폴더 판정은 git 레포 안에서 부를 때만 한다(hardener 는 레포 밖에서도 부른다)
+    # 고치는 것은 전역 기록이라, 버릴 레포 판정은 git 레포 안에서 부를 때만 한다(hardener 는 레포 밖에서도 부른다)
     if not os.environ.get("FADE_MISTAKES") and (os.environ.get("FADE_TRY_REPO") or
-                                                (git_dir(os.getcwd()) and under_temp(main_checkout(os.getcwd())))):
-        sys.exit("써 보기 세션이나 임시 폴더의 레포에서는 FADE_MISTAKES 를 정하지 않으면 기본 실수 기록을 고치지 않는다")
+                                                (git_dir(os.getcwd()) and throwaway(os.getcwd()))):
+        sys.exit("써 보기 세션이나 임시 폴더, 다른 레포의 .git 안의 레포에서는 FADE_MISTAKES 를 정하지 않으면 "
+                 "기본 실수 기록을 고치지 않는다")
     path = mistakes_path()
     if not os.path.exists(path):
         sys.exit("실수 기록에 없는 줄이다: %s (0줄)" % args[0])
@@ -1213,7 +1221,7 @@ def need_files(cwd, paths):
     return [os.path.abspath(p) for p in paths]
 
 
-NOT_WRITTEN = "임시 폴더의 레포라 실수 기록에 쓰지 않았다(FADE_MISTAKES 를 정하면 쓴다)"
+NOT_WRITTEN = "임시 폴더나 다른 레포의 .git 안에 있는 레포라 실수 기록에 쓰지 않았다(FADE_MISTAKES 를 정하면 쓴다)"
 
 
 def main(argv):
