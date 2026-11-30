@@ -83,8 +83,9 @@ FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 
                                          사람 없음(--unattended)으로 시작한 작업을, 사람이 자리에 있다고 확인한 뒤 사람 있음으로
                                          바꾼다. 그 뒤 승인 창은 거부되지 않고 사용자에게 간다. 멈춤은 따로 resume 으로 푼다.
                                          이미 사람 있음인 작업은 받지 않는다. 리드만 남긴다(fade 훅 lead_gate 가 워커를 막는다)
-  job.py hooks   <레포> <경로>...         워커를 띄우기 전에 리드가 돌린다. 그 레포의 .claude/settings.json,
-                                         .claude/settings.local.json, 사용자 ~/.claude/settings.json 의 PreToolUse 훅과
+  job.py hooks   <레포> <경로>...         리드가 워커를 띄우기 전에 확인 요구에 걸리는 경로를 본다
+                                         그 레포의 .claude/settings.json, .claude/settings.local.json,
+                                         사용자 ~/.claude/settings.json 의 PreToolUse 훅과
                                          permissions.ask·deny 규칙에 경로마다 Edit·Write 입력을 넣어 보고, ask·deny 가 나오는
                                          경로와 이유를 찍는다. 경로가 폴더면 그 안의 가짜 파일로 넣는다. 켜진 플러그인의
                                          hooks.json 은 보지 않는다. 종료 코드: 걸리는 것 없음 0, ask·deny 있음 1, 훅 실패
