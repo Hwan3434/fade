@@ -1222,8 +1222,14 @@ def main(argv):
     cmd, cwd = argv[1], os.getcwd()
     if cmd not in COMMANDS:
         sys.exit(__doc__)
-    if cmd == "hooks":  # 작업 기록을 건드리지 않고 경로를 그대로 받는다. 거부도 종료 코드 2 로만 끝낸다(1 은 걸림)
-        hooks_check(argv[2:])
+    if cmd == "hooks":  # 작업 기록을 건드리지 않으니 써 보기 세션 검사가 없다. 거부도 종료 코드 2 로만 끝낸다(1 은 걸림)
+        rest = argv[2:]
+        end = rest.index("--") if "--" in rest else len(rest)
+        unknown = [a for a in rest[:end] if OPTION.fullmatch(a)]
+        if unknown:
+            print("모르는 옵션: %s\n%s" % (", ".join(unknown), usage(cmd)), file=sys.stderr)
+            sys.exit(2)
+        hooks_check(rest[:end] + rest[end + 1:])
     args, options, paths = parse(cmd, argv[2:])
     trial = os.environ.get("FADE_TRY_REPO")
     if trial and cmd != "mark":  # 써 보기로 띄운 세션이 지시에 나온 진짜 워크트리로 cd 해 그 기록을 바꾼 일이 있다
