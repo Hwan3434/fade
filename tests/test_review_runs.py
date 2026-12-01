@@ -746,6 +746,122 @@ class DropTest(unittest.TestCase):
             self.assertNotEqual(self.review("2", "x", bad).returncode, 0, bad)
 
 
+class TestChangeTest(unittest.TestCase):
+    """막는 지적을 고치며(남은 수가 줄며) 앞 리뷰의 커밋 뒤로 테스트 파일이 바뀌었으면, 앞 리뷰 뒤에 찍은 새 red 가
+    있어야 받는다. slip review 만으로는 받지 않는다. 테스트 파일은 이 job 의 red 들이 pending 에 적은 파일이다.
+    PR 44 에서 리뷰 지적을 고치며 더한 테스트가 고치기 전 코드에서도 통과했는데 red 없이 리뷰를 통과했다."""
+
+    @classmethod
+    def setUpClass(cls):
+        # 테스트 파일(t.py)을 커밋 전 상태로 두고 red 를 찍어 pending 에 적힌 뒤, 테스트와 구현을 커밋하고
+        # 「막는 지적 둘」 리뷰까지 남긴 레포를 한 번 만들어 테스트마다 복사해 쓴다
+        origin = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(origin.cleanup)
+        cls.origin = origin.name
+        subprocess.run(["git", "init", "-q", cls.origin], check=True)
+        commit_and_switch(cls.origin, "feat/x")
+        must(job(cls.origin, "start", "작업"))
+        with open(os.path.join(cls.origin, "t.py"), "w", encoding="utf-8") as f:
+            f.write("테스트 1\n")
+        must(job(cls.origin, "red", "false"))
+        commit_file(cls.origin, "t.py", "테스트 1\n", "테스트")
+        commit_file(cls.origin, "impl.py", "구현 1\n", "구현")
+        must(job(cls.origin, "review", "2", "막는 지적 둘"))
+
+    def setUp(self):
+        d = copied(self.origin)
+        self.addCleanup(d.cleanup)
+        self.cwd = d.name
+        self.env = dict(os.environ, FADE_MISTAKES=os.path.join(self.cwd, ".git", "mistakes.jsonl"))
+        time.sleep(0.01)
+
+    def review(self, *args):
+        return job(self.cwd, "review", *args, env=self.env)
+
+    def slip(self):
+        must(job(self.cwd, "slip", "review", "k", "고침", env=self.env))
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid", *args],
+                       cwd=self.cwd, check=True, capture_output=True)
+
+    def test_테스트를_바꾸고_slip_만_있으면_받지_않고_파일과_할_일을_알린다(self):
+        commit_file(self.cwd, "t.py", "테스트 2\n", "지적을 고치며 테스트를 바꿈")
+        commit_file(self.cwd, "impl.py", "구현 2\n", "고침")
+        self.slip()
+        r = self.review("0", "다 고쳤다")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("t.py", r.stderr)
+        self.assertIn("구현을 뺀 채 바꾼 테스트로 red 를 다시 찍는다", r.stderr)
+
+    def test_커밋하지_않은_테스트_변경도_바뀐_것이다(self):
+        with open(os.path.join(self.cwd, "t.py"), "w", encoding="utf-8") as f:
+            f.write("테스트 2\n")
+        self.slip()
+        r = self.review("0", "다 고쳤다")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("t.py", r.stderr)
+
+    def test_slip_도_red_도_없이_테스트만_바꿔도_파일을_알린다(self):
+        commit_file(self.cwd, "t.py", "테스트 2\n", "테스트를 바꿈")
+        r = self.review("1", "하나 고쳤다")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("t.py", r.stderr)
+        self.assertIn("구현을 뺀 채", r.stderr)
+
+    def test_테스트를_바꾸고_새_red_가_있으면_받는다(self):
+        with open(os.path.join(self.cwd, "t.py"), "w", encoding="utf-8") as f:
+            f.write("테스트 2\n")
+        self.assertEqual(job(self.cwd, "red", "false").returncode, 0)
+        self.git("commit", "-qam", "테스트를 바꿈")
+        commit_file(self.cwd, "impl.py", "구현 2\n", "고침")
+        r = self.review("0", "다 고쳤다")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_테스트를_안_바꾸고_slip_만_있으면_받는다(self):
+        commit_file(self.cwd, "impl.py", "구현 2\n", "구현만 고침")
+        self.slip()
+        r = self.review("0", "다 고쳤다")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_줄어든_수가_모두_뺀_수면_테스트를_바꿨어도_받는다(self):
+        commit_file(self.cwd, "t.py", "테스트 2\n", "테스트를 바꿈")
+        r = self.review("0", "둘 다 오탐", "--dropped=2")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_앞_리뷰가_없으면_검사하지_않는다(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        subprocess.run(["git", "init", "-q", d.name], check=True)
+        commit_and_switch(d.name, "feat/x")
+        must(job(d.name, "start", "작업"))
+        with open(os.path.join(d.name, "t.py"), "w", encoding="utf-8") as f:
+            f.write("테스트 1\n")
+        must(job(d.name, "red", "false"))
+        commit_file(d.name, "t.py", "테스트 2\n", "테스트를 바꿈")
+        r = job(d.name, "review", "0", "첫 리뷰", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_amend_로_앞_리뷰_커밋이_조상이_아니어도_객체가_있으면_견준다(self):
+        with open(os.path.join(self.cwd, "t.py"), "w", encoding="utf-8") as f:
+            f.write("테스트 2\n")
+        self.git("commit", "-q", "--amend", "-am", "구현과 테스트를 다시 씀")
+        self.slip()
+        r = self.review("0", "다 고쳤다")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("t.py", r.stderr)
+
+    def test_앞_리뷰_커밋의_객체가_없으면_검사하지_않는다(self):
+        with open(os.path.join(self.cwd, "t.py"), "w", encoding="utf-8") as f:
+            f.write("테스트 2\n")
+        self.git("commit", "-q", "--amend", "-am", "구현과 테스트를 다시 씀")
+        self.git("reflog", "expire", "--expire=now", "--all")
+        self.git("gc", "-q", "--prune=now")
+        self.slip()
+        r = self.review("0", "다 고쳤다")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
 class ReviewFilesTest(unittest.TestCase):
     """레포가 .gitattributes 로 읽을 대상이 아니라고 표시한 파일은 리뷰용 diff 에서 빼고, 뺀 이름과 줄 수를 남긴다.
     bug.patch 가 한 번에 읽기 어려운 크기면 파일 단위로 나눈 조각도 쓴다."""
@@ -981,6 +1097,16 @@ class TextTest(unittest.TestCase):
             with open(path, encoding="utf-8") as f, warnings.catch_warnings():
                 warnings.simplefilter("error")
                 compile(f.read(), path, "exec")
+
+    def test_지적을_고치며_바꾼_테스트는_red_를_다시_찍는다고_글이_말한다(self):
+        # job.py review 가 막는 규칙(테스트를 바꿨으면 앞 리뷰 뒤의 새 red)과 글이 어긋나지 않게 한다
+        skill = self.read("skills", "job", "SKILL.md")
+        self.assertNotIn("테스트를 더했으면 1부터", skill)
+        self.assertIn("테스트를 더하거나 바꿨으면 1부터", skill)
+        self.assertIn("구현을 뺀 채", self.read("skills", "job", "stages", "review.md"))
+        help = self.read("skills", "job", "job.py").split("  job.py review  ")[1].split("  job.py door")[0]
+        self.assertIn("테스트 파일", help)
+        self.assertIn("새 red", help)
 
     def test_기다리는_명령으로_턴을_잇지_않는다(self):
         self.assertNotIn("기다리는 명령을 돌려 턴을 잇는다", self.read("skills", "job", "SKILL.md"))
