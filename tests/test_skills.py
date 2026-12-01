@@ -470,7 +470,7 @@ class TakeIntakeTest(unittest.TestCase):
         self.intake = section(self.text, "1. 접수")
 
     def test_이슈_본문_모양에_다음_단계가_찾는_제목이_모두_있다(self):
-        body = fenced(self.intake, "### 이슈 본문 모양")
+        body = fenced(self.text, "### 이슈 본문 모양")  # 블록 안의 ## 제목이 section() 을 끊는다
         lines = body.splitlines()
         self.assertTrue(lines[0].startswith("원본: "), lines[0])
         self.assertTrue(lines[1].startswith("연결: ") and "(앵커: " in lines[1], lines[1])
@@ -519,11 +519,11 @@ class TakePlanTest(unittest.TestCase):
         self.assertIn("정할 것이 없으면", self.plan)
 
     def test_실행_계획_댓글에_레포마다_계획서가_있고_이슈가_실행_계획보다_앞이다(self):
-        comment = fenced(self.plan, "### 실행 계획 댓글 모양")
+        comment = fenced(self.text, "### 실행 계획 댓글 모양")
         self.assertTrue(comment.startswith("# 실행 계획: "), comment[:40])
         self.assertIn("| 순서 | 레포 | 이슈 | 기대는 것 |", comment)
         self.assertIn("## 레포: ", comment)
-        plan = fenced(comment, "## 레포: ")
+        plan = fenced(comment + "\n", "## 레포: ")  # 안쪽 블록이 바깥 블록의 끝에 붙어 있다
         self.assertTrue(plan.startswith(PLAN_FIRST_LINE + "\n"), plan[:40])
         special = next(l for l in plan.splitlines() if l.startswith("- 특이사항:"))
         self.assertLess(special.index("이슈: "), special.index("실행 계획: "))
