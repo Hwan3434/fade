@@ -254,6 +254,101 @@ class OrdinaryRepoTest(Base):
                     self.assertEqual(job_py.skips_default(self.cwd), skips, (top, main))
 
 
+GIT = ["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid"]
+
+
+def git(cwd, *args):
+    subprocess.run(GIT + list(args), cwd=cwd, check=True, capture_output=True)
+
+
+class SubmoduleTest(unittest.TestCase):
+    """진짜 git 서브모듈 안의 작업. 서브모듈의 git 폴더는 <바깥>/.git/modules/<이름> 이라, 그 경로를 레포로 남기면
+    연습용 레포(다른 레포의 .git 안)로 걸러졌다. 레포는 서브모듈의 작업 폴더(<바깥>/<이름>)다."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.root = d.name
+        self.home = os.path.join(self.root, "home")  # 진짜 홈의 실수 기록에 닿지 않게
+        self.repo = os.path.join(self.root, "lib-src")  # 보통 레포. 서브모듈의 원본도 된다
+        self.outer = os.path.join(self.root, "outer")
+        self.sub = os.path.join(self.outer, "lib")
+        self.repo_wt, self.sub_wt = os.path.join(self.root, "lib-src-wt"), os.path.join(self.root, "lib-wt")
+        for path in (self.repo, self.outer):
+            git(self.root, "init", "-q", path)
+            git(path, "commit", "-q", "--allow-empty", "-m", "x")
+        # 주소를 절대 경로로 준다. 상대 주소는 바깥 레포의 원격 유무에 따라 다르게 풀린다
+        git(self.outer, "-c", "protocol.file.allow=always", "submodule", "add", "-q", self.repo, "lib")
+        git(self.repo, "worktree", "add", "-q", "-b", "feat/y", self.repo_wt)
+        git(self.sub, "worktree", "add", "-q", "-b", "feat/x", self.sub_wt)
+
+    def env(self, **extra):
+        """FADE_MISTAKES 와 FADE_TRY_REPO 를 빼고 홈을 임시 폴더로 바꾼 환경. extra 로 다시 넣는다."""
+        env = {k: v for k, v in os.environ.items() if k not in ("FADE_MISTAKES", "FADE_TRY_REPO")}
+        return mock.patch.dict(os.environ, dict(env, HOME=self.home, **extra), clear=True)
+
+    def default_log(self):
+        return os.path.join(self.home, ".claude", "fade", "mistakes.jsonl")
+
+    def assertSamePath(self, got, want):
+        self.assertEqual(os.path.realpath(got), os.path.realpath(want))
+
+    def test_main_checkout_은_작업_폴더를_돌려주고_모르면_git_폴더를_돌려준다(self):
+        bare = os.path.join(self.root, "bare.git")
+        git(self.root, "init", "-q", "--bare", bare)
+        for cwd, want in ((self.repo, self.repo), (self.repo_wt, self.repo), (self.sub, self.sub),
+                          (self.sub_wt, self.sub), (bare, bare)):
+            with self.subTest(cwd=os.path.relpath(cwd, self.root)):
+                self.assertSamePath(job_py.main_checkout(cwd), want)
+
+    def test_core_worktree_가_절대_경로여도_그_폴더를_돌려준다(self):
+        common = os.path.join(self.outer, ".git", "modules", "lib")
+        git(self.root, "--git-dir=" + common, "config", "core.worktree", os.path.realpath(self.sub))
+        for cwd in (self.sub, self.sub_wt):
+            with self.subTest(cwd=os.path.relpath(cwd, self.root)):
+                self.assertSamePath(job_py.main_checkout(cwd), self.sub)
+
+    def test_서브모듈과_그_워크트리의_실수는_기본_실수_기록에_서브모듈의_작업_폴더로_쓴다(self):
+        pr = "https://github.com/o/r/pull/9"
+        # 테스트 레포는 모두 임시 폴더라 under_temp 만 바꿔 끼운다. 다른 레포의 .git 안인지는 그대로 본다
+        with self.env(), mock.patch.object(job_py, "under_temp", lambda path: False):
+            for cwd in (self.sub, self.sub_wt):
+                self.assertFalse(job_py.skips_default(cwd), cwd)
+                self.assertEqual(job_py.add_mistake(cwd, {}, "user", cwd, "k"), self.default_log())
+            job_py.fill_pr(self.sub_wt, {"pr": pr, "started": 0})  # 같은 레포, 이 브랜치(feat/x)의 줄만 채운다
+        rows = mistakes(self.default_log())
+        self.assertEqual([r["what"] for r in rows], [self.sub, self.sub_wt])
+        for row in rows:
+            self.assertSamePath(row["repo"], self.sub)
+        self.assertEqual([r["pr"] for r in rows], ["", pr])
+
+    def test_다른_레포의_git_폴더_안_레포는_워크트리를_git_폴더_밖에_두어도_쓰지_않는다(self):
+        host = os.path.join(self.root, "host")
+        inner, inner_wt = os.path.join(host, ".git", "try"), os.path.join(self.root, "try-wt")
+        git(self.root, "init", "-q", host)
+        git(self.root, "init", "-q", inner)
+        git(inner, "commit", "-q", "--allow-empty", "-m", "x")
+        git(inner, "worktree", "add", "-q", "-b", "feat/x", inner_wt)
+        with self.env(), mock.patch.object(job_py, "under_temp", lambda path: False):
+            for cwd in (inner, inner_wt):
+                self.assertTrue(job_py.skips_default(cwd), cwd)
+                self.assertIsNone(job_py.add_mistake(cwd, {}, "user", "지적", "k"))
+        self.assertFalse(os.path.exists(self.default_log()))
+
+    def test_임시_폴더_아래_서브모듈은_FADE_MISTAKES_를_주어야_그_파일에_쓴다(self):
+        with self.env():
+            for cwd in (self.sub, self.sub_wt):
+                self.assertTrue(job_py.skips_default(cwd), cwd)
+                self.assertIsNone(job_py.add_mistake(cwd, {}, "user", "지적", "k"))
+        self.assertFalse(os.path.exists(self.default_log()))
+        own = os.path.join(self.root, "own", "mistakes.jsonl")
+        with self.env(FADE_MISTAKES=own):
+            self.assertEqual(job_py.add_mistake(self.sub_wt, {}, "user", "지적", "k"), own)
+        rows = mistakes(own)
+        self.assertEqual(len(rows), 1)
+        self.assertSamePath(rows[0]["repo"], self.sub)
+
+
 class SlipKeyTest(Base):
     """slip 은 같은 실수끼리 묶는 이름(key)을 받는다. hardener 가 돌지 않아도 묶인다."""
 
