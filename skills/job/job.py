@@ -57,7 +57,11 @@ ask --stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 �
                                          20000바이트를 넘으면 파일 경계에서 나눈 조각을 .fade-review/parts/ 에도 쓴다
   job.py review  <남은 막는 지적 수> [<요약>] [--spec | --minor] [--dropped=<수>]
                                          코드 리뷰 결과. 지금 커밋에서 남은 막는 지적이 0 이어야 병합한다.
-                                         앞 리뷰보다 수가 줄었으면 그 사이 slip 이나 새 red 가 있어야 받는다. 오탐이나
+                                         앞 리뷰보다 수가 줄었으면 그 사이 slip 이나 새 red 가 있어야 받는다. 그때 앞 리뷰의
+                                         커밋 뒤로 테스트 파일(이 job 의 red 들이 pending 에 적은 파일)의 내용이 바뀌었으면
+                                         slip 만으로는 받지 않고 앞 리뷰 뒤의 새 red 가 있어야 한다(구현을 뺀 채 바꾼 테스트로
+                                         red 를 다시 찍는다). 어느 red 에도 적히지 않은 새 테스트 파일은 가르지 못하고, 앞 리뷰
+                                         커밋의 객체가 지워졌으면 이 검사는 하지 않는다. 오탐이나
                                          계획서의 결정과 어긋나 고치지 않고 수에서 뺀 막는 지적은 --dropped=<수> 로 적는다
                                          (줄어든 수가 뺀 수 이하면 흔적이 없어도 받는다). fade 훅(review_gate)은 버그 축이
                                          diff 를 실제로 읽었는지 세션 기록에서 본다
@@ -425,6 +429,20 @@ def changed_since(cwd, red):
     before = red.get("pending") or {}
     now = contents(cwd, sorted(set(names(cwd, "diff", "--name-only", red["head"]) + untracked(cwd)) - {""}))
     return [p for p in now if p not in before or now[p] != before[p]]
+
+
+def tests_changed(cwd, commit, rels):
+    """테스트 파일(red 들이 pending 에 적은 파일) 가운데 commit 때와 지금 작업 트리의 내용이 다른 것. commit 이 HEAD 의
+    조상이 아니어도(amend, rebase) 그 커밋 객체가 남아 있으면 견준다. 객체가 없으면 빈 목록(판정하지 않는다)."""
+    top = top_dir(cwd)
+    if not rels or subprocess.run(["git", "cat-file", "-e", commit + "^{commit}"], cwd=top,
+                                  capture_output=True).returncode != 0:
+        return []
+    out = subprocess.run(["git", "cat-file", "--batch-check=%(objectname)"], cwd=top, capture_output=True, text=True,
+                         input="".join("%s:%s\n" % (commit, r) for r in rels)).stdout.split("\n")
+    then = {r: line if " missing" not in line else "" for r, line in zip(rels, out)}
+    now = contents(cwd, rels)
+    return [r for r in rels if now[r] != then[r]]
 
 
 def fenced(text):
@@ -1532,7 +1550,14 @@ def main(argv):
         since = prev.get("at")
         if fixed > 0 and since is not None:
             slips = [s for s in state.get("slips", []) if s.get("source") == "review" and s.get("at", 0) > since]
-            reds = [r for r in [state.get("red")] + state.get("red_history", []) if r and r.get("at", 0) > since]
+            all_reds = [r for r in [state.get("red")] + state.get("red_history", []) if r]
+            reds = [r for r in all_reds if r.get("at", 0) > since]
+            touched = [] if reds else tests_changed(cwd, prev["head"], sorted({p for r in all_reds for p in r.get("pending") or {}}))
+            if touched:
+                sys.exit("남은 막는 지적이 앞 리뷰(%d개)보다 줄었고 앞 리뷰(%s) 뒤로 테스트 파일이 바뀌었는데(%s), 그 뒤에 "
+                         "찍은 새 red 가 없다. 바꾼 테스트가 고치기 전 코드에서 실패하는지 아직 보지 않았다. 구현을 뺀 채 "
+                         "바꾼 테스트로 red 를 다시 찍는다(slip review 만으로는 받지 않는다)"
+                         % (prev["left"], short(prev["head"]), ", ".join(touched)))
             if not slips and not reds:
                 sys.exit("남은 막는 지적이 앞 리뷰(%d개)보다 줄었는데 그 사이 고친 흔적(slip review, 새 red)이 없다. 고쳤으면 "
                          "고친 막는 지적마다 slip review 로 남긴다. 오탐이나 계획서의 결정과 어긋나 수에서 뺐으면 "
