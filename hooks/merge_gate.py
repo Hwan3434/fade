@@ -295,7 +295,7 @@ def expand_assigned(value, known):
 
 def job_command(seg):
     """`job.py <명령> ...` 의 명령 이름. 아니면 None. 감싸서 부른 것(python3 -W x, uv run)도 치도록 조각 어디에 있든
-    job.py 뒤의 낱말을 본다. 리뷰 훅과 리드 훅이 같은 것을 쓴다."""
+    job.py 뒤의 낱말을 본다. 리뷰 훅도 같은 것을 쓴다."""
     for i, tok in enumerate(seg[:-1]):
         if os.path.basename(tok) == "job.py":
             return seg[i + 1]

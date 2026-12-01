@@ -32,7 +32,9 @@ class PermissionGateTest(unittest.TestCase):
     def test_다른_브랜치에서는_말하지_않는다(self):
         job(self.cwd, "start", "작업")
         commit_and_switch(self.cwd, "other")
+        before = len(mistakes())
         self.assertIsNone(self.ask())
+        self.assertEqual(len(mistakes()), before)
 
     def test_거부하면_실수_기록에_남긴다(self):
         job(self.cwd, "start", "작업")
@@ -42,11 +44,6 @@ class PermissionGateTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["source"], "permission")
         self.assertIn("git push --force origin feat/x", rows[0]["what"])
-
-    def test_거부하지_않으면_실수_기록에_남기지_않는다(self):
-        before = len(mistakes())
-        self.assertIsNone(self.ask())
-        self.assertEqual(len(mistakes()), before)
 
     def test_실수_기록을_쓸_수_없어도_거부한다(self):
         job(self.cwd, "start", "작업")

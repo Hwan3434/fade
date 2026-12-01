@@ -21,6 +21,11 @@ def read(rel):
         return f.read()
 
 
+def read_bytes(rel):
+    with open(os.path.join(ROOT, rel), "rb") as f:
+        return f.read()
+
+
 def plugin_files():
     tracked = subprocess.run(["git", "ls-files", "agents", "skills", "hooks"], cwd=ROOT, capture_output=True,
                              text=True, check=True).stdout.split()
@@ -431,7 +436,7 @@ class GoneTraceTest(unittest.TestCase):
     def test_레포_전체에서_역할_판정의_이름이_없다(self):
         tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
         found = [rel for rel in tracked if os.path.isfile(os.path.join(ROOT, rel))
-                 and any(w in read(rel) for w in GONE_WORDS[:3])]
+                 and any(w.encode() in read_bytes(rel) for w in GONE_WORDS[:3])]
         self.assertEqual(found, [])
 
 

@@ -123,6 +123,11 @@ OPTION = re.compile(r"--\S+")  # 띄어쓰기가 든 글(「--pr-only 를 고친
 COMMANDS = re.findall(r"^  job\.py (\S+)", __doc__, re.M)
 
 
+def is_number(s):
+    """0 이상의 정수 글자인가. str.isdigit 은 ² 같은 글자도 받아 int 가 죽는다."""
+    return s.isascii() and s.isdigit()
+
+
 def usage(cmd):
     """사용법에서 그 명령의 첫 줄."""
     line = re.search(r"^  job\.py %s(?: .*)?$" % re.escape(cmd), __doc__, re.M).group(0)
@@ -691,7 +696,7 @@ def mark(args):
     done = []
 
     def change(lines):
-        if not args[0].isdigit() or not 1 <= int(args[0]) <= len(lines):
+        if not is_number(args[0]) or not 1 <= int(args[0]) <= len(lines):
             sys.exit("실수 기록에 없는 줄이다: %s (%d줄)" % (args[0], len(lines)))
         n = int(args[0]) - 1
         row = loads(lines[n])
@@ -1302,7 +1307,7 @@ def minor_spec_head(cwd, prev, now):
 def answered_question(state, options):
     """tried --from=<번호> 가 가리키는, 답을 적은 질문의 번호. --from 이 없으면 None."""
     given = [o.split("=", 1)[1] for o in options if o.startswith("--from=")]
-    if "--from" in options or (given and not given[0].isdigit()):
+    if "--from" in options or (given and not is_number(given[0])):
         sys.exit("--from=<질문 번호> 는 답을 적은 질문의 번호다\n" + usage("tried"))
     if not given:
         return None
@@ -1492,7 +1497,7 @@ def main(argv):
         state["try_na"] = args[0]
         said = "써 보기 해당 없음을 기록했다: " + brief(args[0])
     elif cmd == "review":
-        if not args[0].isdigit():
+        if not is_number(args[0]):
             sys.exit("남은 막는 지적 수는 0 이상의 정수다")
         made, minor, spec, now = state.get("review_files") or {}, "--minor" in options, "--spec" in options, head(cwd)
         note, prev = " ".join(args[1:2]), state.get("review") or {}
@@ -1520,7 +1525,7 @@ def main(argv):
                          + usage("review"))
             spec_head = prev.get("spec_head")  # 명세 리뷰어가 마지막으로 본 커밋은 그대로다
         dropped = [o.split("=", 1)[1] for o in options if o.startswith("--dropped=")]
-        if "--dropped" in options or (dropped and not dropped[0].isdigit()):
+        if "--dropped" in options or (dropped and not is_number(dropped[0])):
             sys.exit("--dropped=<수> 는 0 이상의 정수다\n" + usage("review"))
         dropped = int(dropped[0]) if dropped else 0
         fixed = (prev.get("left", 0) - int(args[0]) - dropped) if prev else 0
@@ -1573,7 +1578,7 @@ def main(argv):
             said += ". 멈춤이라 %s" % ("실수 기록에 남겼다" if written else NOT_WRITTEN)
     elif cmd == "answered":
         questions = state.get("questions", [])
-        if not args[0].isdigit() or not 1 <= int(args[0]) <= len(questions):
+        if not is_number(args[0]) or not 1 <= int(args[0]) <= len(questions):
             sys.exit("기록에 없는 질문 번호다: %s (%d개)" % (args[0], len(questions)))
         if questions[int(args[0]) - 1].get("closed"):
             sys.exit("닫은 질문이다: %s" % args[0])

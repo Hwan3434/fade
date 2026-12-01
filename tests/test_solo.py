@@ -51,6 +51,18 @@ class Base(unittest.TestCase):
         return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
 
 
+class NumberTest(Base):
+    """번호와 수를 받는 자리는 ² 같은 숫자 모양 글자를 traceback 없이 거부한다."""
+
+    def test_숫자_모양_글자는_거부한다(self):
+        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        job(self.cwd, "slip", "user", "some-key", "실수")
+        for args in (("review", "²", "요약"), ("review", "0", "요약", "--dropped=²"), ("mark", "²", "key", "x")):
+            r = job(self.cwd, *args)
+            self.assertNotEqual(r.returncode, 0, args)
+            self.assertNotIn("Traceback", r.stderr, args)
+
+
 class GoneCommandsTest(Base):
     def test_지운_명령은_모르는_명령으로_거부한다(self):
         self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
@@ -192,8 +204,10 @@ class HumanTriedTest(Base):
         job(self.cwd, "ask", "--stop", "macOS 앱을 띄울 수 없다. 설정 화면을 눌러 보고 결과를 알려 달라")
         r = job(self.cwd, "tried", "사람이 앱에서 눌러 봤다", "--from=1")
         self.assertNotEqual(r.returncode, 0)  # 아직 답이 없다
-        for bad in ("--from=2", "--from=x"):
-            self.assertNotEqual(job(self.cwd, "tried", "x", bad).returncode, 0, bad)
+        for bad in ("--from=2", "--from=x", "--from=²"):
+            r = job(self.cwd, "tried", "x", bad)
+            self.assertNotEqual(r.returncode, 0, bad)
+            self.assertNotIn("Traceback", r.stderr, bad)
         job(self.cwd, "answered", "1", "설정 화면이 열리고 저장된다")
         r = job(self.cwd, "tried", "사람이 앱에서 설정 화면을 눌러 봤다: 열리고 저장된다", "--from=1")
         self.assertEqual(r.returncode, 0, r.stderr)
