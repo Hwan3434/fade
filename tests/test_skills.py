@@ -129,10 +129,44 @@ class ReportTextTest(unittest.TestCase):
         self.assertIn("절대 경로", report)
         self.assertIn("한 줄", report)  # 기준마다 한 줄 요약
 
-    def test_병합_단계는_기록_댓글을_보고_단계에_맡긴다(self):
+    def test_병합_단계는_check_와_CI_뒤_병합_명령_직전에_PR_이_열려_있을_때_기록_댓글을_단다(self):
+        # 병합 뒤에 달면 이미 닫힌 PR 에 댓글이 붙는다. 리뷰 댓글처럼 PR 이 열려 있을 때 단다.
         merge = read("skills/job/stages/merge.md")
-        self.assertNotIn("PR 에 같은 내용을 댓글로 남긴다", merge)
-        self.assertIn("보고 단계에서", merge)
+        steps = re.findall(r"^\d+\. .*$", merge, re.M)
+        comment = [i for i, s in enumerate(steps) if "job.py show --full | gh pr comment" in s]
+        merging = [i for i, s in enumerate(steps) if s.startswith("%d. 병합한다." % (i + 1))]
+        checked = [i for i, s in enumerate(steps) if "`job.py check`" in s]
+        merged = [i for i, s in enumerate(steps) if "job.py merged" in s]
+        self.assertEqual(len(comment), 1, steps)
+        self.assertEqual(len(merging), 1, steps)
+        self.assertTrue(checked and merged, steps)
+        self.assertLess(checked[0], comment[0])
+        self.assertEqual(comment[0] + 1, merging[0])  # 병합 명령 바로 앞
+        self.assertLess(merging[0], merged[0])
+        self.assertIn("CI", steps[comment[0]])
+        # 실패: 파일로 남기고 병합은 막지 않는다
+        self.assertIn("job.py show --save", steps[comment[0]])
+        self.assertIn("병합은 막지 않는다", steps[comment[0]])
+        # 경계: 막혀 고친 뒤 다시 병합하기 직전에 최신 기록으로 한 번 더 단다
+        self.assertIn("한 번 더 단다", steps[merging[0]])
+        # 병합 뒤에는 PR 에 댓글을 달지 않는다
+        self.assertNotIn("보고 단계에서 기록 전문으로 단다", merge)
+        self.assertIn("댓글을 달지 않는다", steps[merged[0]])
+
+    def test_보고_단계는_병합한_작업의_PR_에_댓글을_달지_않고_PR_까지만이면_단다(self):
+        report = step(read("skills/job/SKILL.md"), "보고")
+        self.assertIn("PR 까지만인 작업", report)
+        self.assertIn("병합 전에 멈춘 작업", report)  # 병합 단계 3번에 닿지 않아 댓글이 없으니 보고 때 단다
+        self.assertIn("병합한 작업은", report)
+        self.assertIn("PR 에 댓글을 더 달지 않는다", report)
+        self.assertIn("병합 커밋과 base 브랜치의 CI 결과", report)  # 댓글에 빠진 것은 보고에 담는다
+        self.assertNotIn("병합 기록까지 이 댓글에 든다", report)
+
+    def test_기록_댓글의_때를_말하는_다른_글도_병합_직전으로_맞춘다(self):
+        for rel in ("skills/job/stages/pr.md", "skills/job/stages/evidence.md"):
+            self.assertNotIn("보고 단계에서 다는 PR 의 기록 댓글", read(rel), rel)
+            self.assertNotIn("보고 단계에서 PR 의 기록 댓글로 달 때만", read(rel), rel)
+            self.assertIn("병합 직전", read(rel), rel)
 
     def test_증거_단계는_log_가_출력_끝을_늘_보인다고_하지_않는다(self):
         evidence = read("skills/job/stages/evidence.md")
@@ -195,7 +229,7 @@ class PrBodyTextTest(unittest.TestCase):
             self.assertIn(word, self.body)
 
     def test_hardener_는_기록_파일을_받고_보고는_댓글이_실패하면_기록_파일을_가리킨다(self):
-        # hardener 는 기록 댓글을 달기 전(병합 뒤)에 돌므로, 늘 `show --save` 의 파일을 받는다
+        # hardener 는 병합 뒤에 돌므로, 병합 기록까지 담은 `show --save` 의 파일을 받는다
         self.assertIn("기록 파일(`job.py show --save` 가 쓴 기록 전문)의 경로", read("agents/hardener.md"))
         self.assertIn("`job.py show --save` 로 기록 전문을 파일에 쓰고, `fade:hardener`", step(read("skills/job/SKILL.md"), "병합 뒤"))
         report = step(read("skills/job/SKILL.md"), "보고")
