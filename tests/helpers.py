@@ -1,10 +1,13 @@
 import json
 import os
+import queue
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 JOB = os.path.join(ROOT, "skills", "job", "job.py")
@@ -108,3 +111,58 @@ def fake_gh(dirpath, exit_code=0, output="", error="", head=None, head_exit=0, a
                 + str(exit_code) + "\n")
     os.chmod(path, 0o755)
     return dirpath
+
+
+# spied_job 이 자식으로 띄우는 파이썬. fcntl.flock 을 감싸 진짜 flock 직전에 [파일 이름, op] 한 줄을 argv[1] 의 fd 로
+# 내보낸 뒤, 나머지 인자를 argv 로 job.py 를 __main__ 으로 돈다.
+_FLOCK_SPY = """import fcntl, json, os, runpy, sys
+out = os.fdopen(int(sys.argv[1]), "w", buffering=1, encoding="utf-8")
+real = fcntl.flock
+def flock(f, op):
+    out.write(json.dumps([f.name, op]) + "\\n")
+    return real(f, op)
+fcntl.flock = flock
+sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def spied_job(test, cwd, *args, env=None):
+    """job.py 를 fcntl.flock 이 불릴 때마다 알리게 띄운다. 끝까지 기다리지 않은 자식은 테스트가 끝날 때 죽인다.
+    flock_on 으로 자식이 어느 파일에 어떤 op 로 flock 을 부르는 자리에 닿았는지 본다."""
+    r, w = os.pipe()
+    p = subprocess.Popen([sys.executable, "-c", _FLOCK_SPY, str(w), JOB, *args], cwd=cwd, env=env, pass_fds=(w,),
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    os.close(w)  # 쓰는 쪽이 자식에만 남아야 자식이 끝날 때 파이프가 닫힌다
+    p.flocks = queue.Queue()
+
+    def pump():
+        with os.fdopen(r, encoding="utf-8") as f:
+            for line in f:
+                p.flocks.put(json.loads(line))
+        p.flocks.put(None)
+
+    threading.Thread(target=pump, daemon=True).start()
+
+    def reap():
+        if p.poll() is None:
+            p.kill()
+        p.communicate()
+
+    test.addCleanup(reap)
+    return p
+
+
+def flock_on(test, p, path, timeout=30):
+    """spied_job 의 자식이 path 에 flock 을 부르는 자리에 닿으면 그 op 를 돌려준다. 그 자리에 닿지 않고 끝났거나
+    timeout 안에 닿지 않으면 테스트를 실패시킨다."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            call = p.flocks.get(timeout=max(0, deadline - time.monotonic()))
+        except queue.Empty:
+            test.fail("자식이 %d초 안에 %s 에 flock 을 부르지 않았다" % (timeout, path))
+        if call is None:
+            test.fail("자식이 %s 에 flock 을 부르지 않고 끝났다: %s" % (path, p.communicate()[1]))
+        if call[0] == path:
+            return call[1]

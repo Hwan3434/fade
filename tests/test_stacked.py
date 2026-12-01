@@ -37,9 +37,29 @@ def remote(test, cwd, default, branches):
 
 def pulls(ref, number, state="open", merged_at=None):
     """`gh api repos/o/r/commits/<sha>/pulls` 의 답(그 커밋이 든 PR 목록). 병합된 PR 은 state 가 closed 이고
-    merged_at 에 시각이 있다."""
+    merged_at 에 시각이 있다. GitHub 이 내지 않는 상태로는 만들지 않는다."""
+    if state not in ("open", "closed") or (merged_at and state != "closed"):
+        raise ValueError("GitHub 이 내지 않는 PR 상태: state=%r merged_at=%r" % (state, merged_at))
     return 0, json.dumps([{"head": {"ref": ref}, "base": {"ref": "main"}, "state": state, "merged_at": merged_at,
                            "html_url": "https://github.com/o/r/pull/%d" % number}]), ""
+
+
+class PullsTest(unittest.TestCase):
+    """가짜 GitHub 답은 GitHub 이 실제로 낼 수 있는 것만 만든다. state 는 open 과 closed 뿐이고, 병합된 PR 은 closed 다.
+    없는 상태(merged)로 만든 답에 기대는 테스트는 job.py 가 그 상태를 잘못 다뤄도 통과한다."""
+
+    def test_GitHub_이_내는_상태는_만든다(self):
+        for state, merged_at in (("open", None), ("closed", None), ("closed", "2026-11-01T00:00:00Z")):
+            with self.subTest(state=state, merged_at=merged_at):
+                code, out, _ = pulls("feat/a", 1, state, merged_at)
+                self.assertEqual(code, 0)
+                self.assertEqual((json.loads(out)[0]["state"], json.loads(out)[0]["merged_at"]), (state, merged_at))
+
+    def test_GitHub_이_내지_않는_상태는_오류다(self):
+        for state, merged_at in (("merged", None), ("open", "2026-11-01T00:00:00Z")):
+            with self.subTest(state=state, merged_at=merged_at):
+                with self.assertRaises(ValueError):
+                    pulls("feat/a", 1, state, merged_at)
 
 
 class Base(unittest.TestCase):
