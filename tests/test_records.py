@@ -521,7 +521,7 @@ class ReportOrderTest(Base):
 
     def test_job_의_보고_절은_기록_주소를_첫_줄에_둔다(self):
         with open(os.path.join(ROOT, "skills", "job", "SKILL.md"), encoding="utf-8") as f:
-            report = [line for line in f if line.startswith("8. **보고**")][0]
+            report = [line for line in f if line.startswith("9. **보고**")][0]
         self.assertIn("보고 첫 줄에는 그 댓글의 주소", report)
         self.assertLess(report.index("보고 첫 줄에는 그 댓글의 주소"), report.index("답을 받지 못한 질문"))
 

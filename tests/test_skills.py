@@ -189,11 +189,10 @@ class PrBodyTextTest(unittest.TestCase):
                      "한 줄"):
             self.assertIn(word, self.body)
 
-    def test_기록_댓글이_실패하면_hardener_와_보고는_기록_파일을_가리킨다(self):
-        # 본문에 전문이 없으니, PR 은 있어도 댓글이 실패하면 기록 전문은 `show --save` 의 파일에만 있다
-        hardener = read("agents/hardener.md")
-        self.assertNotIn("PR 이 없으면 기록 파일", hardener)
-        self.assertIn("댓글이 실패했으면 기록 파일", hardener)
+    def test_hardener_는_기록_파일을_받고_보고는_댓글이_실패하면_기록_파일을_가리킨다(self):
+        # hardener 는 기록 댓글을 달기 전(병합 뒤)에 돌므로, 늘 `show --save` 의 파일을 받는다
+        self.assertIn("기록 파일(`job.py show --save` 가 쓴 기록 전문)의 경로", read("agents/hardener.md"))
+        self.assertIn("`job.py show --save` 로 기록 전문을 파일에 쓰고, `fade:hardener`", step(read("skills/job/SKILL.md"), "병합 뒤"))
         report = step(read("skills/job/SKILL.md"), "보고")
         self.assertNotIn("(PR 이 없으면 `show --save`", report)
         self.assertIn("댓글이 실패했으면 `show --save`", report)
@@ -414,7 +413,7 @@ class DispatchTextTest(unittest.TestCase):
         self.assertIn("dispatch 없이도", self.text)
 
 
-GONE_WORDS = ("lead" "_gate", "DISPATCHED", "started" "_here", "human-done", "contrasted", "hardened", "attended",
+GONE_WORDS = ("lead" "_gate", "DISP" "ATCHED", "started" "_here", "human-done", "contrasted", "hardened", "attended",
               "job.py resume", "job.py stop", "job.py human", "사람이 볼 것", "사용자: <", "사용자 있음", "사용자 없음",
               "사람 없는", "사람 없음", "리드만", "리드의 대조")
 
@@ -432,8 +431,7 @@ class GoneTraceTest(unittest.TestCase):
     def test_레포_전체에서_역할_판정의_이름이_없다(self):
         tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
         found = [rel for rel in tracked if os.path.isfile(os.path.join(ROOT, rel))
-                 and any(w in open(os.path.join(ROOT, rel), encoding="utf-8", errors="replace").read()
-                         for w in GONE_WORDS[:3])]
+                 and any(w in read(rel) for w in GONE_WORDS[:3])]
         self.assertEqual(found, [])
 
 

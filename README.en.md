@@ -2,7 +2,7 @@
 
 [한국어](README.md)
 
-A plugin for Claude Code only. It holds the way a lead and its workers work, from test-first through merge, and the record script and hooks that guard that way of working. It was not built to gain features; it was built to shrink.
+A plugin for Claude Code only. It holds the way a single job works on its own, from test-first through merge, and the record script and hooks that guard that way of working. It was not built to gain features; it was built to shrink.
 
 The goal is to delete prose as models get smarter until no lines are left, hence the name fade. What shrinks is the prose. The structure that guards the process (scripts, hooks, tests) stays.
 
@@ -31,13 +31,13 @@ The goal is to delete prose as models get smarter until no lines are left, hence
 | Agent | Claude Code only. If you use another agent, read the skills and adapt them |
 | App | Not fixed. Terminal or app, it is the same wherever Claude Code runs |
 | Install | Once, into a person's Claude Code. A repo holds no files for fade |
-| Run | Local only. Cloud sessions do not load plugins, so neither lead nor worker runs there |
+| Run | Local only. Cloud sessions do not load plugins, so job does not run there |
 | OS | macOS and Linux. On Windows the hooks and `job.py` do not run |
 | Checked with | Workers were run and checked on Claude Opus 5.5. On a lower model, mistakes that deleted lines used to prevent may come back |
 
 ## How it is built
 
-- Guarding a repo (static checks, hooks, lint, tests) is that repo's job. fade holds only how a lead and its workers work on top of it.
+- Guarding a repo (static checks, hooks, lint, tests) is that repo's job. fade holds only how a job works on top of it.
 - That way of working is also guarded by structure rather than prose. `job.py` records only what it confirmed by running the command itself, and right before a merge a hook checks that record and CI.
 - A rule that a check can enforce is taken out of the skills and sent to a check. The repo's checks come first, and what differs per person belongs to that person's settings.
 - Values that differ per repo or per person (base branch, merge method, branch names, model) are not written down. The repo's rules and the person's settings decide them.
@@ -56,8 +56,8 @@ The goal is to delete prose as models get smarter until no lines are left, hence
 
 | Skill | What it does |
 |---|---|
-| `job` | The smallest unit of work. Takes one plan and carries it through test-first, implementation, evidence, trying it by hand, code review, PR, merge, and report. If you narrow the scope ("up to the PR only"), it does only that much |
-| `dispatch` | Hands a code change to a new session (a worker) running in a worktree of that repo, and checks the evidence the worker left against the done criteria |
+| `job` | The smallest unit of work. Takes one plan and carries it through test-first, implementation, evidence, trying it by hand, code review, PR, merge, after-merge cleanup, and report, on its own. It settles open choices with the recommended option and records them in the PR body, and leaves a question only when it stops. If you narrow the scope ("up to the PR only"), it does only that much |
+| `dispatch` | Writes a plan, starts a new session (a worker) in a worktree of that repo, and relays the worker's report |
 | `try` | Uses the result the way a user would and leaves screens and logs |
 | `harden` | Blocks a mistake the AI made with a check (lint, test, hook, permission setting) instead of prose in the instructions |
 | `debug` | Starts from one failing command and diagnoses a bug in a fixed order |
@@ -83,13 +83,12 @@ Subagents the skills launch. No model is fixed.
 | `skills/job/job.py` | The work record. Test failure and pass are recorded only when confirmed by running the command itself. The record lives in the worktree's git folder, so it is never committed |
 | `hooks/merge_gate.py` | Right before a merge, checks that work's record and CI. Blocks if anything is missing |
 | `hooks/review_gate.py` | Right before a review is recorded, finds the `bug-reviewer` subagent transcript and checks that it really read the diff to the end |
-| `hooks/lead_gate.py` | Keeps a worker from doing the lead's work itself (clearing a human check, the comparison, deleting a merged worktree) |
-| `hooks/permission_gate.py` | In work with nobody watching, refuses an approval prompt instead of waiting on it |
-| `hooks/destructive_gate.py` | Blocks a few irreversible commands, such as deleting the home folder or force-pushing to the default branch. **The only hook that applies to every session with fade installed** |
+| `hooks/permission_gate.py` | In a worktree with a `job` record, refuses an approval prompt instead of waiting on it. If the blocked step is needed, the job stops with `job.py ask --stop` |
+| `hooks/destructive_gate.py` | Blocks a few irreversible commands, such as deleting the home folder or force-pushing to the default branch, and any command that deletes the worktree holding the session's current folder. **The only hook that applies to every session with fade installed** |
 | `bin/` | The entry point that lets `job.py` be called without a path |
 | `tests/` | Tests for all of the above. Run on every PR. `python3 tests/run.py` runs each module in its own process, in parallel (`-v` for verbose output) |
 
-- The first four judge only in a worktree that has a `job` record. Where `job` is not used, they do nothing.
+- The first three judge only in a worktree that has a `job` record. Where `job` is not used, they do nothing.
 - If a hook crashes, it does not block and hands over to the normal permission flow.
 - What each hook blocks and cannot block is in the header comment of its file. Calling `job.py` with no arguments lists its commands.
 - Mistakes pile up in `~/.claude/fade/mistakes.jsonl`. A line is added when a hook blocks and for each finding fixed in review, and `hardener` groups them.
