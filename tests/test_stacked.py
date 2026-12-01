@@ -44,7 +44,6 @@ def pulls(ref, number, state="open", merged_at=None):
                            "html_url": "https://github.com/o/r/pull/%d" % number}]), ""
 
 
-
 class PullsTest(unittest.TestCase):
     """가짜 GitHub 답은 GitHub 이 실제로 낼 수 있는 것만 만든다. state 는 open 과 closed 뿐이고, 병합된 PR 은 closed 다.
     없는 상태(merged)로 만든 답에 기대는 테스트는 job.py 가 그 상태를 잘못 다뤄도 통과한다."""
@@ -61,6 +60,7 @@ class PullsTest(unittest.TestCase):
             with self.subTest(state=state, merged_at=merged_at):
                 with self.assertRaises(ValueError):
                     pulls("feat/a", 1, state, merged_at)
+
 
 class Base(unittest.TestCase):
     def setUp(self):
