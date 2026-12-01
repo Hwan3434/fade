@@ -12,18 +12,17 @@
 실수 기록은 작업과 레포를 넘어 모이는 한 파일(~/.claude/fade/mistakes.jsonl, 환경 변수 FADE_MISTAKES 로 바꾼다)이다.
 써 보기로 띄운 세션에는 FADE_TRY_REPO 에 써 볼 레포를 준다. 그 세션의 job.py 는 그 레포 밖의 작업 기록을 건드리지 않고,
 FADE_MISTAKES 를 정하지 않았으면 기본 실수 기록에도 쓰지 않는다.
-stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 줄씩 붙는다. 레포가 OS 임시 폴더 아래나 다른 레포의 .git 안에
+ask --stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 줄씩 붙는다. 레포가 OS 임시 폴더 아래나 다른 레포의 .git 안에
 있으면(테스트, 써 보기) FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 이 작업에서 붙인 줄의 빈 pr 칸을 채운다.
 
-  job.py start   <제목> [--pr-only] [--unattended]
-                                         작업을 시작한다. PR 까지만이면 --pr-only, 계획서가 「사용자: 없음」이면 --unattended
+  job.py start   <제목> [--pr-only]       작업을 시작한다. PR 까지만이면 --pr-only
                                          origin/<base>..HEAD 에 이 작업이 아닌 PR 의 커밋이 있으면(다른 작업 브랜치 위에 땄다)
                                          시작하지 않는다(check 와 같은 검사). base 는 origin/HEAD, 없으면 origin/main,
                                          origin/master 다. fetch 하지 않되, 로컬 origin/HEAD 가 있으면 원격의 기본 브랜치를 한 번 물어
                                          다르면 맞춘다(원격을 못 읽으면 로컬 값). 판정하지 못하면(원격 없음, gh 실패) 알림 한 줄만 낸다
                                          옵션은 다른 인자의 앞뒤 어디에 써도 읽는다(--paths 는 뒤의 인자를 모두 경로로 받으니 맨 끝에 쓴다). 모르는 옵션(-- 로 시작하고 띄어쓰기가 없는 인자)은
                                          어느 명령에서든 받지 않는다. -- 로 시작하는 한 단어를 제목, 요약, 이유 같은 값으로 넣으려면
-                                         그 앞에 -- 를 따로 둔다. 그 뒤의 인자는 모두 값이다 (job.py stop -- --x)
+                                         그 앞에 -- 를 따로 둔다. 그 뒤의 인자는 모두 값이다 (job.py ask -- --x)
   job.py scope   merge|pr                범위를 바꾼다 (사용자가 범위를 바꿨을 때)
   job.py red     <테스트 명령>           명령을 돌려 실패할 때만 기록하고 실패 출력의 끝을 찍는다 (구현 전).
                                          그때 커밋 전 변경이 있던 파일(쓰는 중인 테스트)과 그 내용도 적는다
@@ -38,22 +37,15 @@ stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 줄씩 �
   job.py log     <완료 기준> <명령> [--paths <경로>...]
                                          명령을 돌려 출력 전체를 파일로 남기고 증거로 붙인다. 출력은 종료 코드가 0 이 아닐 때만
                                          끝 40줄을 찍는다. 전체는 로그 파일에 있다. log 와 red 는 파이프(|, |&)가 든 명령
-                                         (뒤 명령의 종료 코드가 남는다), 레포 밖 OS 임시 폴더의 스크립트, 리드만 할 기록
-                                         (human-done, contrasted, hardened, resume, attended)을 부르는 명령을 받지 않는다
+                                         (뒤 명령의 종료 코드가 남는다)와 레포 밖 OS 임시 폴더의 스크립트를 받지 않는다
   job.py tried   <무엇을 어떻게> <파일>... [--paths <경로>...]
-                                         직접 써 본 기록과 그 화면·출력 파일
+                                         직접 써 본 기록과 그 화면·출력 파일. 써 볼 수 없어 사람에게 써 봐 달라고 물었으면
+                                         파일 없이 --from=<질문 번호> 로 그 답을 가리킨다(답을 적은 질문만 받는다)
                                          --paths 는 그 증거나 써 보기가 기대는 레포 안의 파일과 폴더다. 적으면 그 경로가
                                          바뀌지 않는 동안 뒤 커밋에서도 유효하고, 적지 않으면 찍은 커밋에서만 유효하다.
                                          같은 기준의 같은 명령(evidence 는 같은 파일, tried 는 같은 글)으로 다시 남기면 앞의 것을 바꾼다
   job.py drop    <완료 기준> | --tried    그 기준에 붙인 증거를, --tried 면 써 보기를 모두 지운다
   job.py try-na  <이유>                  써 볼 화면도 명령도 없는 작업일 때
-  job.py human   <사람이 볼 것>           사람만 판정할 수 있는 것이 남았을 때. 직접 써 보기를 대신하고, 병합을 막는다
-  job.py human-done <번호> <누가 무엇을 근거로 풀었나> [<근거 파일>...]
-                                         사람(또는 사람이 맡긴 리드)이 확인한 뒤 그 사람이 볼 것을 푼다. 번호는 show 의 번호다.
-                                         dispatch 워커와, 그 워크트리에서 start 를 친 것이 분명한 사람 없는 작업의 세션은
-                                         스스로 풀지 못한다(fade 훅 lead_gate 가 막는다)
-  job.py contrasted <대조 결과>          리드가 워커의 기록을 완료 기준과 대조한 결과. 리드가 워커의 워크트리에서 남긴다
-  job.py hardened <hardener 결과>        리드가 hardener 를 돌린 결과. 병합된 워커의 워크트리는 이 둘이 있어야 지운다
   job.py review-files <base>             버그 축이 볼 bug.patch(앞 리뷰가 없으면 base 와의 전체, 있으면 그 리뷰의
                                          커밋 뒤)를 쓰고, 명세 리뷰어를 띄울지 판단할 재료를 알린다. 첫 줄은 base 와의 diff 의 파일 수와 줄 수
                                          (더한 줄 + 뺀 줄), 셋째 줄부터는 파일마다 더한 줄, 뺀 줄, 경로다. 명세 리뷰어에게 줄 show
@@ -74,21 +66,14 @@ stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 줄씩 �
                                          --minor 는 막는 지적이 0 이 된 뒤 사소한 지적을 한 커밋으로 고치고, 그 커밋의 diff 만
                                          버그 축으로 본 리뷰다. 앞 리뷰가 막는 지적 0 이고 그 뒤의 커밋이 하나일 때만 받는다
   job.py door    one-way|two-way <이유와 영향 범위>
-                                         되돌릴 수 있는가. 기록이 없거나 one-way(한쪽 문)면 병합을 막는다
-  job.py ask     <질문>                  사용자에게 물은 것을 남긴다. 답을 적기 전까지 show 의 상태 줄 바로 아래에 번호째 나온다.
-                                         보고에는 첫 줄인 기록 주소 다음에 번호째 다시 적는다
-  job.py answered <번호> <답>            사용자에게 받은 답을 적는다
-  job.py stop    <이유>                  해결하지 못했거나 사용자 결정이 필요해 멈춘다. 병합을 막고 실수 기록에 남긴다.
-                                         start 가 거부해 기록이 없으면 멈춘 기록을 새로 만든다. base 위로 다시 딴 뒤의 start 가 그것을 덮는다
-  job.py resume  <누가 무엇을 근거로 풀었나>
-                                         사람(또는 사람이 맡긴 리드)이 멈춘 이유를 확인한 뒤 멈춤을 푼다. 멈춘 이유와 푼 근거가
-                                         기록에 남는다. dispatch 워커와, 그 워크트리에서 start 를 친 것이 분명한 사람 없는 작업의 세션은
-                                         스스로 풀지 못한다(fade 훅 lead_gate 가 막는다)
-  job.py attended <누가 무엇을 근거로 바꿨나>
-                                         사람 없음(--unattended)으로 시작한 작업을, 사람이 자리에 있다고 확인한 뒤 사람 있음으로
-                                         바꾼다. 그 뒤 승인 창은 거부되지 않고 사용자에게 간다. 멈춤은 따로 resume 으로 푼다.
-                                         이미 사람 있음인 작업은 받지 않는다. 리드만 남긴다(fade 훅 lead_gate 가 워커를 막는다)
-  job.py hooks   <레포> <경로>...         리드가 워커를 띄우기 전에 확인 요구에 걸리는 경로를 본다
+                                         되돌릴 수 있는가. 기록이 없으면 병합을 막는다. one-way(한쪽 문)는 「병합해도 되는가」
+                                         질문을 스스로 남겨, 답을 적기 전까지 병합을 막는다. 뒤에 two-way 로 바꾸면 그 질문은 닫힌다
+  job.py ask     <질문> [--stop]         사람에게 묻는 것을 남긴다. 답을 적기 전까지 병합을 막고, show 의 상태 줄 바로 아래에
+                                         번호째 나온다. 보고에는 첫 줄인 기록 주소 다음에 번호째 다시 적는다. 멈추는 질문이면
+                                         --stop 을 붙인다: 상태가 멈춤이 되고 실수 기록에 남는다. start 가 거부해 기록이 없으면
+                                         멈춘 기록을 새로 만든다. base 위로 다시 딴 뒤의 start 가 그것을 덮는다
+  job.py answered <번호> <답>            받은 답을 적는다. 누가 적었는지는 보지 않는다. 답을 적은 세션이 답대로 이어 간다
+  job.py hooks   <레포> <경로>...         작업을 띄우기 전에 확인 요구에 걸리는 경로를 본다
                                          그 레포의 .claude/settings.json, .claude/settings.local.json,
                                          사용자 ~/.claude/settings.json 의 PreToolUse 훅과
                                          permissions.ask·deny 규칙에 경로마다 Edit·Write 입력을 넣어 보고, ask·deny 가 나오는
@@ -130,10 +115,11 @@ import time
 
 TAIL = 40
 # 명령마다 받는 옵션. 여기 없는 명령은 옵션을 받지 않는다. --paths 는 뒤에 경로들을 받는다
-OPTIONS = {"start": ("--pr-only", "--unattended"), "review": ("--minor", "--spec", "--dropped"), "show": ("--full", "--save"),
-           "evidence": ("--paths",), "log": ("--paths",), "tried": ("--paths",), "drop": ("--tried",)}
-VALUED = ("--dropped",)  # --이름=값 꼴로 값을 받는 옵션. 나머지 옵션에 = 이 붙으면 모르는 옵션이다
-OPTION = re.compile(r"--\S+")  # 띄어쓰기가 든 글(「--unattended 를 고친다」)은 옵션이 아니다
+OPTIONS = {"start": ("--pr-only",), "review": ("--minor", "--spec", "--dropped"), "show": ("--full", "--save"),
+           "evidence": ("--paths",), "log": ("--paths",), "tried": ("--paths", "--from"), "drop": ("--tried",),
+           "ask": ("--stop",)}
+VALUED = ("--dropped", "--from")  # --이름=값 꼴로 값을 받는 옵션. 나머지 옵션에 = 이 붙으면 모르는 옵션이다
+OPTION = re.compile(r"--\S+")  # 띄어쓰기가 든 글(「--pr-only 를 고친다」)은 옵션이 아니다
 COMMANDS = re.findall(r"^  job\.py (\S+)", __doc__, re.M)
 
 
@@ -158,7 +144,31 @@ def load(cwd):
     if not p or not os.path.exists(p):
         return None
     with open(p, encoding="utf-8") as f:
-        return json.load(f)
+        return upgraded(json.load(f))
+
+
+def upgraded(state):
+    """옛 기록을 지금 꼴로 읽는다. 모르는 칸(사람 확인 기록 등)은 무시하고, 옛 멈춤(stopped)과 질문 없는 한쪽 문은
+    답 없는 질문으로 바꾼다. 병합 훅과 승인 창 훅도 load 로 읽으니 같은 판정을 받는다."""
+    state.setdefault("questions", [])
+    if state.get("stopped"):
+        ask_question(state, state["stopped"], stop=True)
+    state.pop("stopped", None)
+    door = state.get("door")
+    if door and door["kind"] == "one-way" and not door.get("question"):
+        door["question"] = ask_question(state, merge_question(door["why"]))["id"]
+    return state
+
+
+def ask_question(state, question, stop=False):
+    questions = state.setdefault("questions", [])
+    q = {"id": len(questions) + 1, "question": question, "answer": None, "stop": stop}
+    questions.append(q)
+    return q
+
+
+def merge_question(why):
+    return "병합해도 되는가: 되돌릴 수 없는 변경이다(%s)" % why
 
 
 def save(cwd, state):
@@ -264,10 +274,6 @@ def run(cwd, command):
     return r.returncode, r.stdout
 
 
-LEAD_COMMANDS = ("human-done", "contrasted", "hardened", "resume", "attended")
-LEAD_WORDS = re.compile(r"job\.py\W+(human-done|contrasted|hardened|resume|attended)\b")  # 해석하지 못한 명령에 쓴다
-
-
 def unquoted_pipe(command):
     """명령 줄 맨 위의 파이프(| 와 |&). || 와, 따옴표 안·명령 치환($(...), 백틱) 안의 파이프는 아니다. 명령 치환 안의
     파이프는 그 값만 정하고 명령 줄의 종료 코드를 가리지 않는다."""
@@ -303,7 +309,7 @@ def unquoted_pipe(command):
 OPERATORS = {";", "&", "&&", "|", "||", "|&", "(", ")", "\n"}
 INTERPRETERS = re.compile(r"^(sh|bash|zsh|dash|python\S*|node|ruby|perl|source|\.)$")
 # 명령을 감싸는 명령과 그 옵션 가운데 값을 따로 받는 것. 옵션(과 timeout 의 시간, nice 의 값)을 건너뛴 다음 낱말이
-# 명령 자리다. 병합 훅도 이 표를 읽는다(삭제 훅과 리드 훅은 병합 훅의 해석을 쓴다)
+# 명령 자리다. 병합 훅도 이 표를 읽는다(삭제 훅은 병합 훅의 해석을 쓴다)
 WRAPPERS = {"sudo": {"-u", "-g", "-p", "-C", "-D", "-h", "-R", "-T", "-U", "-r", "-t", "--user", "--group"},
             "env": {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}, "command": set(), "exec": {"-a"},
             "nohup": set(), "time": {"-f", "-o", "--format", "--output"}, "nice": {"-n", "--adjustment"},
@@ -354,11 +360,6 @@ def refused(cwd, command):
         return ("파이프(| 나 |&)가 든 명령은 마지막 명령의 종료 코드만 남아 앞 명령의 실패를 가린다. 파이프 없이 명령을 "
                 "그대로 준다(출력 전체는 로그 파일에 남는다)")
     parsed = command_words(command)
-    tokens = parsed[1] if parsed else []
-    if (any(os.path.basename(t) == "job.py" and nxt in LEAD_COMMANDS for t, nxt in zip(tokens, tokens[1:]))
-            if parsed else LEAD_WORDS.search(command)):
-        return ("리드나 사람만 남길 기록(human-done, contrasted, hardened, resume, attended)을 log·red 로 감싸 부르지 않는다. "
-                "사람이 확인한 뒤 사람이나 리드가 직접 부른다")
     if not parsed or under_temp(top_dir(cwd)):
         return None  # 레포 자신이 임시 폴더 아래면(테스트, 써 보기) 그 안의 스크립트를 부른다
     for w in parsed[0]:
@@ -537,7 +538,7 @@ def put(records, new, same):
     records.append(new)
 
 
-SOURCES = ("review", "ci", "try", "user")  # slip 이 받는 출처. gate, permission, stop 은 훅과 stop 이 스스로 쓴다
+SOURCES = ("review", "ci", "try", "user")  # slip 이 받는 출처. gate, permission, stop 은 훅과 ask --stop 이 스스로 쓴다
 KEY = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
 
@@ -709,8 +710,9 @@ def mark(args):
 def status(state):
     if state["merged"]:
         return "병합됨"
-    if state.get("stopped"):
-        return "멈춤(%s)" % state["stopped"]
+    left = open_questions(state)
+    if any(q.get("stop") for q in left):
+        return "멈춤(답을 기다리는 질문 %s번)" % ", ".join(str(q["id"]) for q in left)
     if state["scope"] == "pr" and state["pr"]:
         return "PR 까지"
     return "진행 중"
@@ -722,8 +724,9 @@ def missing(state, cwd):
     now = head(cwd)
     s = short(now)
     out = []
-    if state.get("stopped"):
-        out.append("멈춤: " + state["stopped"])
+    for q in open_questions(state):
+        out.append("답을 받지 못한 질문 %d: %s. 답을 받으면 job.py answered %d \"<답>\" 으로 적는다"
+                   % (q["id"], q["question"], q["id"]))
     if state["scope"] == "pr":
         out.append("이번 작업은 PR 까지만이다. 병합하지 않는다")
     if not state["no_test"]:
@@ -739,17 +742,16 @@ def missing(state, cwd):
         old = [name_of(e) for e in state["evidence"] if e["criterion"] == c and not holds(cwd, e, now)]
         if old:
             out.append("증거: 「%s」의 낡은 증거 " % c + stale % (", ".join(old), s, "명령이나 파일로"))
-    if not state["try_na"] and not state["human"]:
+    if not state["try_na"]:
         old = [name_of(t) for t in state["tried"] if not holds(cwd, t, now)]
         if not state["tried"]:
-            out.append("직접 써 보기: 기록이 없다. 써 볼 것이 없는 작업이면 try-na, 지금 못 하면 human 으로 남긴다")
+            out.append("직접 써 보기: 기록이 없다. 써 볼 것이 없는 작업이면 try-na, 써 볼 수 없으면 사람에게 써 봐 달라고 "
+                       "ask --stop 으로 묻고 답을 tried --from=<질문 번호> 로 남긴다")
         elif old:
             out.append("직접 써 보기: 낡은 기록 " + stale % (", ".join(old), s, "글로") + ". 더 하지 않을 것은 drop --tried 로 지운다")
     door = state.get("door")
     if not door:
         out.append("되돌릴 수 있는가: 기록이 없다. job.py door one-way|two-way \"<이유와 영향 범위>\" 로 남긴다")
-    elif door["kind"] == "one-way":
-        out.append("한쪽 문(되돌릴 수 없음): %s. 병합은 사용자가 정한다" % door["why"])
     review = state.get("review")
     if not review:
         out.append("리뷰: 기록이 없다. 코드 리뷰를 돌리고 job.py review <남은 막는 지적 수> <요약> [--spec] 으로 남긴다")
@@ -757,14 +759,6 @@ def missing(state, cwd):
         out.append("리뷰: 마지막 커밋(%s)에서 커밋 전 변경 없이 다시 하지 않았다" % s)
     elif review["left"]:
         out.append("리뷰: 남은 막는 지적 %d개" % review["left"])
-    done = state.get("human_done") or {}
-    for n, h in enumerate(state["human"], 1):
-        d = done.get(str(n))
-        if not d:
-            out.append("사람이 볼 것 %d: %s. 사람이 확인한 뒤 job.py human-done %d \"<누가 무엇을 근거로>\" 로 푼다" % (n, h, n))
-        elif not holds(cwd, d, now):  # 사람이 본 뒤 코드가 바뀌었다
-            out.append("사람이 볼 것 %d: %s. 푼 커밋(%s) 뒤로 바뀌어 낡았다. 마지막 커밋(%s)에서 다시 확인하고 푼다"
-                       % (n, h, at(d), s))
     return out
 
 
@@ -866,7 +860,7 @@ def detail(record):
 
 
 def open_questions(state):
-    return [q for q in state.get("questions", []) if q["answer"] is None]  # start 가 이 칸을 넣기 전에 시작한 기록에는 없다
+    return [q for q in state.get("questions", []) if q["answer"] is None and not q.get("closed")]
 
 
 def show(state, cwd, full=False):
@@ -880,14 +874,8 @@ def show(state, cwd, full=False):
     for q in questions:
         if q["answer"] is not None:
             lines.append("- 물은 것: %d. %s → %s" % (q["id"], q["question"], q["answer"]))
-    if state.get("unattended"):
-        lines.append("- 사람 없음: 승인 창이 뜨면 기다리지 않고 거부된다")
-    for a in state.get("attended", []):
-        lines.append("- 사람 있음으로 바뀜(커밋 %s): %s" % (at(a), a["by"]))
-    for r in state.get("resumed", []):
-        lines.append("- 멈췄다 풀림(커밋 %s): %s → %s" % (at(r), r["stop"], r["by"]))
-    if state.get("stopped"):
-        lines.append("- 멈춤: " + state["stopped"])
+        elif q.get("closed"):
+            lines.append("- 닫은 질문: %d. %s → %s" % (q["id"], q["question"], q["closed"]))
     if state["no_test"]:
         lines.append("- 테스트: 없음 — " + state["no_test"])
     for old in state.get("red_history", []):
@@ -910,17 +898,11 @@ def show(state, cwd, full=False):
     if state["tried"]:
         lines.append("- 직접 써 보기:")
         for t in state["tried"]:
-            lines.append("  - " + t["what"] + (detail(t) if full else " (커밋 %s)" % commits([t])))
+            asked = " (질문 %d번의 답)" % t["from"] if t.get("from") else ""
+            lines.append("  - " + t["what"] + asked + (detail(t) if full else " (커밋 %s)" % commits([t])))
             lines += file_lines(t["files"]) if full else []
     if state["try_na"]:
         lines.append("- 직접 써 보기: 해당 없음 — " + state["try_na"])
-    done = state.get("human_done") or {}
-    for n, h in enumerate(state["human"], 1):
-        d = done.get(str(n))
-        state_ = "" if not d else (" → 풀림(커밋 %s): %s%s" % (at(d), d["by"], "" if holds(cwd, d, head(cwd)) else
-                                                             ". 그 뒤 커밋이 바뀌어 낡았다"))
-        lines.append("- 사람이 볼 것 %d: %s%s" % (n, h, state_))
-        lines += file_lines(d["files"]) if d and full else []
     door = state.get("door")
     if door:
         lines.append("- 되돌릴 수 있는가: %s — %s" % ("한쪽 문" if door["kind"] == "one-way" else "양쪽 문", door["why"]))
@@ -936,9 +918,6 @@ def show(state, cwd, full=False):
             " — " + review["note"] if review["note"] else ""))
     if state["pr"]:
         lines.append("- PR: " + state["pr"])
-    for key, label in (("contrasted", "리드의 대조"), ("hardened", "hardener")):
-        if state.get(key):
-            lines.append("- %s(커밋 %s): %s" % (label, at(state[key]), state[key]["note"]))
     if state["merged"]:
         lines.append("- 병합: " + state["merged"]["commit"] + (" · " + state["merged"]["ci"] if state["merged"]["ci"] else ""))
     return mask("\n".join(lines))
@@ -1103,7 +1082,7 @@ def hooks_check(args):
         print("결과: 훅 실패 — 판정하지 못한 것이 있다. 워커를 띄우지 않고 사용자에게 알린다")
         sys.exit(2)
     if verdicts:
-        print("결과: 걸림 — ask·deny 가 나오는 경로가 있다. 사용자: 없음으로 띄우면 이 자리에서 멈춘다")
+        print("결과: 걸림 — ask·deny 가 나오는 경로가 있다. job 기록이 있는 워크트리에서는 승인 창이 거부되니, 띄우면 이 자리에서 멈춘다")
         sys.exit(1)
     print("결과: 통과 — 걸리는 경로가 없다")
     sys.exit(0)
@@ -1320,6 +1299,21 @@ def minor_spec_head(cwd, prev, now):
     return prev.get("spec_head")
 
 
+def answered_question(state, options):
+    """tried --from=<번호> 가 가리키는, 답을 적은 질문의 번호. --from 이 없으면 None."""
+    given = [o.split("=", 1)[1] for o in options if o.startswith("--from=")]
+    if "--from" in options or (given and not given[0].isdigit()):
+        sys.exit("--from=<질문 번호> 는 답을 적은 질문의 번호다\n" + usage("tried"))
+    if not given:
+        return None
+    n, questions = int(given[0]), state.get("questions", [])
+    if not 1 <= n <= len(questions):
+        sys.exit("기록에 없는 질문 번호다: %d (%d개)" % (n, len(questions)))
+    if questions[n - 1]["answer"] is None:
+        sys.exit("질문 %d번에 아직 답이 없다. 사람이 알려 준 결과를 job.py answered %d \"<답>\" 으로 적은 뒤 남긴다" % (n, n))
+    return n
+
+
 def need_files(cwd, paths):
     if not paths:
         sys.exit("파일이 하나도 없다. 화면이면 스크린샷, 명령이면 출력 파일의 경로를 준다")
@@ -1340,9 +1334,8 @@ NOT_WRITTEN = "임시 폴더나 다른 레포의 .git 안에 있는 레포라 �
 
 def new_state(cwd, title, options):
     return {"title": title, "scope": "pr" if "--pr-only" in options else "merge", "started": time.time(),
-            "branch": branch(cwd), "unattended": "--unattended" in options,
-            "red": None, "green": None, "no_test": None, "evidence": [], "tried": [], "try_na": None,
-            "human": [], "questions": [], "review": None, "door": None, "stopped": None, "pr": None, "merged": None}
+            "branch": branch(cwd), "red": None, "green": None, "no_test": None, "evidence": [], "tried": [], "try_na": None,
+            "questions": [], "review": None, "door": None, "pr": None, "merged": None}
 
 
 def main(argv):
@@ -1350,7 +1343,7 @@ def main(argv):
         sys.exit(__doc__)
     cmd, cwd = argv[1], os.getcwd()
     if cmd not in COMMANDS:
-        sys.exit(__doc__)
+        sys.exit("모르는 명령: %s\n%s" % (cmd, __doc__))
     if cmd == "hooks":  # 작업 기록을 건드리지 않으니 써 보기 세션 검사가 없다. 거부도 종료 코드 2 로만 끝낸다(1 은 걸림)
         rest = argv[2:]
         end = rest.index("--") if "--" in rest else len(rest)
@@ -1382,21 +1375,19 @@ def main(argv):
         sync_origin_head(cwd)
         stack = stacked(cwd, {branch(cwd)}, None)
         if stack:
-            sys.exit("%s\n시작하지 않았다. %s 에서 브랜치를 다시 따라. 사람 없는 작업이면 `job.py stop \"<이유>\"` 으로 "
-                     "남기고 끝내라" % stack)
+            sys.exit("%s\n시작하지 않았다. %s 에서 브랜치를 다시 따라. 다시 딸 수 없으면 `job.py ask --stop \"<이유와 물을 것>\"` "
+                     "으로 남기고 끝내라" % stack)
         state = new_state(cwd, args[0], options)
         save(cwd, state)
-        print("작업을 시작했다: 「%s」 (범위: %s%s)" % (brief(args[0]), "PR 까지" if state["scope"] == "pr" else "병합까지",
-                                                   ", 사람 없음" if state["unattended"] else ""))
+        print("작업을 시작했다: 「%s」 (범위: %s)" % (brief(args[0]), "PR 까지" if state["scope"] == "pr" else "병합까지"))
         print("기록 전체는 `job.py show`, 병합 조건에서 빠진 것은 `job.py check` 로 본다")
         return
-    if state is None and cmd == "stop":  # start 가 거부한 작업도 멈춤을 남겨 병합을 막고 보고하게 한다
+    if state is None and cmd == "ask" and "--stop" in options:  # start 가 거부한 작업도 멈춤을 남겨 병합을 막고 보고하게 한다
         state = dict(new_state(cwd, "(시작하지 못한 작업)", ()), unstarted=True)
     if state is None:
         sys.exit("작업 기록이 없다. job.py start 부터 한다")
-    need = {"scope": 1, "red": 1, "no-test": 1, "evidence": 2, "log": 2, "tried": 1, "try-na": 1, "human": 1,
-            "human-done": 2, "contrasted": 1, "hardened": 1, "resume": 1, "attended": 1,
-            "review": 1, "review-files": 1, "door": 2, "ask": 1, "answered": 2, "stop": 1, "slip": 1, "pr": 1, "merged": 1}
+    need = {"scope": 1, "red": 1, "no-test": 1, "evidence": 2, "log": 2, "tried": 1, "try-na": 1,
+            "review": 1, "review-files": 1, "door": 2, "ask": 1, "answered": 2, "slip": 1, "pr": 1, "merged": 1}
     if len(args) < need.get(cmd, 0):
         sys.exit(usage(cmd))
     if cmd == "show":
@@ -1490,29 +1481,16 @@ def main(argv):
             said += ("\n종료 코드가 0 이 아니라 출력 끝(%d줄까지)을 붙인다. 전체는 로그 파일에 있다:\n%s" % (TAIL, tail_of(out))
                      if out.strip() else "\n종료 코드가 0 이 아니고, 명령이 아무것도 찍지 않았다")
     elif cmd == "tried":
-        record = {"what": args[0], "files": need_files(cwd, args[1:]), "paths": repo_paths(cwd, paths), **where(cwd)}
+        asked = answered_question(state, options)
+        files = need_files(cwd, args[1:]) if args[1:] or not asked else []
+        record = {"what": args[0], "files": files, "paths": repo_paths(cwd, paths), **where(cwd)}
+        if asked:
+            record["from"] = asked
         put(state["tried"], record, ("what",))
         said = "써 보기를 기록했다: %s (파일 %d개, %s)" % (name_of(record), len(record["files"]), taken(record))
     elif cmd == "try-na":
         state["try_na"] = args[0]
         said = "써 보기 해당 없음을 기록했다: " + brief(args[0])
-    elif cmd == "human":
-        state["human"].append(args[0])
-        said = "사람이 볼 것을 기록했다: %s. 남아 있으면 병합하지 않는다" % brief(args[0])
-    elif cmd == "human-done":
-        if not (args[0].isascii() and args[0].isdigit()) or not 1 <= int(args[0]) <= len(state["human"]):
-            sys.exit("기록에 없는 사람이 볼 것의 번호다: %s (%d개)" % (args[0], len(state["human"])))
-        if not args[1].strip():
-            sys.exit("누가 무엇을 근거로 풀었는지가 비었다\n" + usage("human-done"))
-        files = need_files(cwd, args[2:]) if args[2:] else []
-        n = int(args[0])  # 01 과 1 은 같은 항목이다
-        state.setdefault("human_done", {})[str(n)] = {"by": args[1], "files": files, "at": time.time(), **where(cwd)}
-        said = "사람이 볼 것 %d번을 풀었다: %s. 이 커밋에서만 유효하다(커밋이 바뀌면 다시 확인한다)" % (n, brief(args[1]))
-    elif cmd in ("contrasted", "hardened"):
-        if not args[0].strip():
-            sys.exit("결과가 비었다\n" + usage(cmd))
-        state[cmd] = {"note": args[0], "at": time.time(), **where(cwd)}
-        said = "%s 를 기록했다: %s" % ("리드의 대조" if cmd == "contrasted" else "hardener 결과", brief(args[0]))
     elif cmd == "review":
         if not args[0].isdigit():
             sys.exit("남은 막는 지적 수는 0 이상의 정수다")
@@ -1570,48 +1548,44 @@ def main(argv):
     elif cmd == "door":
         if args[0] not in ("one-way", "two-way") or not args[1].strip():
             sys.exit("job.py door one-way|two-way \"<이유와 영향 범위>\"")
+        old = state.get("door") or {}
+        for q in state["questions"]:  # 앞의 한쪽 문 질문은 답이 없으면 닫는다. 한쪽 문이면 새 이유로 다시 묻는다
+            if q["id"] == old.get("question") and q["answer"] is None and not q.get("closed"):
+                q["closed"] = "door 를 다시 기록해 닫았다"
         state["door"] = {"kind": args[0], "why": args[1]}
-        said = "되돌릴 수 있는가를 기록했다: " + ("한쪽 문. 병합은 사용자가 정한다" if args[0] == "one-way" else "양쪽 문")
+        if args[0] == "one-way":
+            q = ask_question(state, merge_question(args[1]))
+            state["door"]["question"] = q["id"]
+            said = ("되돌릴 수 있는가를 기록했다: 한쪽 문. 질문 %d번(병합해도 되는가)의 답을 받기 전까지 병합을 막는다. "
+                    "멈추고 묻는다" % q["id"])
+        else:
+            said = "되돌릴 수 있는가를 기록했다: 양쪽 문"
     elif cmd == "ask":
-        if not args[0].strip():
-            sys.exit("질문이 비었다\n" + usage("ask"))
-        questions = state.setdefault("questions", [])
-        questions.append({"id": len(questions) + 1, "question": args[0], "answer": None})
-        said = "질문 %d번을 남겼다. 답을 받으면 job.py answered %d \"<답>\" 으로 적는다" % (len(questions), len(questions))
+        if len(args) != 1 or not args[0].strip():
+            sys.exit("질문은 따옴표로 묶어 하나로 준다\n" + usage("ask"))
+        stop = "--stop" in options
+        q = ask_question(state, args[0], stop=stop)
+        said = "질문 %d번을 남겼다. 답을 받기 전까지 병합을 막는다. 답을 받으면 job.py answered %d \"<답>\" 으로 적는다" % (
+            q["id"], q["id"])
+        if stop:
+            save(cwd, state)  # 멈춤 기록이 먼저다. 실수 기록이 실패해도 멈춤은 남는다
+            written = add_mistake(cwd, state, "stop", args[0])
+            said += ". 멈춤이라 %s" % ("실수 기록에 남겼다" if written else NOT_WRITTEN)
     elif cmd == "answered":
         questions = state.get("questions", [])
         if not args[0].isdigit() or not 1 <= int(args[0]) <= len(questions):
             sys.exit("기록에 없는 질문 번호다: %s (%d개)" % (args[0], len(questions)))
+        if questions[int(args[0]) - 1].get("closed"):
+            sys.exit("닫은 질문이다: %s" % args[0])
         if not args[1].strip():
             sys.exit("답이 비었다\n" + usage("answered"))
         questions[int(args[0]) - 1]["answer"] = args[1]
         said = "질문 %d번의 답을 적었다" % int(args[0])
-    elif cmd == "stop":
-        state["stopped"] = args[0]
-        save(cwd, state)
-        written = add_mistake(cwd, state, "stop", args[0])
-        said = "멈춤을 기록했다: %s. 병합을 막고 %s" % (brief(args[0]), "실수 기록에 남겼다" if written else NOT_WRITTEN)
-    elif cmd == "resume":
-        if not state.get("stopped"):
-            sys.exit("멈춘 작업이 아니다")
-        if not args[0].strip():
-            sys.exit("누가 무엇을 근거로 풀었는지가 비었다\n" + usage("resume"))
-        state.setdefault("resumed", []).append({"stop": state["stopped"], "by": args[0], "at": time.time(), **where(cwd)})
-        said = "멈춤을 풀었다: %s (멈춘 이유: %s)" % (brief(args[0]), brief(state["stopped"]))
-        state["stopped"] = None
-    elif cmd == "attended":
-        if not state.get("unattended"):
-            sys.exit("이미 사람 있음인 작업이다")
-        if not args[0].strip():
-            sys.exit("누가 무엇을 근거로 바꿨는지가 비었다\n" + usage("attended"))
-        state["unattended"] = False
-        state.setdefault("attended", []).append({"by": args[0], "at": time.time(), **where(cwd)})
-        said = "사람 있음으로 바꿨다: %s. 이제 승인 창이 사용자에게 간다" % brief(args[0])
     elif cmd == "slip":
         keys = list(dict.fromkeys(r["key"] for r in reversed(mistake_rows()) if r.get("key")))
         if args[0] not in SOURCES or len(args) != 3 or not KEY.fullmatch(args[1]) or not args[2].strip():
             sys.exit("job.py slip %s <key> \"<무엇을 잘못했나>\". key 는 같은 실수끼리 묶는 이름(영문 소문자, 숫자, -)이고, "
-                     "같은 실수의 key 가 있으면 그것을 쓴다. 병합 훅·승인 창 훅·stop 은 스스로 남긴다\n있는 key: %s"
+                     "같은 실수의 key 가 있으면 그것을 쓴다. 병합 훅·승인 창 훅·ask --stop 은 스스로 남긴다\n있는 key: %s"
                      % ("|".join(SOURCES), ", ".join(keys[:30]) or "없음"))
         source, key, what = args
         written = add_mistake(cwd, state, source, what, key)

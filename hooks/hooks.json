@@ -15,10 +15,6 @@
           {
             "type": "command",
             "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/destructive_gate.py\""
-          },
-          {
-            "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/lead_gate.py\""
           }
         ]
       }

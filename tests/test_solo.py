@@ -261,7 +261,7 @@ class SelfWorktreeTest(unittest.TestCase):
                              ("rm -rf %s" % self.wt, self.wt),
                              ("rm -rf .", self.wt),
                              ("rm -r ../x", self.wt),
-                             ("rm -rf ../../worktrees", sub),
+                             ("rm -rf ../../../worktrees", sub),
                              ("rm -rf %s" % self.wt, sub)):
             out = self.run_hook(command, cwd)
             self.assertIsNotNone(out, command)

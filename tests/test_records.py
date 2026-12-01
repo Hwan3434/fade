@@ -35,7 +35,7 @@ class Base(unittest.TestCase):
         cls.addClassCleanup(origin.cleanup)
         cls.origin = origin.name
         commit_and_switch(cls.origin, "feat/x")
-        must(job(cls.origin, "start", "작업", "--unattended"))
+        must(job(cls.origin, "start", "작업"))
 
     def setUp(self):
         self.repo = copied(self.origin)
@@ -89,12 +89,12 @@ class MaskTest(Base):
 class TempRepoTest(Base):
     """OS 임시 폴더의 레포(테스트, 써 보기)는 FADE_MISTAKES 를 정하지 않으면 진짜 실수 기록에 쓰지 않는다."""
 
-    def test_stop_과_slip_은_임시_레포에서_기본_실수_기록에_쓰지_않는다(self):
+    def test_멈춤_질문과_slip_은_임시_레포에서_기본_실수_기록에_쓰지_않는다(self):
         env = self.no_log_env()
         r = job(self.cwd, "slip", "user", "branch-name", "브랜치 이름을 어겼다", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("임시 폴더", r.stdout)
-        self.assertEqual(job(self.cwd, "stop", "멈춤", env=env).returncode, 0)
+        self.assertEqual(job(self.cwd, "ask", "--stop", "멈춤", env=env).returncode, 0)
         self.assertFalse(os.path.exists(self.default_log()))
 
     def test_pr_과_mark_도_임시_레포에서는_기본_실수_기록을_건드리지_않는다(self):
@@ -190,7 +190,7 @@ class TempRepoTest(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(".git 안", r.stdout)
         self.assertIn("임시 폴더", r.stdout)
-        self.assertEqual(job(inside, "stop", "멈춤", env=self.no_log_env()).returncode, 0)
+        self.assertEqual(job(inside, "ask", "--stop", "멈춤", env=self.no_log_env()).returncode, 0)
         self.assertFalse(os.path.exists(self.default_log()))
 
     def test_다른_레포의_git_폴더_안_레포에서는_훅도_쓰지_않고_막기는_한다(self):

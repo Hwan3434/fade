@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""사람 없는 fade job 에서 승인 창이 뜨려 하면 기다리지 않고 거부한다.
+"""fade job 에서 승인 창이 뜨려 하면 기다리지 않고 거부한다.
 
-`job.py start --unattended` 로 시작한 작업의 브랜치에서만 판정한다. 기록은 세션의 현재 폴더만이 아니라
+job 은 사람을 기다리지 않고 병합까지 간다. 그래서 job 기록이 있는 워크트리(병합이 기록된 작업도)에 닿는 일이면
+사람이 자리에 있든 없든 늘 거부하고, 막힌 명령으로 남긴다. 그 브랜치의 기록만 본다. 기록은 세션의 현재 폴더만이 아니라
 명령이 가리키는 폴더(같은 명령 줄의 cd, git -C)와 파일 도구가 고치는 파일의 폴더에서도 찾는다.
 그 밖의 세션이나 이 훅이 오류로 죽은 경우에는 아무 판정도 내지 않고 평소처럼 승인 창이 뜬다. 막기만 하고 허용은 하지 않는다. 거부하면 실수 기록에 한 줄 남긴다.
 """
@@ -16,8 +17,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import merge_gate  # noqa: E402
 
 
-def unattended_job(data):
-    """승인 창을 띄우려는 일이 닿는 사람 없는 job 의 (기록, 워크트리). 없으면 None."""
+def touched_job(data):
+    """승인 창을 띄우려는 일이 닿는 job 의 (기록, 워크트리). 없으면 None."""
     cwd = data.get("cwd") or os.getcwd()
     tool_input = data.get("tool_input") or {}
     try:
@@ -32,14 +33,14 @@ def unattended_job(data):
             places.append(path)
     for place in [p for p in places if p] + [cwd]:
         found = merge_gate.job_at(place, merged_too=True)
-        if found and found[0].get("unattended"):
+        if found:
             return found
     return None
 
 
 def main():
     data = json.load(sys.stdin)
-    found = unattended_job(data)
+    found = touched_job(data)
     if not found:
         return
     state, cwd = found
@@ -47,9 +48,9 @@ def main():
     command = (data.get("tool_input") or {}).get("command")
     if command:
         what += " `" + command + "`"
-    message = ("사람 없는 fade job 이라 승인을 기다리지 않고 거부했다: " + what + ". 형태를 바꿔 다시 시도하지 않는다. "
-               "완료 기준을 채우는 데 꼭 필요한 일이면 `job.py stop \"<막힌 자리와 이유>\"` 로 남기고 사용자에게 보고한 뒤 끝낸다. "
-               "필요하지 않은 곁가지(정리, 미리 보기)면 그 일을 빼고 진행하고 보고에 적는다.")
+    message = ("fade job 이라 승인을 기다리지 않고 거부했다: " + what + ". 형태를 바꿔 다시 시도하지 않는다. "
+               "완료 기준을 채우는 데 꼭 필요한 일이면 `job.py ask --stop \"<막힌 자리와 이유, 사람에게 물을 것>\"` 으로 남기고 "
+               "보고한 뒤 끝낸다. 필요하지 않은 곁가지(정리, 미리 보기, 병합 뒤 단계)면 그 일을 빼고 진행하고 보고에 적는다.")
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest",
                                              "decision": {"behavior": "deny", "message": message, "interrupt": False}}},
                      ensure_ascii=False), flush=True)

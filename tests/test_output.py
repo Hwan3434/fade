@@ -39,7 +39,7 @@ class RecordOutputTest(unittest.TestCase):
         return r.stdout
 
     def test_기록_명령은_무엇을_기록했는지_두_줄_이하로만_찍는다(self):
-        self.assertIn("job 의 출력을 줄인다", self.short("start", "job 의 출력을 줄인다", "--unattended"))
+        self.assertIn("job 의 출력을 줄인다", self.short("start", "job 의 출력을 줄인다"))
         self.short("scope", "pr")
         self.short("scope", "merge")
         self.assertIn("test -f done.txt", self.short("red", "test -f done.txt"))
@@ -52,18 +52,17 @@ class RecordOutputTest(unittest.TestCase):
         self.short("drop", "기준 1")
         self.short("drop", "--tried")
         self.short("try-na", "써 볼 화면도 명령도 없다")
-        self.short("human", "앱 화면은 사람이 본다")
+        self.short("ask", "A 와 B 중 무엇으로 할까")
         self.assertIn("0", self.short("review", "0", "작은 변경이라 버그 축만"))
         self.assertIn("양쪽 문", self.short("door", "two-way", "revert 하면 돌아간다"))
         self.short("pr", "https://github.com/o/r/pull/7")
         self.short("slip", "user", "pr-number", "PR 본문에 번호를 썼다")
-        self.short("stop", "같은 실패를 두 번 고쳐도 남는다")
+        self.short("ask", "--stop", "같은 실패를 두 번 고쳐도 남는다. 어떻게 할까")
         self.assertIn("abc1234", self.short("merged", "abc1234", "base CI 통과"))
 
-    def test_start_는_범위와_사람_없음을_한_줄에_알린다(self):
-        out = self.short("start", "제목", "--unattended", "--pr-only")
+    def test_start_는_범위를_한_줄에_알린다(self):
+        out = self.short("start", "제목", "--pr-only")
         self.assertIn("PR 까지", out)
-        self.assertIn("사람 없음", out)
 
     def test_log_는_성공하면_명령_출력을_찍지_않고_종료_코드와_로그_경로만_알린다(self):
         self.short("start", "작업")
