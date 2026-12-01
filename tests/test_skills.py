@@ -492,8 +492,7 @@ class TakeIntakeTest(unittest.TestCase):
             self.assertIn(word, self.intake, word)
 
     def test_빈_값_입력이_비었거나_바꿀_것이_없으면_이슈를_만들지_않는다(self):
-        self.assertIn("입력이 비었거나 바꿀 것이 없으면", self.intake)
-        self.assertIn("이슈를 만들지 않", self.intake)
+        self.assertIn("입력이 비었거나 바꿀 것이 없으면 이슈를 만들지 않", self.intake)
 
 
 class TakePlanTest(unittest.TestCase):
@@ -552,6 +551,11 @@ class CrossCheckTest(unittest.TestCase):
         self.assertIn("`stages/crosscheck.md`", step(self.job, "대조"))
         self.assertLess(self.job.index("**병합 뒤**"), self.job.index("**대조**"))
         self.assertLess(self.job.index("**대조**"), self.job.index("**보고**"))
+
+    def test_take_는_실행_계획_댓글_주소를_계획서에_채우고_계획서를_고치면_새_댓글을_단다(self):
+        take = read("skills/take/SKILL.md")
+        self.assertIn("찍힌 댓글 주소를 계획서들의 「실행 계획:」에 채워", take)
+        self.assertIn("계획서를 고쳤으면 2. 갈림의 6번대로 새 실행 계획 댓글", section(take, "계획서 빈칸 검사"))
 
     def test_take_가_쓰는_제목을_그대로_찾는다(self):
         self.assertIn("# 실행 계획:", self.text)
