@@ -139,6 +139,7 @@ class ReportTextTest(unittest.TestCase):
         merged = [i for i, s in enumerate(steps) if "job.py merged" in s]
         self.assertEqual(len(comment), 1, steps)
         self.assertEqual(len(merging), 1, steps)
+        self.assertTrue(checked and merged, steps)
         self.assertLess(checked[0], comment[0])
         self.assertEqual(comment[0] + 1, merging[0])  # 병합 명령 바로 앞
         self.assertLess(merging[0], merged[0])
