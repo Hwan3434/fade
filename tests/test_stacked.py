@@ -37,7 +37,9 @@ def remote(test, cwd, default, branches):
 
 def pulls(ref, number, state="open", merged_at=None):
     """`gh api repos/o/r/commits/<sha>/pulls` 의 답(그 커밋이 든 PR 목록). 병합된 PR 은 state 가 closed 이고
-    merged_at 에 시각이 있다."""
+    merged_at 에 시각이 있다. GitHub 이 내지 않는 상태로는 만들지 않는다."""
+    if state not in ("open", "closed") or (merged_at and state != "closed"):
+        raise ValueError("GitHub 이 내지 않는 PR 상태: state=%r merged_at=%r" % (state, merged_at))
     return 0, json.dumps([{"head": {"ref": ref}, "base": {"ref": "main"}, "state": state, "merged_at": merged_at,
                            "html_url": "https://github.com/o/r/pull/%d" % number}]), ""
 

@@ -1,4 +1,5 @@
 """기록이 공개 PR 에 사용자명을 올리지 않고, 실수 기록이 진짜 실수만 받고 묶이게 한다."""
+import fcntl
 import json
 import os
 import subprocess
@@ -7,7 +8,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from helpers import GATE, PERMISSION, ROOT, commit_and_switch, copied, fake_gh, git_repo, hook, job, mistakes, must
+from helpers import (GATE, PERMISSION, ROOT, commit_and_switch, copied, fake_gh, flock_on, git_repo, hook, job, mistakes,
+                     must, spied_job)
 
 sys.path.insert(0, os.path.join(ROOT, "skills", "job"))
 import job as job_py  # noqa: E402  레포 자리를 알리는 함수를 바꿔 끼우는 단위 테스트가 쓴다
@@ -450,23 +452,18 @@ class LockTest(Base):
     """실수 기록은 여러 세션이 함께 쓴다. 다시 쓰는 명령(pr, mark)은 붙이는 쪽과 같은 잠금을 잡아 그 사이 붙은 줄을 잃지 않는다."""
 
     def test_pr_은_잠금을_기다리고_그_사이_붙은_줄을_지킨다(self):
-        import fcntl
         path, env = self.own_log()
         job(self.cwd, "slip", "review", "k", "이번", env=env)
         with open(path + ".lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            p = subprocess.Popen([sys.executable, os.path.join(ROOT, "skills", "job", "job.py"), "pr",
-                                  "https://github.com/o/r/pull/7"], cwd=self.cwd, env=env, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, text=True)
-            try:
-                p.wait(timeout=1.5)
-                self.fail("pr 이 잠금을 기다리지 않았다")
-            except subprocess.TimeoutExpired:
-                pass
+            p = spied_job(self, self.cwd, "pr", "https://github.com/o/r/pull/7", env=env)
+            self.assertEqual(flock_on(self, p, path + ".lock"), fcntl.LOCK_EX)  # LOCK_NB 없이 잡으려 한다
+            self.assertIsNone(p.poll())
             with open(path, "a", encoding="utf-8") as f:  # 잠금을 잡은 다른 세션이 붙인 줄
                 f.write(json.dumps({"time": "2999-01-01T00:00:00+0000", "repo": "/elsewhere", "branch": "b", "pr": "",
                                     "source": "ci", "what": "다른 세션", "key": "k", "handled": ""}) + "\n")
-        self.assertEqual(p.wait(timeout=30), 0, p.stderr.read())
+        _, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 0, err)
         self.assertEqual([(m["what"], m["pr"]) for m in mistakes(path)],
                          [("이번", "https://github.com/o/r/pull/7"), ("다른 세션", "")])
 
@@ -475,19 +472,15 @@ class AppendLockTest(Base):
     """붙이는 쪽(slip, 훅)도 다시 쓰는 쪽과 같은 잠금을 잡는다. 잡지 않으면 다시 쓰는 사이 붙인 줄이 사라진다."""
 
     def test_slip_은_잠금을_기다린다(self):
-        import fcntl
         path, env = self.own_log()
         job(self.cwd, "slip", "review", "k", "먼저", env=env)
         with open(path + ".lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            p = subprocess.Popen([sys.executable, os.path.join(ROOT, "skills", "job", "job.py"), "slip", "ci", "k", "나중"],
-                                 cwd=self.cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            try:
-                p.wait(timeout=1.5)
-                self.fail("slip 이 잠금을 기다리지 않았다")
-            except subprocess.TimeoutExpired:
-                pass
-        self.assertEqual(p.wait(timeout=30), 0, p.stderr.read())
+            p = spied_job(self, self.cwd, "slip", "ci", "k", "나중", env=env)
+            self.assertEqual(flock_on(self, p, path + ".lock"), fcntl.LOCK_EX)  # LOCK_NB 없이 잡으려 한다
+            self.assertIsNone(p.poll())
+        _, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 0, err)
 
 
 class TempFileTest(Base):
