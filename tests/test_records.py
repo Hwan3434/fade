@@ -314,8 +314,17 @@ class SubmoduleTest(unittest.TestCase):
         shutil.rmtree(self.sub)
         self.assertSamePath(job_py.main_checkout(self.sub_wt), self.sub)
 
-    def test_sparse_checkout_이_core_worktree_를_config_worktree_로_옮겨도_읽는다(self):
-        git(self.sub, "sparse-checkout", "init")
+    def test_core_worktree_가_config_worktree_로_옮겨져도_읽는다(self):
+        # git 2.36 부터 sparse-checkout init 이 core.worktree 를 공통 git 폴더의 config 에서 config.worktree 로 옮긴다.
+        # git 판에 기대지 않게 그 꼴을 직접 만든다. config 만 읽으면(--file <공통>/config) 이 값을 놓친다
+        common = os.path.join(self.outer, ".git", "modules", "lib")
+        for args in (("core.repositoryFormatVersion", "1"), ("extensions.worktreeConfig", "true"),
+                     ("--unset", "core.worktree")):
+            git(self.root, "--git-dir=" + common, "config", *args)
+        git(self.root, "config", "--file", os.path.join(common, "config.worktree"), "core.worktree", "../../../lib")
+        r = subprocess.run(["git", "config", "--file", os.path.join(common, "config"), "core.worktree"],
+                           capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))  # 전제: config 에는 값이 없다
         for cwd in (self.sub, self.sub_wt):
             with self.subTest(cwd=os.path.relpath(cwd, self.root)):
                 self.assertSamePath(job_py.main_checkout(cwd), self.sub)
@@ -332,6 +341,7 @@ class SubmoduleTest(unittest.TestCase):
         self.assertEqual([r["what"] for r in rows], [self.sub, self.sub_wt])
         for row in rows:
             self.assertSamePath(row["repo"], self.sub)
+        self.assertEqual(rows[0]["repo"], rows[1]["repo"])  # fill_pr 는 repo 칸을 글자 그대로 견준다
         self.assertEqual([r["pr"] for r in rows], ["", pr])
 
     def test_다른_레포의_git_폴더_안_레포는_워크트리를_git_폴더_밖에_두어도_쓰지_않는다(self):
