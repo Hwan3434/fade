@@ -1,4 +1,4 @@
-"""검사를 지키는 검사: 훅이 죽으면 테스트가 실패하는가, 테스트가 훅을 helpers.hook 밖에서 부르지 않는가, 감싸는 명령의 표가 하나인가, 줄 나누기, 특정 앱 이름, README 언어."""
+"""검사를 지키는 검사: 훅이 죽으면 테스트가 실패하는가, 테스트가 훅을 helpers.hook 밖에서 부르지 않는가, 시간 초과를 성공으로 치는 테스트가 없는가, 감싸는 명령의 표가 하나인가, 줄 나누기, 특정 앱 이름, README 언어."""
 import ast
 import glob
 import json
@@ -49,6 +49,31 @@ def direct_python_calls(source):
         rest = [e for e in seq.elts[1:] if not (isinstance(e, ast.Constant) and str(e.value).startswith("-"))]
         if not (rest and is_job_py(rest[0])):
             found.append(seq.lineno)
+    return sorted(found)
+
+
+def timeout_passes(source):
+    """시간 초과를 성공으로 치는 꼴의 줄 번호들. 둘만 잡는다.
+    (가) try 본문에서 timeout= 을 준 wait/communicate 를 부른 뒤 같은 try 본문에서 self.fail 을 부르는 try.
+    (나) 본문이 pass 나 continue 뿐인 `except TimeoutExpired`(또는 `subprocess.TimeoutExpired`)."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Try):
+            calls = [n for stmt in node.body for n in ast.walk(stmt) if isinstance(n, ast.Call)
+                     and isinstance(n.func, ast.Attribute)]
+            waits = [(n.lineno, n.col_offset) for n in calls if n.func.attr in ("wait", "communicate")
+                     and any(k.arg == "timeout" for k in n.keywords)]
+            fails = [(n.lineno, n.col_offset) for n in calls if n.func.attr == "fail"
+                     and isinstance(n.func.value, ast.Name) and n.func.value.id == "self"]
+            if waits and any(f > min(waits) for f in fails):
+                found.append(node.lineno)
+        elif isinstance(node, ast.ExceptHandler):
+            t = node.type
+            timeout = (isinstance(t, ast.Name) and t.id == "TimeoutExpired") or (
+                isinstance(t, ast.Attribute) and t.attr == "TimeoutExpired"
+                and isinstance(t.value, ast.Name) and t.value.id == "subprocess")
+            if timeout and all(isinstance(s, (ast.Pass, ast.Continue)) for s in node.body):
+                found.append(node.lineno)
     return sorted(found)
 
 
@@ -113,6 +138,63 @@ class DirectHookCallTest(unittest.TestCase):
             with open(path, encoding="utf-8") as f:
                 found += ["%s:%d" % (os.path.relpath(path, ROOT), n) for n in direct_python_calls(f.read())]
         self.assertEqual(found, [], "훅은 helpers.hook 으로 부른다. 훅이 죽으면 테스트가 실패하게 한다")
+
+
+class TimeoutPassTest(unittest.TestCase):
+    """시간 초과를 성공으로 치는 테스트는 지키려는 코드가 망가져도, 자식이 늦게 뜨기만 하면 통과한다. 잠금을 기다리는지
+    보던 테스트가 이 꼴이라, 잠금을 뺀 job.py 도 기동이 2초 늦으면 통과했다. 기다림은 시간이 아니라 자식이 닿은 자리로 판정한다."""
+
+    BAD = ("import subprocess\n"
+           "from subprocess import TimeoutExpired\n"
+           "class T:\n"
+           "    def a(self, p):\n"
+           "        try:\n"
+           "            p.wait(timeout=1.5)\n"
+           "            self.fail('기다리지 않았다')\n"
+           "        except subprocess.TimeoutExpired:\n"
+           "            p.kill()\n"
+           "    def b(self, p):\n"
+           "        try:\n"
+           "            p.communicate(timeout=1)\n"
+           "        except subprocess.TimeoutExpired:\n"
+           "            pass\n"
+           "    def c(self, ps):\n"
+           "        for p in ps:\n"
+           "            try:\n"
+           "                p.wait(timeout=1)\n"
+           "            except TimeoutExpired:\n"
+           "                continue\n")
+    GOOD = ("import subprocess\n"
+            "class T:\n"
+            "    def a(self, p):\n"
+            "        out, err = p.communicate(timeout=60)\n"
+            "        self.assertEqual(p.returncode, 0, err)\n"
+            "    def b(self, p):\n"
+            "        try:\n"
+            "            self.fail('먼저')\n"
+            "            p.wait(timeout=1)\n"
+            "        except subprocess.TimeoutExpired:\n"
+            "            p.kill()\n"
+            "            raise\n"
+            "    def c(self, p):\n"
+            "        try:\n"
+            "            p.wait()\n"
+            "            self.fail('끝났다')\n"
+            "        except ValueError:\n"
+            "            pass\n")
+
+    def test_시간_초과를_성공으로_치는_두_꼴을_찾는다(self):
+        self.assertEqual(timeout_passes(self.BAD), [5, 13, 19])
+
+    def test_시간_제한을_두고_기다린_뒤_단언하는_보통_꼴은_걸리지_않는다(self):
+        self.assertEqual(timeout_passes(self.GOOD), [])
+
+    def test_tests_에_시간_초과를_성공으로_치는_꼴이_없다(self):
+        found = []
+        for path in sorted(glob.glob(os.path.join(ROOT, "tests", "*.py"))):
+            with open(path, encoding="utf-8") as f:
+                found += ["%s:%d" % (os.path.relpath(path, ROOT), n) for n in timeout_passes(f.read())]
+        self.assertEqual(found, [], "자식을 기다리는 테스트는 시간 초과가 아니라 자식이 닿은 자리로 판정한다(helpers.spied_job)")
 
 
 class WrapperTableTest(unittest.TestCase):

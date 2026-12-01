@@ -117,8 +117,10 @@ class RunTest(unittest.TestCase):
         self.assertEqual(len(set(seen)), 3, seen)  # 실수 기록 경로도 모듈마다 다르다
 
     def test_테스트_출력_안의_Ran_줄에_속지_않고_unittest_의_마지막_줄을_센다(self):
+        # flush 로 가짜 Ran 줄을 unittest 의 진짜 Ran 줄보다 먼저 내보낸다. 버퍼에 남겨 두면 가짜 줄이 끝에 붙어,
+        # stdout 과 stderr 를 합쳐 처음 나온 Ran 줄을 읽던 옛 run.py 도 진짜 줄을 먼저 만나 통과했다.
         self.module("test_one", 'import unittest\n\nclass T(unittest.TestCase):\n'
-                                '    def test_a(self):\n        print("Ran 99 tests in 0.1s")\n')
+                                '    def test_a(self):\n        print("Ran 99 tests in 0.1s", flush=True)\n')
         r = self.run_tests()
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertIn("Ran 1 tests in", r.stdout)
