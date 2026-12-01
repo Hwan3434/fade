@@ -22,6 +22,19 @@ def git(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
 
 
+def remote(test, cwd, default, branches):
+    """cwd 의 브랜치들(branches)을 담고 기본 브랜치(HEAD)가 default 인 로컬 bare 원격을 만들어 그 경로를 돌려준다.
+    경로가 github.com/o/r.git 으로 끝나야 job.py 가 GitHub 레포로 읽고 gh 에 PR 을 묻는다."""
+    d = tempfile.TemporaryDirectory()
+    test.addCleanup(d.cleanup)
+    path = os.path.join(d.name, "github.com", "o", "r.git")
+    subprocess.run(["git", "init", "-q", "--bare", path], check=True)
+    for b in branches:
+        git(cwd, "push", "-q", path, "refs/remotes/origin/%s:refs/heads/%s" % (b, b))
+    git(path, "symbolic-ref", "HEAD", "refs/heads/" + default)
+    return path
+
+
 def pulls(ref, number, state="open", merged_at=None):
     """`gh api repos/o/r/commits/<sha>/pulls` 의 답(그 커밋이 든 PR 목록). 병합된 PR 은 state 가 closed 이고
     merged_at 에 시각이 있다."""
@@ -37,7 +50,7 @@ class Base(unittest.TestCase):
         commit_and_switch(self.cwd, "base")
         git(self.cwd, "branch", "-q", "-M", "main")  # git 설정마다 첫 브랜치 이름이 달라 main 으로 맞춘다
         git(self.cwd, "remote", "add", "origin", URL)
-        git(self.cwd, "update-ref", "refs/remotes/origin/main", "HEAD")  # fetch 하지 않으니 원격 브랜치는 손으로 둔다
+        git(self.cwd, "update-ref", "refs/remotes/origin/main", "HEAD")  # 테스트는 fetch 하지 않으니 원격 브랜치는 손으로 둔다
         self.bin = tempfile.TemporaryDirectory()
         self.addCleanup(self.bin.cleanup)
 
@@ -253,9 +266,12 @@ class BaseRefTest(Base):
         git(self.cwd, "update-ref", "refs/remotes/origin/develop", "HEAD")
         git(self.cwd, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
         git(self.cwd, "update-ref", "-d", "refs/remotes/origin/main")
+        # start 가 원격의 기본 브랜치를 물으니 진짜 github.com 대신 기본 브랜치가 develop 인 로컬 원격을 둔다
+        git(self.cwd, "remote", "set-url", "origin", remote(self, self.cwd, "develop", ["develop"]))
         a = self.stack()
         r = job(self.cwd, "start", "B", env=self.env({a: pulls("feat/a", 1)}))
         self.assertIn("origin/develop 에서 브랜치를 다시 따라", r.stderr)
+        self.assertEqual(git(self.cwd, "symbolic-ref", "refs/remotes/origin/HEAD"), "refs/remotes/origin/develop")
 
     def test_origin_main_이_없으면_origin_master_를_base_로_본다(self):
         git(self.cwd, "update-ref", "refs/remotes/origin/master", "HEAD")
@@ -263,6 +279,85 @@ class BaseRefTest(Base):
         a = self.stack()
         r = job(self.cwd, "start", "B", env=self.env({a: pulls("feat/a", 1)}))
         self.assertIn("origin/master 에서 브랜치를 다시 따라", r.stderr)
+
+
+class OriginHeadSyncTest(Base):
+    """원격(GitHub)의 기본 브랜치가 바뀌어도 클론의 로컬 origin/HEAD 는 예전 브랜치를 가리킨 채 남는다.
+    start 는 base 를 정하기 전에 원격의 기본 브랜치를 물어 로컬 origin/HEAD 를 맞춘다."""
+
+    def setUp(self):
+        super().setUp()
+        # develop 에는 main 에 없는, 이미 병합된 PR #13 의 커밋이 있다
+        git(self.cwd, "switch", "-q", "-c", "develop")
+        commit_file(self.cwd, "merged.txt", "m\n", "병합된 PR 13")
+        self.merged = git(self.cwd, "rev-parse", "HEAD")
+        git(self.cwd, "update-ref", "refs/remotes/origin/develop", "HEAD")
+        self.api = {self.merged: pulls("feat/merged", 13, state="closed", merged_at="2026-12-01T00:00:00Z")}
+
+    def head_ref(self):
+        r = subprocess.run(["git", "symbolic-ref", "-q", "refs/remotes/origin/HEAD"], cwd=self.cwd,
+                           capture_output=True, text=True)
+        return r.stdout.strip() or None
+
+    def stale(self, url):
+        """로컬 origin/HEAD 는 main 을 가리키고, 작업 브랜치는 develop 에서 딴다."""
+        git(self.cwd, "remote", "set-url", "origin", url)
+        git(self.cwd, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        git(self.cwd, "switch", "-q", "-c", "feat/b", "develop")
+        commit_file(self.cwd, "b.txt", "b\n", "B 작업")
+
+    def test_낡은_origin_HEAD_를_원격_기본_브랜치로_맞추고_base_를_develop_으로_잡는다(self):
+        self.stale(remote(self, self.cwd, "develop", ["main", "develop"]))
+        r = job(self.cwd, "start", "B", "--unattended", env=self.env(self.api))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn(STACKED, r.stderr)
+        self.assertIn("origin/main", r.stderr)  # 무엇을 무엇으로 맞췄는지 알린다
+        self.assertIn("origin/develop", r.stderr)
+        self.assertEqual(self.head_ref(), "refs/remotes/origin/develop")
+
+    def test_원격을_못_읽으면_로컬_값으로_진행하고_막히지_않는다(self):
+        gone = tempfile.TemporaryDirectory()
+        self.addCleanup(gone.cleanup)
+        self.stale(os.path.join(gone.name, "github.com", "o", "r.git"))  # 없는 경로: 원격 접근이 실패한다
+        git(self.cwd, "switch", "-q", "-C", "feat/b", "main")  # 로컬 값(main) 기준으로도 쌓이지 않은 브랜치
+        commit_file(self.cwd, "b.txt", "b\n", "B 작업")
+        r = job(self.cwd, "start", "B", "--unattended", env=self.env(self.api))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn(STACKED, r.stderr)
+        self.assertEqual(self.head_ref(), "refs/remotes/origin/main")
+
+    def test_원격을_못_읽으면_로컬_base_로_쌓기를_판정한다(self):
+        gone = tempfile.TemporaryDirectory()
+        self.addCleanup(gone.cleanup)
+        self.stale(os.path.join(gone.name, "github.com", "o", "r.git"))
+        r = job(self.cwd, "start", "B", "--unattended", env=self.env(self.api))
+        self.assertIn("origin/main 에서 브랜치를 다시 따라", r.stderr)  # 죽지 않고 지금처럼 로컬 값으로 판정한다
+        self.assertEqual(self.head_ref(), "refs/remotes/origin/main")
+
+    def test_원격의_기본_브랜치가_로컬에_없으면_바꾸지_않는다(self):
+        self.stale(remote(self, self.cwd, "develop", ["main", "develop"]))
+        git(self.cwd, "update-ref", "-d", "refs/remotes/origin/develop")  # fetch 하지 않아 원격 브랜치가 없다
+        git(self.cwd, "switch", "-q", "-C", "feat/b", "main")
+        r = job(self.cwd, "start", "B", "--unattended", env=self.env(self.api))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.head_ref(), "refs/remotes/origin/main")
+        self.assertEqual(git(self.cwd, "rev-parse", "--abbrev-ref", "refs/remotes/origin/HEAD"), "origin/main")
+
+    def test_이미_맞으면_그대로_두고_알리지_않는다(self):
+        self.stale(remote(self, self.cwd, "main", ["main", "develop"]))
+        git(self.cwd, "switch", "-q", "-C", "feat/b", "main")
+        r = job(self.cwd, "start", "B", "--unattended", env=self.env(self.api))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr, "")
+        self.assertEqual(self.head_ref(), "refs/remotes/origin/main")
+
+    def test_origin_HEAD_가_없으면_원격에_묻지_않고_만들지도_않는다(self):
+        git(self.cwd, "remote", "set-url", "origin", remote(self, self.cwd, "develop", ["main", "develop"]))
+        git(self.cwd, "switch", "-q", "-c", "feat/b", "main")
+        commit_file(self.cwd, "b.txt", "b\n", "B 작업")
+        r = job(self.cwd, "start", "B", "--unattended", env=self.env(self.api))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNone(self.head_ref())
 
 
 if __name__ == "__main__":
