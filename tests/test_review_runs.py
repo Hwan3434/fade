@@ -961,9 +961,12 @@ class TextTest(unittest.TestCase):
         self.assertIn("gh pr checks <번호> --watch", step)
         self.assertNotIn("PR 상태 도구로", step)
 
-    def test_보고는_SKILL_md_의_8번이라고_적는다(self):
+    def test_보고는_SKILL_md_의_보고_단계_번호로_적는다(self):
         review = self.read("skills", "job", "stages", "review.md")
-        self.assertNotIn(" 8번 보고", review.replace("SKILL.md 의 8번 보고", ""))
+        skill = self.read("skills", "job", "SKILL.md")
+        n = re.search(r"^(\d+)\. \*\*보고\*\*", skill, re.M).group(1)
+        self.assertIn("SKILL.md 의 %s번 보고" % n, review)
+        self.assertEqual(re.findall(r"(\d+)번 보고", review), [n])
 
     def test_큰_diff_는_나눠_리뷰하고_표시는_레포가_정한다(self):
         review = self.read("skills", "job", "stages", "review.md")
