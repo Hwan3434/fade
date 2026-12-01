@@ -625,7 +625,9 @@ def main_checkout(cwd):
         return common
     if os.path.basename(common) == ".git":
         return os.path.dirname(common)
-    w = subprocess.run(["git", "--git-dir=" + common, "config", "core.worktree"], cwd=cwd,
+    # --work-tree 를 주지 않으면 git 이 core.worktree 의 폴더로 옮겨 가려다, 그 폴더가 지워졌으면(워크트리만 남은
+    # 서브모듈) 죽어 값을 읽지 못한다. --file <공통>/config 는 sparse-checkout 이 옮긴 config.worktree 를 읽지 못한다
+    w = subprocess.run(["git", "--git-dir=" + common, "--work-tree=" + common, "config", "core.worktree"], cwd=cwd,
                        capture_output=True, text=True).stdout.strip()
     return os.path.normpath(os.path.join(common, w)) if w else common
 
