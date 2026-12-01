@@ -19,7 +19,8 @@ stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 줄씩 �
                                          작업을 시작한다. PR 까지만이면 --pr-only, 계획서가 「사용자: 없음」이면 --unattended
                                          origin/<base>..HEAD 에 이 작업이 아닌 PR 의 커밋이 있으면(다른 작업 브랜치 위에 땄다)
                                          시작하지 않는다(check 와 같은 검사). base 는 origin/HEAD, 없으면 origin/main,
-                                         origin/master 다. fetch 하지 않는다. 판정하지 못하면(원격 없음, gh 실패) 알림 한 줄만 낸다
+                                         origin/master 다. fetch 하지 않되, 로컬 origin/HEAD 가 있으면 원격의 기본 브랜치를 한 번 물어
+                                         다르면 맞춘다(원격을 못 읽으면 로컬 값). 판정하지 못하면(원격 없음, gh 실패) 알림 한 줄만 낸다
                                          옵션은 다른 인자의 앞뒤 어디에 써도 읽는다(--paths 는 뒤의 인자를 모두 경로로 받으니 맨 끝에 쓴다). 모르는 옵션(-- 로 시작하고 띄어쓰기가 없는 인자)은
                                          어느 명령에서든 받지 않는다. -- 로 시작하는 한 단어를 제목, 요약, 이유 같은 값으로 넣으려면
                                          그 앞에 -- 를 따로 둔다. 그 뒤의 인자는 모두 값이다 (job.py stop -- --x)
@@ -190,10 +191,46 @@ def release():
         LOCK.pop().close()
 
 
+def origin_head(cwd):
+    """로컬 refs/remotes/origin/HEAD 가 가리키는 브랜치(origin/<이름>). 없으면 None. base 를 읽는 곳은 모두 이것을 쓴다."""
+    r = subprocess.run(["git", "rev-parse", "--abbrev-ref", "refs/remotes/origin/HEAD"], cwd=cwd, capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.startswith("origin/") else None
+
+
+def sync_origin_head(cwd):
+    """원격(GitHub)의 기본 브랜치가 바뀌어도 클론의 로컬 origin/HEAD 는 예전 브랜치를 가리킨 채 남는다. 그러면 base 를
+    예전 브랜치로 잡아, 새 기본 브랜치에 이미 병합된 PR 의 커밋을 보고 다른 PR 위에 쌓았다고 막는다.
+    그래서 로컬 origin/HEAD 가 있을 때만 원격에 한 번 물어, 다르면 원격 값으로 맞춘다. 원격을 못 읽거나 그 원격 브랜치가
+    로컬에 없으면(fetch 하지 않는다) 바꾸지 않는다. 없는 origin/HEAD 는 만들지 않는다."""
+    local = origin_head(cwd)
+    if not local:
+        return
+    try:
+        r = subprocess.run(["git", "ls-remote", "--symref", "origin", "HEAD"], cwd=cwd, capture_output=True, text=True,
+                           timeout=20, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print("원격의 기본 브랜치를 읽지 못했다(%s). 로컬 %s 를 base 로 본다" % (type(e).__name__, local), file=sys.stderr)
+        return
+    m = re.search(r"^ref: refs/heads/(\S+)\tHEAD$", r.stdout, re.M)
+    if r.returncode != 0 or not m:
+        print("원격의 기본 브랜치를 읽지 못했다. 로컬 %s 를 base 로 본다" % local, file=sys.stderr)
+        return
+    remote = "origin/" + m.group(1)
+    if remote == local:
+        return
+    if subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/remotes/" + remote], cwd=cwd,
+                      capture_output=True).returncode != 0:
+        print("원격의 기본 브랜치는 %s 인데 로컬에 없어 origin/HEAD(%s)를 바꾸지 않았다. git fetch origin 뒤 다시 하라"
+              % (remote, local), file=sys.stderr)
+        return
+    subprocess.run(["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/" + remote], cwd=cwd, check=True)
+    print("로컬 origin/HEAD 를 원격의 기본 브랜치에 맞췄다: %s → %s" % (local, remote), file=sys.stderr)
+
+
 def base_names(cwd):
     """base 로 칠 브랜치 이름: main, master, origin 의 기본 브랜치(병합 훅과 같다)."""
-    r = subprocess.run(["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cwd=cwd, capture_output=True, text=True)
-    return {"main", "master"} | ({r.stdout.strip()[len("origin/"):]} if r.stdout.startswith("origin/") else set())
+    head = origin_head(cwd)
+    return {"main", "master"} | ({head[len("origin/"):]} if head else set())
 
 
 def branch(cwd):
@@ -735,10 +772,11 @@ GITHUB = re.compile(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$")
 
 
 def origin_base(cwd):
-    """비교할 원격 base: origin/HEAD 가 가리키는 브랜치, 없으면 origin/main, 없으면 origin/master. fetch 하지 않는다."""
-    r = subprocess.run(["git", "rev-parse", "--abbrev-ref", "refs/remotes/origin/HEAD"], cwd=cwd, capture_output=True, text=True)
-    if r.returncode == 0 and r.stdout.strip().startswith("origin/"):
-        return r.stdout.strip()
+    """비교할 원격 base: origin/HEAD 가 가리키는 브랜치, 없으면 origin/main, 없으면 origin/master. fetch 하지 않는다.
+    start 는 이것을 부르기 전에 sync_origin_head 로 로컬 origin/HEAD 를 원격에 맞춘다."""
+    head = origin_head(cwd)
+    if head:
+        return head
     for ref in ("origin/main", "origin/master"):
         if subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/remotes/" + ref], cwd=cwd,
                           capture_output=True).returncode == 0:
@@ -1341,6 +1379,7 @@ def main(argv):
             sys.exit("이 브랜치에는 이미 시작한 작업이 있다: " + state["title"])
         if len(args) != 1 or not args[0].strip():
             sys.exit("작업 제목은 하나다\n" + usage("start"))
+        sync_origin_head(cwd)
         stack = stacked(cwd, {branch(cwd)}, None)
         if stack:
             sys.exit("%s\n시작하지 않았다. %s 에서 브랜치를 다시 따라. 사람 없는 작업이면 `job.py stop \"<이유>\"` 으로 "
