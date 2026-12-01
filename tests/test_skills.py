@@ -155,6 +155,7 @@ class ReportTextTest(unittest.TestCase):
     def test_보고_단계는_병합한_작업의_PR_에_댓글을_달지_않고_PR_까지만이면_단다(self):
         report = step(read("skills/job/SKILL.md"), "보고")
         self.assertIn("PR 까지만인 작업", report)
+        self.assertIn("병합 전에 멈춘 작업", report)  # 병합 단계 3번에 닿지 않아 댓글이 없으니 보고 때 단다
         self.assertIn("병합한 작업은", report)
         self.assertIn("PR 에 댓글을 더 달지 않는다", report)
         self.assertIn("병합 커밋과 base 브랜치의 CI 결과", report)  # 댓글에 빠진 것은 보고에 담는다
