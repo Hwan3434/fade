@@ -70,9 +70,9 @@ class BugReviewTest(unittest.TestCase):
         self.assertIn("`fade:bug-reviewer`", review)
 
 
-class DispatchQuestionTest(unittest.TestCase):
+class TakeQuestionTest(unittest.TestCase):
     def setUp(self):
-        self.text = read("skills/dispatch/SKILL.md")
+        self.text = read("skills/take/SKILL.md")
 
     def test_도는_워커에_기준을_더하는_메시지를_보내지_않는다(self):
         self.assertIn("도는 중인 워커에 기준을 더하는 메시지를 보내지 않는다", self.text)
@@ -271,38 +271,37 @@ class CommitTextTest(unittest.TestCase):
         self.assertNotIn("커밋하고 push", read("skills/job/stages/pr.md"))
 
 
-class DispatchConditionsTest(unittest.TestCase):
-    """dispatch 는 워커를 띄우는 방법을 정하지 않는다. 지금 환경이 주는 방법 가운데 조건을 모두 채우는 것으로 띄운다."""
+class TakeConditionsTest(unittest.TestCase):
+    """take 는 워커를 띄우는 방법을 정하지 않는다. 지금 환경이 주는 방법 가운데 조건을 모두 채우는 것으로 띄운다."""
 
     METHOD_WORDS = ("claude -p", "start_session", "세션 도구", "데스크톱 앱", "Remote Control", "보관 도구", "--permission-mode",
                     "use_worktree", "wake_when_done", ".claude/worktrees", "CLI (")
     CONDITIONS = ("자기 워크트리", "같은 환경", "사람 없이 끝까지", "끝을 안다", "말을 건다", "넘겨받는다")
 
     def setUp(self):
-        self.text = read("skills/dispatch/SKILL.md")
+        self.text = read("skills/take/SKILL.md")
 
-    def test_dispatch_글에_특정_방법의_이름이_없다(self):
+    def test_take_글에_특정_방법의_이름이_없다(self):
         for word in self.METHOD_WORDS:
             self.assertNotIn(word, self.text, word)
 
     def test_조건_표가_남아_있다(self):
-        table = section(self.text, "2. 워커 띄우기")
+        table = section(self.text, "워커 띄우기")
         for word in self.CONDITIONS:
             self.assertIn("| %s |" % word, table)
 
     def test_방법과_무관하게_지킬_것이_있다(self):
-        body = section(self.text, "2. 워커 띄우기")
+        body = section(self.text, "워커 띄우기")
         for word in ("환경이 주는 방법", "이미 떠 있는지", "실제로 무엇이 생겼는지", "등록부터 하고", "권한 검사를 끄는",
-                     "먼저 묻는다",
                      "스스로 깨어날 수 없으면", "한 대화를 두 곳에서", "도는 중인 워커에 기준을 더하는 메시지를 보내지 않는다"):
             self.assertIn(word, body, word)
 
     def test_조건을_못_채우는_방법을_대신_권하지_않는다(self):
         # 조건을 채울 방법이 없는 환경에서 리드가 「넘겨받는다」를 못 채우는 방법을 권하고 질문으로 끝냈다(PR 32 써 보기)
-        self.assertIn("조건을 못 채우는 방법을 대신 권하지 않는다", section(self.text, "2. 워커 띄우기"))
+        self.assertIn("조건을 못 채우는 방법을 대신 권하지 않는다", section(self.text, "워커 띄우기"))
 
 class EnvironmentWordsTest(unittest.TestCase):
-    """job 의 글은 dispatch 와 같은 원칙으로 특정 앱을 이름으로 부르지 않는다. 원격이 없는 레포의 갈래는 dispatch 와 job 이 같다."""
+    """job 의 글은 take 와 같은 원칙으로 특정 앱을 이름으로 부르지 않는다. 원격이 없는 레포의 갈래는 take 와 job 이 같다."""
 
     def test_job_의_PR_단계와_SKILL_에_특정_앱의_이름이_없다(self):
         for name in ("skills/job/SKILL.md", "skills/job/stages/pr.md"):
@@ -310,9 +309,9 @@ class EnvironmentWordsTest(unittest.TestCase):
                 self.assertNotIn(word, read(name), (name, word))
 
     def test_원격이_없는_레포는_워크트리에서_하고_PR_없이_base_에_반영한다(self):
-        dispatch, pr = read("skills/dispatch/SKILL.md"), read("skills/job/stages/pr.md")
-        self.assertNotIn("GitHub 원격이 없는 폴더면 그 폴더에서", dispatch)
-        self.assertIn("git 레포가 아닌 폴더", dispatch)
+        take, pr = read("skills/take/SKILL.md"), read("skills/job/stages/pr.md")
+        self.assertNotIn("GitHub 원격이 없는 폴더면 그 폴더에서", take)
+        self.assertIn("git 레포가 아닌 폴더", take)
         self.assertIn("원격이 없", pr)
 
     def test_tester_는_띄운_세션에_써_볼_레포를_알린다(self):
@@ -420,14 +419,14 @@ class GrillTextTest(unittest.TestCase):
         self.assertIn("**다시 훑는다.**", self.text)
 
 
-class DispatchTextTest(unittest.TestCase):
-    """dispatch 는 job 을 띄워 주는 선택 도구다. 띄운 뒤의 대조, 사람 확인, hardener, 정리는 하지 않는다."""
+class TakeLaunchTest(unittest.TestCase):
+    """take 는 계획서를 워커에 넘겨 띄운다. 띄운 뒤의 일(써 보기, 병합, hardener, 대조, 정리)은 job 이 한다."""
 
     def setUp(self):
-        self.text = read("skills/dispatch/SKILL.md")
+        self.text = read("skills/take/SKILL.md")
 
     def first_directive(self):
-        body = section(self.text, "2. 워커 띄우기")
+        body = section(self.text, "워커 띄우기")
         m = re.search(r"첫 지시문은 아래뿐이다.*?```markdown\n(.*?)```", body, re.S)
         self.assertIsNotNone(m)
         return m.group(1)
@@ -449,7 +448,142 @@ class DispatchTextTest(unittest.TestCase):
     def test_띄운_뒤의_일은_job_이_한다(self):
         for word in ("완료 판단", "### 정리", "fade:hardener", "git worktree remove", "job.py tried", "job.py scope"):
             self.assertNotIn(word, self.text, word)
-        self.assertIn("dispatch 없이도", self.text)
+        self.assertIn("take 없이도", self.text)
+
+
+def fenced(text, lead):
+    """lead 가 든 줄 아래 첫 코드 블록(``` 또는 ````)의 안."""
+    m = re.search(re.escape(lead) + r".*?\n(`{3,})\w*\n(.*?)\n\1\n", text, re.S)
+    if not m:
+        raise AssertionError("블록이 없다: " + lead)
+    return m.group(2)
+
+
+PLAN_FIRST_LINE = "fade:job 스킬로 아래 계획서를 수행한다"
+
+
+class TakeIntakeTest(unittest.TestCase):
+    """take 의 접수: 입력을 끝까지 읽고 영향 레포마다 이슈를 하나씩 만든다. 없는 사실은 지어내지 않고 열린 질문에 적는다."""
+
+    def setUp(self):
+        self.text = read("skills/take/SKILL.md")
+        self.intake = section(self.text, "1. 접수")
+
+    def test_이슈_본문_모양에_다음_단계가_찾는_제목이_모두_있다(self):
+        body = fenced(self.intake, "### 이슈 본문 모양")
+        lines = body.splitlines()
+        self.assertTrue(lines[0].startswith("원본: "), lines[0])
+        self.assertTrue(lines[1].startswith("연결: ") and "(앵커: " in lines[1], lines[1])
+        heads = [l for l in lines if l.startswith("## ")]
+        self.assertEqual(heads, ["## 사용자 시나리오", "## 의도", "## 완료 기준 초안", "## 재현 방법과 영향", "## 열린 질문"])
+        self.assertIn("정상 / 경계 / 실패 / 빈 값", body)
+        self.assertIn("권장 답", body)
+
+    def test_정상_레포마다_이슈를_하나씩_만들고_하나면_그것이_앵커다(self):
+        for word in ("끝까지 읽", "영향 레포마다 이슈를 하나씩", "gh issue create", "하나면 그 이슈가 앵커"):
+            self.assertIn(word, self.intake, word)
+
+    def test_경계_같은_일의_열린_이슈는_새로_만들지_않고_둘_이상이면_서로_링크하고_앵커를_정한다(self):
+        for word in ("같은 일을 다루는 열린 이슈", "그 이슈를 쓴다", "서로 링크", "변경을 일으키는 레포의 이슈", "덮어쓰지 않는다"):
+            self.assertIn(word, self.intake, word)
+
+    def test_실패_열지_못한_링크와_불확실한_레포는_지어내지_않고_열린_질문에_적는다(self):
+        for word in ("열지 못한 링크", "지어내지 않", "영향 레포가 불확실", "열린 질문에 적는다"):
+            self.assertIn(word, self.intake, word)
+
+    def test_빈_값_입력이_비었거나_바꿀_것이_없으면_이슈를_만들지_않는다(self):
+        self.assertIn("입력이 비었거나 바꿀 것이 없으면", self.intake)
+        self.assertIn("이슈를 만들지 않", self.intake)
+
+
+class TakePlanTest(unittest.TestCase):
+    """take 의 갈림: 코드는 읽기만 하고 레포별 목표, 순서, 완료 기준을 정한다. 물을 것이 남으면 대화와 앵커 이슈 양쪽에 남기고 멈춘다."""
+
+    def setUp(self):
+        self.text = read("skills/take/SKILL.md")
+        self.plan = section(self.text, "2. 갈림")
+
+    def test_정상_코드는_읽기만_하고_레포마다_PR_하나의_목표와_순서와_완료_기준을_정한다(self):
+        for word in ("읽기만", "PR 하나", "순서", "완료 기준", "바로 계획서를 쓴다"):
+            self.assertIn(word, self.plan, word)
+
+    def test_결정이_필요하면_grill_로_묻고_남으면_앵커_이슈_댓글에도_남기고_턴을_끝낸다(self):
+        for word in ("grill", "앵커 이슈 댓글", "턴을 끝낸다", "이슈 댓글로 오든"):
+            self.assertIn(word, self.plan, word)
+
+    def test_경계_계획서가_그대로_들어오면_접수와_갈림을_건너뛴다(self):
+        self.assertIn("첫 줄이 「%s」" % PLAN_FIRST_LINE, self.text)
+        self.assertIn("접수와 갈림을 건너뛰고", self.text)
+
+    def test_빈_값_정할_것이_없으면_계획서를_쓰지_않고_근거를_남긴다(self):
+        self.assertIn("정할 것이 없으면", self.plan)
+
+    def test_실행_계획_댓글에_레포마다_계획서가_있고_이슈가_실행_계획보다_앞이다(self):
+        comment = fenced(self.plan, "### 실행 계획 댓글 모양")
+        self.assertTrue(comment.startswith("# 실행 계획: "), comment[:40])
+        self.assertIn("| 순서 | 레포 | 이슈 | 기대는 것 |", comment)
+        self.assertIn("## 레포: ", comment)
+        plan = fenced(comment, "## 레포: ")
+        self.assertTrue(plan.startswith(PLAN_FIRST_LINE + "\n"), plan[:40])
+        special = next(l for l in plan.splitlines() if l.startswith("- 특이사항:"))
+        self.assertLess(special.index("이슈: "), special.index("실행 계획: "))
+
+    def test_계획서_첫_줄은_job_이_받는_문장과_같다(self):
+        self.assertIn(PLAN_FIRST_LINE, read("skills/job/SKILL.md"))
+
+
+class TakeOrderTest(unittest.TestCase):
+    def test_다른_레포의_병합에_기대는_레포는_그_병합_뒤에_띄우고_보고를_옮긴다(self):
+        text = read("skills/take/SKILL.md")
+        self.assertIn("기대는 레포는 그 병합 뒤에 띄운다", section(text, "3. 띄우기"))
+        self.assertIn("보고 전문을 읽고", text)
+
+
+class CrossCheckTest(unittest.TestCase):
+    """여러 레포 작업의 대조는 마지막으로 병합한 job 이 앵커 이슈에 단다."""
+
+    def setUp(self):
+        self.job = read("skills/job/SKILL.md")
+        self.text = read("skills/job/stages/crosscheck.md")
+
+    def test_job_의_단계가_가리키는_단계_문서가_모두_있다(self):
+        for rel in re.findall(r"`(stages/[\w-]+\.md)`", self.job):
+            self.assertTrue(os.path.isfile(os.path.join(ROOT, "skills", "job", rel)), rel)
+        self.assertIn("`stages/crosscheck.md`", step(self.job, "대조"))
+        self.assertLess(self.job.index("**병합 뒤**"), self.job.index("**대조**"))
+        self.assertLess(self.job.index("**대조**"), self.job.index("**보고**"))
+
+    def test_take_가_쓰는_제목을_그대로_찾는다(self):
+        self.assertIn("# 실행 계획:", self.text)
+        self.assertIn("# 대조:", self.text)
+        self.assertIn("# 대조:", read("skills/take/SKILL.md"))
+
+    def test_정상_마지막_병합이면_레포마다_판정해_앵커에_댓글을_단다(self):
+        for word in ("모두 병합", "레포마다", "충족", "앵커 이슈", "근거"):
+            self.assertIn(word, self.text, word)
+
+    def test_경계_아직_병합되지_않은_레포가_있으면_아무것도_하지_않는다(self):
+        self.assertIn("아무것도 하지 않는다", self.text)
+
+    def test_실패_미달이어도_되돌리지_않고_댓글과_보고에_적는다(self):
+        self.assertIn("미달", self.text)
+        self.assertIn("되돌리지 않", self.text)
+        self.assertIn("보고에", self.text)
+
+    def test_빈_값_레포가_하나면_대조하지_않는다(self):
+        self.assertIn("레포가 하나", self.text)
+
+    def test_PR_본문이_그_레포_이슈를_가리켜_대조가_PR_을_찾는다(self):
+        self.assertIn("- 이슈:", read("skills/job/stages/pr.md"))
+        self.assertIn("gh pr list", self.text)
+
+
+class TesterEnvTest(unittest.TestCase):
+    def test_tester_는_운영에_붙지_않고_테스트_계정만_쓴다(self):
+        text = read("agents/tester.md")
+        for word in ("운영 환경", "운영 DB", "테스트 계정", "못 한 것"):
+            self.assertIn(word, text, word)
+        self.assertIn("시드", text)
 
 
 GONE_WORDS = ("lead" "_gate", "DISP" "ATCHED", "started" "_here", "human-done", "contrasted", "hardened", "attended",
@@ -465,6 +599,13 @@ class GoneTraceTest(unittest.TestCase):
         for rel in plugin_files() + list(READMES) + [".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"]:
             for n, line in enumerate(read(rel).splitlines(), 1):
                 found += ["%s:%d: %s" % (rel, n, w) for w in GONE_WORDS if w in line]
+        self.assertEqual(found, [])
+
+    def test_레포_전체에서_지운_스킬의_이름이_없다(self):
+        old = "disp" "atch"  # 이 파일이 자기 자신에 걸리지 않게 나눠 쓴다
+        tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+        found = [rel for rel in tracked if old in rel.lower() or (os.path.isfile(os.path.join(ROOT, rel))
+                 and old.encode() in read_bytes(rel).lower())]
         self.assertEqual(found, [])
 
     def test_레포_전체에서_역할_판정의_이름이_없다(self):
