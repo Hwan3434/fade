@@ -2,6 +2,7 @@
 import fcntl
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -304,6 +305,17 @@ class SubmoduleTest(unittest.TestCase):
     def test_core_worktree_가_절대_경로여도_그_폴더를_돌려준다(self):
         common = os.path.join(self.outer, ".git", "modules", "lib")
         git(self.root, "--git-dir=" + common, "config", "core.worktree", os.path.realpath(self.sub))
+        for cwd in (self.sub, self.sub_wt):
+            with self.subTest(cwd=os.path.relpath(cwd, self.root)):
+                self.assertSamePath(job_py.main_checkout(cwd), self.sub)
+
+    def test_서브모듈의_작업_폴더가_지워져도_그_워크트리에서는_작업_폴더_경로를_돌려준다(self):
+        # git 은 core.worktree 의 폴더로 옮겨 가려다 없으면 죽는다. 그 실패를 값 없음으로 읽으면 git 폴더로 돌아가 걸러진다
+        shutil.rmtree(self.sub)
+        self.assertSamePath(job_py.main_checkout(self.sub_wt), self.sub)
+
+    def test_sparse_checkout_이_core_worktree_를_config_worktree_로_옮겨도_읽는다(self):
+        git(self.sub, "sparse-checkout", "init")
         for cwd in (self.sub, self.sub_wt):
             with self.subTest(cwd=os.path.relpath(cwd, self.root)):
                 self.assertSamePath(job_py.main_checkout(cwd), self.sub)
