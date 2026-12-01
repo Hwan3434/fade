@@ -51,7 +51,7 @@ class JobTest(unittest.TestCase):
     def test_여럿을_함께_돌려도_기록이_사라지지_않는다(self):
         # 다시 읽기, 고치기, 저장 사이를 잠근다. 잠그지 않으면 10개 가운데 1개만 남았다(.tmp 이름 충돌 포함)
         self.start()
-        ps = [subprocess.Popen([sys.executable, JOB, "human", "볼 것 %d" % i], cwd=self.cwd, stdout=subprocess.PIPE,
+        ps = [subprocess.Popen([sys.executable, JOB, "ask", "물을 것 %d" % i], cwd=self.cwd, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True) for i in range(10)]
         ps += [subprocess.Popen([sys.executable, JOB, "log", "기준 %d" % i, "sleep 0.3"], cwd=self.cwd,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for i in range(2)]
@@ -59,7 +59,7 @@ class JobTest(unittest.TestCase):
             out, err = p.communicate(timeout=60)
             self.assertEqual(p.returncode, 0, err)
         show = job(self.cwd, "show").stdout
-        self.assertEqual(sum(1 for l in show.splitlines() if l.startswith("- 사람이 볼 것 ")), 10)
+        self.assertEqual(len({l for l in show.splitlines() if re.match(r"^\d+\. 물을 것 \d$", l)}), 10)
         self.assertIn("기준 0", show)
         self.assertIn("기준 1", show)
 
@@ -78,18 +78,9 @@ class JobTest(unittest.TestCase):
                         "echo `echo a | tr a b`"):
             r = job(self.cwd, "log", "기준", command)
             self.assertNotIn("파이프", r.stderr, command)
-            self.assertNotIn("리드나 사람만", r.stderr, command)
             self.assertIn("증거를 기록했다", r.stdout, command)
         for command in ("x # $(\na | b", "a ;# $(\nb | c"):  # 주석 안의 $( 는 치환이 아니다
             self.assertIn("파이프", job(self.cwd, "log", "기준", command).stderr, command)
-
-    def test_log_와_red_는_리드만_할_기록을_감싸_부르지_않는다(self):
-        self.start()
-        for args in (("log", "기준", "job.py human-done 1 x"), ("red", "python3 x/job.py contrasted y; false"),
-                     ("log", "기준", "job.py hardened z")):
-            r = job(self.cwd, *args)
-            self.assertNotEqual(r.returncode, 0, args)
-            self.assertIn("리드", r.stderr)
 
     def test_log_와_red_는_레포_밖_임시_폴더의_스크립트를_받지_않는다(self):
         # 레포 자신이 임시 폴더 아래면 받는다(테스트, 써 보기). 그래서 이 레포는 임시 폴더 밖에 만든다
@@ -115,18 +106,6 @@ class JobTest(unittest.TestCase):
         self.assertNotIn("임시 폴더", job(repo.name, "log", "기준", "diff -u %s %s || true" % (script.name, script.name)).stderr)
         self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
         self.assertEqual(job(self.cwd, "log", "기준", "sh " + script.name).returncode, 0)  # 임시 폴더 아래 레포
-
-    def test_멈춘_작업은_사람이_확인한_뒤_resume_으로_푼다(self):
-        self.start()
-        self.assertEqual(job(self.cwd, "stop", "레포의 승인 규칙이 병합에 사람의 확인을 요구한다").returncode, 0)
-        self.assertIn("멈춤", job(self.cwd, "check").stdout)
-        self.assertNotEqual(job(self.cwd, "resume", " ").returncode, 0)
-        r = job(self.cwd, "resume", "사용자가 승인 규칙대로 확인했다")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("멈춤:", job(self.cwd, "check").stdout)
-        show = job(self.cwd, "show").stdout
-        self.assertIn("사용자가 승인 규칙대로 확인했다", show)
-        self.assertIn("레포의 승인 규칙이 병합에 사람의 확인을 요구한다", show)
 
     def test_써_보기_레포의_하위_폴더는_되고_이름_앞부분만_같은_옆_폴더는_안_된다(self):
         self.start()
@@ -156,7 +135,7 @@ class JobTest(unittest.TestCase):
         other = tempfile.TemporaryDirectory()
         self.addCleanup(other.cleanup)
         env = dict(os.environ, FADE_TRY_REPO=other.name)
-        for args in (("human", "x"), ("review-files", "main"), ("show",)):
+        for args in (("ask", "x"), ("review-files", "main"), ("show",)):
             r = job(self.cwd, *args, env=env)
             self.assertNotEqual(r.returncode, 0, args)
             self.assertIn("써 보기", r.stderr)
@@ -239,14 +218,6 @@ class JobTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("PR 까지만", r.stdout)
 
-    def test_사람이_볼_것이_남으면_막는다(self):
-        self.start()
-        self.complete()
-        job(self.cwd, "human", "macOS 앱 화면은 사람이 확인한다")
-        r = job(self.cwd, "check")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("사람이 볼 것", r.stdout)
-
     def test_리뷰_지적이_남으면_막는다(self):
         self.start()
         self.complete()
@@ -295,10 +266,10 @@ class JobTest(unittest.TestCase):
         self.assertIn("기준 2", out)
         self.assertNotIn("기준 1", out)
 
-    def test_stop_은_멈춘_이유를_남기고_병합을_막는다(self):
+    def test_멈춤_질문은_멈춘_이유를_남기고_병합을_막는다(self):
         self.start()
         self.complete()
-        self.assertEqual(job(self.cwd, "stop", "요청대로는 API 가 없어 만들 수 없다").returncode, 0)
+        self.assertEqual(job(self.cwd, "ask", "--stop", "요청대로는 API 가 없어 만들 수 없다. 범위를 줄일까").returncode, 0)
         r = job(self.cwd, "check")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("API 가 없어", r.stdout)
@@ -312,43 +283,36 @@ class JobTest(unittest.TestCase):
         self.assertEqual(job(self.cwd, "check").returncode, 0)
         self.assertNotEqual(job(self.cwd, "scope", "deploy").returncode, 0)
 
-    def test_사람_없는_작업으로_시작할_수_있다(self):
-        self.start("--unattended")
-        self.assertIn("사람 없음", job(self.cwd, "show").stdout)
-
     def started(self, *args):
-        """start 를 돌려 (작업 줄의 제목, 사람 없음인가, PR 까지인가)를 돌려준다."""
+        """start 를 돌려 (작업 줄의 제목, PR 까지인가)를 돌려준다."""
         r = job(self.cwd, "start", *args)
         self.assertEqual(r.returncode, 0, r.stderr)
         out = job(self.cwd, "show").stdout
         return ([line[len("- 작업: "):] for line in out.splitlines() if line.startswith("- 작업: ")][0],
-                "- 사람 없음" in out, "- 범위: PR 까지" in out)
+                "- 범위: PR 까지" in out)
 
     def test_start_옵션을_제목_뒤에_써도_읽는다(self):
-        self.assertEqual(self.started("제목", "--unattended", "--pr-only"), ("제목", True, True))
+        self.assertEqual(self.started("제목", "--pr-only"), ("제목", True))
 
     def test_start_옵션을_제목_앞에_써도_읽는다(self):
-        self.assertEqual(self.started("--unattended", "--pr-only", "제목"), ("제목", True, True))
+        self.assertEqual(self.started("--pr-only", "제목"), ("제목", True))
 
-    def test_start_옵션을_제목_양쪽에_써도_읽는다(self):
-        self.assertEqual(self.started("--pr-only", "제목", "--unattended"), ("제목", True, True))
-
-    def test_start_옵션이_없으면_사람_있음에_병합까지다(self):
-        self.assertEqual(self.started("제목"), ("제목", False, False))
+    def test_start_옵션이_없으면_병합까지다(self):
+        self.assertEqual(self.started("제목"), ("제목", False))
 
     def test_start_는_옵션으로_시작하는_글을_제목으로_받는다(self):
-        self.assertEqual(self.started("--unattended 를 앞에서도 읽는다")[0], "--unattended 를 앞에서도 읽는다")
+        self.assertEqual(self.started("--pr-only 를 앞에서도 읽는다")[0], "--pr-only 를 앞에서도 읽는다")
 
     def test_start_는_모르는_옵션을_제목으로_삼지_않고_사용법을_낸다(self):
         for args in (("--unatended", "제목"), ("제목", "--unatended"), ("--unatended",)):
             r = job(self.cwd, "start", *args)
             self.assertNotEqual(r.returncode, 0, args)
             self.assertIn("모르는 옵션: --unatended", r.stderr)
-            self.assertIn("job.py start <제목> [--pr-only] [--unattended]", r.stderr)
+            self.assertIn("job.py start <제목> [--pr-only]", r.stderr)
             self.assertIn("작업 기록이 없다", job(self.cwd, "show").stderr)  # 시작되지 않았다
 
     def test_start_는_대문자나_밑줄이_든_모르는_옵션도_제목으로_삼지_않는다(self):
-        for option in ("--Unattended", "--pr_only", "--unattended=1"):
+        for option in ("--Pr-only", "--pr_only", "--pr-only=1"):
             r = job(self.cwd, "start", option)
             self.assertNotEqual(r.returncode, 0, option)
             self.assertIn("모르는 옵션: " + option, r.stderr)
@@ -374,10 +338,10 @@ class JobTest(unittest.TestCase):
         self.assertIn("- 증거:", job(self.cwd, "show").stdout)  # 지워지지 않았다
 
     def test_start_는_제목이_없거나_둘이면_사용법을_낸다(self):
-        for args in ((), ("--unattended",), ("--unattended", "--pr-only"), ("제목", "하나 더"), ("",)):
+        for args in ((), ("--pr-only",), ("제목", "하나 더"), ("",)):
             r = job(self.cwd, "start", *args)
             self.assertNotEqual(r.returncode, 0, args)
-            self.assertIn("job.py start <제목> [--pr-only] [--unattended]", r.stderr)
+            self.assertIn("job.py start <제목> [--pr-only]", r.stderr)
             self.assertIn("작업 기록이 없다", job(self.cwd, "show").stderr)
 
     def test_show_와_review_도_모르는_옵션을_받지_않는다(self):
@@ -395,7 +359,7 @@ class JobTest(unittest.TestCase):
         doc = job(self.cwd).stderr  # 인자 없이 돌리면 사용법 전체를 낸다
         commands = list(dict.fromkeys(re.findall(r"^  job\.py (\S+)", doc, re.M)))
         self.assertGreaterEqual(len(commands), 20, doc)
-        for name in ("merged", "green", "stop", "mark", "review-files", "check", "door", "pr"):
+        for name in ("merged", "green", "ask", "mark", "review-files", "check", "door", "pr"):
             self.assertIn(name, commands)
         self.start()
         runs = os.path.join(self.cwd, "runs.txt")
@@ -407,41 +371,31 @@ class JobTest(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0, args)
                 self.assertIn("모르는 옵션: --bogus", r.stderr, args)
                 self.assertIn("job.py " + cmd + " ", r.stderr + " ", args)  # 그 명령의 사용법
-        self.assertEqual(self.state_bytes(), state)  # merged, stop, review 같은 기록이 바뀌지 않았다
-        self.assertEqual(len(mistakes()), before)  # stop 이 실수 기록에 줄을 붙이지 않았다
+        self.assertEqual(self.state_bytes(), state)  # merged, ask, review 같은 기록이 바뀌지 않았다
+        self.assertEqual(len(mistakes()), before)  # ask --stop 이 실수 기록에 줄을 붙이지 않았다
         with open(runs, encoding="utf-8") as f:
             self.assertEqual(len(f.read().splitlines()), 1)  # green 과 log 가 명령을 돌리지 않았다
 
     def test_대시_두_개_뒤의_인자는_옵션이_아니라_값이다(self):
-        r = job(self.cwd, "start", "--unattended", "--", "--pr-only")
+        r = job(self.cwd, "start", "--", "--pr-only")
         self.assertEqual(r.returncode, 0, r.stderr)
         out = job(self.cwd, "show").stdout
         self.assertIn("- 작업: --pr-only", out)
         self.assertIn("- 범위: 병합까지", out)  # 값으로 받은 --pr-only 는 범위를 바꾸지 않는다
-        self.assertIn("- 사람 없음", out)  # -- 앞의 옵션은 그대로 읽는다
         r = job(self.cwd, "review", "0", "--", "--bogus")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("남은 막는 지적 0개 — --bogus", job(self.cwd, "show").stdout)
         before = len(mistakes())
-        r = job(self.cwd, "stop", "--", "--unattended")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("상태: 멈춤(--unattended)", job(self.cwd, "show").stdout)
-        self.assertEqual(mistakes()[before]["what"], "--unattended")
+        r = job(self.cwd, "ask", "--stop", "--", "--x")
+        self.assertEqual(r.returncode, 0, r.stderr)  # -- 앞의 옵션은 그대로 읽는다
+        self.assertIn("1. --x", job(self.cwd, "show").stdout.splitlines())
+        self.assertEqual(mistakes()[before]["what"], "--x")
 
     def state_bytes(self):
         git_dir = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=self.cwd, capture_output=True,
                                  text=True).stdout.strip()
         with open(os.path.join(git_dir, "fade-job.json"), "rb") as f:
             return f.read()
-
-    def test_사람이_볼_것이_있으면_써_보기를_채운_것으로_친다(self):
-        self.start()
-        job(self.cwd, "no-test", "장치 없음")
-        job(self.cwd, "evidence", "기준", self.shot())
-        job(self.cwd, "human", "앱 화면은 사람이 본다")
-        out = job(self.cwd, "check").stdout
-        self.assertNotIn("직접 써 보기", out)
-        self.assertIn("사람이 볼 것", out)
 
     def test_red_를_다시_돌려도_앞_기록이_남는다(self):
         self.start()
@@ -581,15 +535,14 @@ class JobTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("되돌릴 수 있는가", r.stdout)
 
-    def test_한쪽_문이면_사용자_결정이_필요해_막는다(self):
+    def test_한쪽_문이면_병합해도_되는가를_묻고_막는다(self):
         self.start()
         self.complete()
         self.assertEqual(job(self.cwd, "door", "one-way", "users 표의 열을 지우는 마이그레이션").returncode, 0)
         r = job(self.cwd, "check")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("한쪽 문", r.stdout)
+        self.assertIn("병합해도 되는가", r.stdout)
         self.assertIn("users 표의 열을 지우는 마이그레이션", r.stdout)
-        self.assertIn("사용자", r.stdout)
 
     def test_양쪽_문이면_door_는_막지_않는다(self):
         self.start()
@@ -616,8 +569,8 @@ class JobTest(unittest.TestCase):
 
     def test_show_첫_줄은_멈춘_이유를_보인다(self):
         self.start()
-        job(self.cwd, "stop", "권한 설정이 push 를 막았다")
-        self.assertEqual(self.first_line(), "상태: 멈춤(권한 설정이 push 를 막았다)")
+        job(self.cwd, "ask", "--stop", "권한 설정이 push 를 막았다. 허용해 줄 수 있나")
+        self.assertEqual(self.first_line(), "상태: 멈춤(답을 기다리는 질문 1번)")
 
     def test_show_첫_줄은_PR_까지인_작업의_PR_이_열리면_PR_까지다(self):
         self.start("--pr-only")
@@ -627,7 +580,7 @@ class JobTest(unittest.TestCase):
 
     def test_show_첫_줄은_병합되면_병합됨이다(self):
         self.start()
-        job(self.cwd, "stop", "한쪽 문이라 사용자가 정한다")
+        job(self.cwd, "ask", "--stop", "보안 문제를 찾았다. 고칠까")
         job(self.cwd, "merged", "abc1234")
         self.assertEqual(self.first_line(), "상태: 병합됨")
 
@@ -645,12 +598,12 @@ class JobTest(unittest.TestCase):
         path = os.path.join(d.name, "없는 폴더", "mistakes.jsonl")
         return path, dict(os.environ, FADE_MISTAKES=path)
 
-    def test_stop_은_실수_기록에_한_줄_남긴다(self):
+    def test_멈춤_질문은_실수_기록에_한_줄_남긴다(self):
         path, env = self.own_log()
         commit_and_switch(self.cwd, "feat/x")
         self.start()
         job(self.cwd, "pr", "https://github.com/o/r/pull/7")
-        self.assertEqual(job(self.cwd, "stop", "같은 실패를 두 번 고쳐도 남는다", env=env).returncode, 0)
+        self.assertEqual(job(self.cwd, "ask", "같은 실패를 두 번 고쳐도 남는다", "--stop", env=env).returncode, 0)
         rows = mistakes(path)
         self.assertEqual(len(rows), 1)
         row = rows[0]

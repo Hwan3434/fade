@@ -21,7 +21,7 @@ class OutsideWorktreeTest(unittest.TestCase):
         self.wt = os.path.join(os.path.realpath(self.other.name), "workspaces", "repo", "x")
         subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/x", self.wt], cwd=self.main, check=True)
         self.addCleanup(subprocess.run, ["git", "worktree", "remove", "--force", self.wt], cwd=self.main)
-        job(self.wt, "start", "작업", "--unattended")
+        job(self.wt, "start", "작업")
         self.bin = tempfile.TemporaryDirectory()
         self.addCleanup(self.bin.cleanup)
 

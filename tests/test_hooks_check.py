@@ -1,16 +1,12 @@
-"""사람 확인이 필요한 작업을 사람 없음으로 띄우지 않게 하는 것: 띄우기 전 검사(`job.py hooks`)와, 사람 없음으로 멈춘
-작업을 사람이 확인한 뒤 사람 있음으로 바꾸는 기록(`job.py attended`)."""
+"""띄우기 전 확인 요구 검사(`job.py hooks`): job 기록이 있는 워크트리에서는 승인 창이 거부되니, 걸리는 경로를 띄우기 전에 알린다."""
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import time
 import unittest
 
-from helpers import PERMISSION, ROOT, commit_and_switch, git_repo, hook, job
-
-LEAD = os.path.join(ROOT, "hooks", "lead_gate.py")
+from helpers import job
 
 
 class HooksCheckTest(unittest.TestCase):
@@ -248,111 +244,9 @@ class HooksCheckTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("src/a.py (Write)", r.stdout)
 
-    def test_리드_폴더가_git_레포가_아니어도_돈다(self):
+    def test_부르는_폴더가_git_레포가_아니어도_돈다(self):
         self.assertFalse(os.path.isdir(os.path.join(self.lead, ".git")))
         self.assertEqual(self.check("src/a.py").returncode, 0)
-
-
-class AttendedTest(unittest.TestCase):
-    """`job.py attended <누가 무엇을 근거로>`: 사람 없음으로 시작한 작업을 사람 있음으로 바꾼다."""
-
-    def setUp(self):
-        self.repo = git_repo()
-        self.addCleanup(self.repo.cleanup)
-        self.cwd = self.repo.name
-        commit_and_switch(self.cwd, "feat/x")
-
-    def ask_permission(self):
-        payload = {"hook_event_name": "PermissionRequest", "tool_name": "Edit", "cwd": self.cwd,
-                   "tool_input": {"file_path": os.path.join(self.cwd, ".githooks", "pre-commit")}}
-        r = hook(PERMISSION, json.dumps(payload))
-        return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
-
-    def test_사람_있음으로_바꾸면_승인_창을_사용자에게_넘긴다(self):
-        job(self.cwd, "start", "작업", "--unattended")
-        self.assertIsNotNone(self.ask_permission())
-        r = job(self.cwd, "attended", "사용자가 리드 대화에서 .githooks 편집을 승인하겠다고 했다")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIsNone(self.ask_permission())
-        show = job(self.cwd, "show").stdout
-        self.assertIn("사람 있음으로 바뀜(커밋 ", show)
-        self.assertIn("사용자가 리드 대화에서 .githooks 편집을 승인하겠다고 했다", show)
-        self.assertNotIn("- 사람 없음:", show)
-
-    def test_멈춤과_따로다(self):
-        job(self.cwd, "start", "작업", "--unattended")
-        job(self.cwd, "stop", "확인 창이 거부됐다")
-        self.assertEqual(job(self.cwd, "attended", "사용자가 확인했다").returncode, 0)
-        self.assertIn("상태: 멈춤", job(self.cwd, "show").stdout)  # 멈춤은 resume 이 푼다
-        self.assertEqual(job(self.cwd, "resume", "사용자가 확인했다").returncode, 0)
-        self.assertIn("상태: 진행 중", job(self.cwd, "show").stdout)
-
-    def test_근거가_비면_거부한다(self):
-        job(self.cwd, "start", "작업", "--unattended")
-        self.assertNotEqual(job(self.cwd, "attended", " ").returncode, 0)
-        self.assertNotEqual(job(self.cwd, "attended").returncode, 0)
-        self.assertIsNotNone(self.ask_permission())
-
-    def test_이미_사람_있음인_작업은_거부한다(self):
-        job(self.cwd, "start", "작업")
-        r = job(self.cwd, "attended", "사용자가 확인했다")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("이미 사람 있음", r.stderr)
-        job2 = git_repo()
-        self.addCleanup(job2.cleanup)
-        commit_and_switch(job2.name, "feat/y")
-        job(job2.name, "start", "작업", "--unattended")
-        self.assertEqual(job(job2.name, "attended", "확인").returncode, 0)
-        self.assertNotEqual(job(job2.name, "attended", "다시").returncode, 0)
-
-    def test_log_와_red_로_감싸_부르지_않는다(self):
-        job(self.cwd, "start", "작업", "--unattended")
-        r = job(self.cwd, "log", "기준", 'job.py attended "확인"')
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("attended", r.stderr)
-
-
-class AttendedLeadOnlyTest(unittest.TestCase):
-    """워커와 사람 없는 작업을 돈 세션은 attended 를 스스로 남기지 못한다(lead_gate)."""
-
-    def setUp(self):
-        repo = git_repo()
-        self.addCleanup(repo.cleanup)
-        self.wt = os.path.realpath(repo.name)
-        commit_and_switch(self.wt, "feat/x")
-        logs = tempfile.TemporaryDirectory()
-        self.addCleanup(logs.cleanup)
-        self.logs = logs.name
-
-    def transcript(self, first, commands=()):
-        path = os.path.join(self.logs, "s%d.jsonl" % len(os.listdir(self.logs)))
-        rows = [{"type": "user", "cwd": self.wt, "message": {"role": "user", "content": first}}]
-        rows += [{"type": "assistant", "cwd": self.wt, "message": {"role": "assistant", "content": [
-            {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": c}}]}} for c in commands]
-        with open(path, "w", encoding="utf-8") as f:
-            f.write("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n")
-        return path
-
-    def gate(self, transcript):
-        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": self.wt, "transcript_path": transcript,
-                   "tool_input": {"command": 'job.py attended "사용자가 승인한다"'}}
-        r = hook(LEAD, json.dumps(payload))
-        out = json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else {}
-        return out.get("permissionDecision")
-
-    def test_워커가_직접_치면_거부한다(self):
-        job(self.wt, "start", "작업", "--unattended")
-        worker = self.transcript("fade:job 스킬로 아래 계획서를 수행한다. 사용자: 없음\n\n# 작업: x")
-        self.assertEqual(self.gate(worker), "deny")
-        own = self.transcript("작업해 줘", ['job.py start --unattended "작업"'])
-        self.assertEqual(self.gate(own), "deny")
-
-    def test_리드는_남긴다(self):
-        job(self.wt, "start", "작업", "--unattended")
-        lead = self.transcript("이슈 39 를 워커에 맡겨 줘")
-        self.assertIsNone(self.gate(lead))
-        self.assertEqual(subprocess.run([sys.executable, os.path.join(ROOT, "skills", "job", "job.py"), "attended",
-                                         "리드가 사용자 확인을 받았다"], cwd=self.wt).returncode, 0)
 
 
 if __name__ == "__main__":

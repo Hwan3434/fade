@@ -21,6 +21,11 @@ def read(rel):
         return f.read()
 
 
+def read_bytes(rel):
+    with open(os.path.join(ROOT, rel), "rb") as f:
+        return f.read()
+
+
 def plugin_files():
     tracked = subprocess.run(["git", "ls-files", "agents", "skills", "hooks"], cwd=ROOT, capture_output=True,
                              text=True, check=True).stdout.split()
@@ -63,18 +68,6 @@ class BugReviewTest(unittest.TestCase):
     def test_job_의_버그_축은_bug_reviewer_를_띄운다(self):
         review = read("skills/job/stages/review.md")
         self.assertIn("`fade:bug-reviewer`", review)
-
-
-class CleanupTest(unittest.TestCase):
-    def setUp(self):
-        self.cleanup = section(read("skills/dispatch/SKILL.md"), "정리")
-
-    def test_dispatch_정리에_검사와_브랜치_삭제가_있다(self):
-        self.assertIn("**워크트리를 검사한다.**", self.cleanup)
-        self.assertIn("**브랜치를 지운다.**", self.cleanup)
-        self.assertIn("headRefOid", self.cleanup)
-        # PR 이 없는 레포(원격 없음)에서도 견줄 것이 있다
-        self.assertIn("PR 이 없으면", self.cleanup)
 
 
 class DispatchQuestionTest(unittest.TestCase):
@@ -146,16 +139,6 @@ class ReportTextTest(unittest.TestCase):
         self.assertNotIn("끝 40줄만 보인다", evidence)
         self.assertIn("종료 코드가 0 이 아니면", evidence)
 
-    def test_dispatch_완료_판단은_PR_의_기록이나_기록_파일을_읽어_대조한다(self):
-        body = section(read("skills/dispatch/SKILL.md"), "4. 완료 판단")
-        self.assertNotIn("워커가 보고에 붙인 원본 증거", body)
-        self.assertIn("gh pr view", body)
-        self.assertIn("기록 파일", body)
-        self.assertNotIn("보고의 `job.py show` 출력", body)
-
-    def test_댓글이_실패해_파일에만_있는_기록도_dispatch_가_찾는다(self):
-        self.assertIn("댓글이 실패하면", section(read("skills/dispatch/SKILL.md"), "4. 완료 판단"))
-
     def test_hardener_는_PR_이나_기록_파일에서_기록을_읽는다(self):
         hardener = read("agents/hardener.md")
         self.assertNotIn("`job.py show` 출력.", hardener)
@@ -207,23 +190,14 @@ class PrBodyTextTest(unittest.TestCase):
         self.assertIn("기록 댓글", self.body)
 
     def test_PR_본문에는_중요한_것만_요약해_둔다(self):
-        for word in ("- 결과:", "중요한 것", "- 되돌릴 수 있는가:", "- 고른 것과 이유:", "- 고치지 못한 것:", "- 완료 기준:",
+        for word in ("- 결과:", "중요한 것", "- 되돌릴 수 있는가:", "- AI 권장으로 정한 것:", "- 고치지 못한 것:", "- 완료 기준:",
                      "한 줄"):
             self.assertIn(word, self.body)
 
-    def test_dispatch_는_PR_본문에서_기록_전문을_찾지_않는다(self):
-        dispatch = read("skills/dispatch/SKILL.md")
-        self.assertNotIn("PR 본문", section(dispatch, "4. 완료 판단"))
-        self.assertNotIn("결과는 PR(본문과 기록 댓글)에 남는다", dispatch)
-
-    def test_기록_댓글이_실패하면_hardener_와_보고는_기록_파일을_가리킨다(self):
-        # 본문에 전문이 없으니, PR 은 있어도 댓글이 실패하면 기록 전문은 `show --save` 의 파일에만 있다
-        dispatch = section(read("skills/dispatch/SKILL.md"), "4. 완료 판단")
-        self.assertNotIn("PR 이 없으면 기록 파일의 경로를 준다", dispatch)
-        self.assertIn("댓글이 실패했으면 기록 파일의 경로를 준다", dispatch)
-        hardener = read("agents/hardener.md")
-        self.assertNotIn("PR 이 없으면 기록 파일", hardener)
-        self.assertIn("댓글이 실패했으면 기록 파일", hardener)
+    def test_hardener_는_기록_파일을_받고_보고는_댓글이_실패하면_기록_파일을_가리킨다(self):
+        # hardener 는 기록 댓글을 달기 전(병합 뒤)에 돌므로, 늘 `show --save` 의 파일을 받는다
+        self.assertIn("기록 파일(`job.py show --save` 가 쓴 기록 전문)의 경로", read("agents/hardener.md"))
+        self.assertIn("`job.py show --save` 로 기록 전문을 파일에 쓰고, `fade:hardener`", step(read("skills/job/SKILL.md"), "병합 뒤"))
         report = step(read("skills/job/SKILL.md"), "보고")
         self.assertNotIn("(PR 이 없으면 `show --save`", report)
         self.assertIn("댓글이 실패했으면 `show --save`", report)
@@ -293,12 +267,6 @@ class DispatchConditionsTest(unittest.TestCase):
         # 조건을 채울 방법이 없는 환경에서 리드가 「넘겨받는다」를 못 채우는 방법을 권하고 질문으로 끝냈다(PR 32 써 보기)
         self.assertIn("조건을 못 채우는 방법을 대신 권하지 않는다", section(self.text, "2. 워커 띄우기"))
 
-    def test_정리는_환경이_주는_방법으로_닫고_워크트리까지_지우는지_먼저_본다(self):
-        cleanup = section(self.text, "정리")
-        self.assertIn("환경이 주는 방법", cleanup)
-        self.assertIn("워크트리까지 지우는지", cleanup)
-
-
 class EnvironmentWordsTest(unittest.TestCase):
     """job 의 글은 dispatch 와 같은 원칙으로 특정 앱을 이름으로 부르지 않는다. 원격이 없는 레포의 갈래는 dispatch 와 job 이 같다."""
 
@@ -333,23 +301,93 @@ class RepoWayTest(unittest.TestCase):
         self.assertIn("레포의 방식을 따른다", self.text)
         self.assertIn("기록은 `job.py` 로 남긴다", self.text)
 
-    def test_사용자_없음의_push_PR_병합보다_레포의_승인_규칙이_이긴다(self):
-        unattended = section(self.text, "사용자 없음일 때")
-        self.assertIn("레포의 승인 규칙", unattended)
-        self.assertIn("레포가 이긴다", unattended)
-        # 승인 규칙으로 멈추는 것이 「멈추는 때는 아래뿐이다」의 목록 안에 있어야 두 줄이 어긋나지 않는다
-        lines = unattended.splitlines()
-        start = next(i for i, l in enumerate(lines) if "멈추는 때는 아래뿐이다" in l)
-        cases = []
-        for line in lines[start + 1:]:
-            if not line.startswith("  - "):
-                break
-            cases.append(line)
-        self.assertTrue(any("승인 규칙" in c for c in cases), cases)
+    def test_레포의_설정과_규칙이_AI_권장보다_앞선다(self):
+        self.assertIn("레포의 설정과 규칙(지침 파일, 훅, 권한, 승인 규칙)이 늘 AI 권장보다 앞선다", self.text)
 
 
-class DispatchAttendedTest(unittest.TestCase):
-    """dispatch 가 사람 확인이 필요한 작업을 「사용자: 없음」으로 띄워 바로 멈추지 않게 한다(이슈 39)."""
+def bullets(text, lead):
+    """lead 가 든 줄 바로 아래의 `- ` 목록."""
+    lines = text.splitlines()
+    start = next(i for i, l in enumerate(lines) if lead in l)
+    out = []
+    for line in lines[start + 1:]:
+        if not line.startswith("- "):
+            break
+        out.append(line)
+    return out
+
+
+class StopTextTest(unittest.TestCase):
+    """job 이 멈추는 때는 정해진 것뿐이고, 멈춤과 재개는 질문 하나로 한다. 그 밖의 결정은 권장안으로 진행하고 기록한다."""
+
+    def setUp(self):
+        self.text = read("skills/job/SKILL.md")
+        self.stop = section(self.text, "결정과 멈춤")
+
+    def test_멈추는_때는_일곱_가지뿐이다(self):
+        cases = bullets(self.stop, "멈추는 때는 아래뿐이다")
+        for word in ("보안 문제", "권장안을 가를 수 없는", "되돌릴 수 없다", "권한", "써 볼 수 없", "레포 규칙", "두 번 고쳐도"):
+            self.assertTrue(any(word in c for c in cases), (word, cases))
+        self.assertEqual(len(cases), 7, cases)
+
+    def test_멈출_때는_질문으로_남기고_답을_받으면_같은_세션이_이어_간다(self):
+        for word in ("job.py ask --stop", "job.py answered", "답대로 이어 간다"):
+            self.assertIn(word, self.stop, word)
+
+    def test_권장안으로_진행하고_PR_본문에_기록한다(self):
+        self.assertIn("권장안", self.stop)
+        self.assertIn("PR 본문", self.stop)
+
+    def test_거절하는_답이면_병합하지_않는다(self):
+        self.assertIn("병합하지 않는다", self.stop)
+
+    def test_레포가_병합에_사람_승인을_요구하면_답으로_채워지지_않는다(self):
+        self.assertIn("answered 로는 채워지지 않", self.text)
+
+    def test_병합_뒤_hardener_를_돌리고_이슈를_남기되_워크트리는_지우지_않는다(self):
+        after = step(self.text, "병합 뒤")
+        for word in ("`fade:hardener`", "이슈", "댓글", "새 이슈", "지우지 않는다"):
+            self.assertIn(word, after, word)
+
+    def test_써_볼_수_없으면_사람에게_묻고_답을_써_보기로_남긴다(self):
+        for name in ("skills/job/SKILL.md", "skills/try/SKILL.md"):
+            self.assertIn("--from=", read(name), name)
+
+
+class DecisionRecordTest(unittest.TestCase):
+    """결정 기록의 정본은 PR 본문이다. PR 뒤의 결정도 댓글이 아니라 본문을 고친다."""
+
+    def test_PR_본문_틀에_AI_권장으로_정한_것이_있고_뒤의_결정은_본문을_고친다(self):
+        pr = read("skills/job/stages/pr.md")
+        self.assertIn("- AI 권장으로 정한 것:", pr)
+        self.assertNotIn("고른 것과 이유", pr)
+        self.assertIn("gh pr edit", pr)
+        self.assertIn("댓글이 아니라 본문", pr)
+
+    def test_job_밖에서도_쓰는_스킬은_PR_이_없으면_보고에_기록한다(self):
+        for name in ("debug", "harden", "try"):
+            text = read("skills/%s/SKILL.md" % name)
+            self.assertIn("권장안", text, name)
+            self.assertIn("PR 이 없으면 보고에", text, name)
+
+
+class GrillTextTest(unittest.TestCase):
+    """grill 은 권장 답을 보여 주되 채택하지 않고 끝까지 묻는다. 묻기를 마치기 전에 놓친 결정을 다시 훑는다."""
+
+    def setUp(self):
+        self.text = read("skills/grill/SKILL.md")
+
+    def test_권장_답을_바로_채택하지_않고_모든_항목을_묻는다(self):
+        self.assertIn("권장 답", self.text)
+        self.assertIn("바로 채택하지 않는다", self.text)
+        self.assertNotIn("응\" 한마디로 권장 답이 채택되게", self.text)
+
+    def test_마치기_전에_놓친_결정을_다시_훑는다(self):
+        self.assertIn("**다시 훑는다.**", self.text)
+
+
+class DispatchTextTest(unittest.TestCase):
+    """dispatch 는 job 을 띄워 주는 선택 도구다. 띄운 뒤의 대조, 사람 확인, hardener, 정리는 하지 않는다."""
 
     def setUp(self):
         self.text = read("skills/dispatch/SKILL.md")
@@ -360,25 +398,46 @@ class DispatchAttendedTest(unittest.TestCase):
         self.assertIsNotNone(m)
         return m.group(1)
 
-    def test_첫_지시문의_사용자를_고정하지_않는다(self):
+    def test_첫_지시문에_사용자_칸이_없다(self):
         first = self.first_directive()
-        self.assertIn("사용자: <있음|없음>", first)
-        self.assertNotIn("사용자: 없음", first)
-        dispatched = re.search(r'^DISPATCHED = "(.*?)"', read("hooks/lead_gate.py"), re.M).group(1)
-        self.assertTrue(first.startswith(dispatched))  # lead_gate 가 이 머리로 워커를 가린다
+        self.assertTrue(first.startswith("fade:job 스킬로 아래 계획서를 수행한다\n"), first)
+        self.assertNotIn("사용자:", first)
 
-    def test_띄우기_전에_확인_요구_검사를_돌리고_걸리면_띄우지_않고_묻는다(self):
+    def test_띄우기_전에_확인_요구_검사를_돌리고_걸리면_알리고_답을_받는다(self):
         check = section(self.text, "띄우기 전 확인 요구 검사")
         self.assertIn("job.py hooks <레포> <경로>", check)
-        for word in ("띄우지 않고", "사람 있음으로 띄울지", "범위를 바꿀지", "남아 있겠다고"):
+        for word in ("승인 창", "거부", "띄우기 전에", "범위를 바꿀지"):
             self.assertIn(word, check, word)
-        self.assertNotIn("사용자는 워커가 뜨면 자리를 떠나니", self.text)
 
-    def test_멈춘_작업을_사람_있음으로_바꾸면_워커에_알린다(self):
-        for name in ("skills/dispatch/SKILL.md", "skills/job/SKILL.md"):
-            text = read(name)
-            self.assertIn("job.py attended", text, name)
-            self.assertIn("「사용자: 있음으로 바뀌었다」", text, name)
+    def test_사용자_결정이_필요한_빈칸은_grill_로_묻는다(self):
+        self.assertIn("grill", section(self.text, "계획서 빈칸 검사"))
+
+    def test_띄운_뒤의_일은_job_이_한다(self):
+        for word in ("완료 판단", "### 정리", "fade:hardener", "git worktree remove", "job.py tried", "job.py scope"):
+            self.assertNotIn(word, self.text, word)
+        self.assertIn("dispatch 없이도", self.text)
+
+
+GONE_WORDS = ("lead" "_gate", "DISP" "ATCHED", "started" "_here", "human-done", "contrasted", "hardened", "attended",
+              "job.py resume", "job.py stop", "job.py human", "사람이 볼 것", "사용자: <", "사용자 있음", "사용자 없음",
+              "사람 없는", "사람 없음", "리드만", "리드의 대조")
+
+
+class GoneTraceTest(unittest.TestCase):
+    """지운 개념(세션 역할, 사람 확인 기록)의 흔적이 플러그인 글과 코드, README 에 남지 않는다."""
+
+    def test_플러그인과_README_에_지운_개념이_없다(self):
+        found = []
+        for rel in plugin_files() + list(READMES) + [".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"]:
+            for n, line in enumerate(read(rel).splitlines(), 1):
+                found += ["%s:%d: %s" % (rel, n, w) for w in GONE_WORDS if w in line]
+        self.assertEqual(found, [])
+
+    def test_레포_전체에서_역할_판정의_이름이_없다(self):
+        tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+        found = [rel for rel in tracked if os.path.isfile(os.path.join(ROOT, rel))
+                 and any(w.encode() in read_bytes(rel) for w in GONE_WORDS[:3])]
+        self.assertEqual(found, [])
 
 
 if __name__ == "__main__":

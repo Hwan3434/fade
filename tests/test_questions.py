@@ -50,9 +50,10 @@ class QuestionTest(unittest.TestCase):
 
     def test_없는_번호나_빈_답은_받지_않는다(self):
         job(self.cwd, "ask", "배포도 할까")
-        for args in (("2", "답"), ("x", "답"), ("1", "  "), ("1",)):
+        for args in (("2", "답"), ("x", "답"), ("²", "답"), ("1", "  "), ("1",)):
             r = job(self.cwd, "answered", *args)
             self.assertNotEqual(r.returncode, 0, args)
+            self.assertNotIn("Traceback", r.stderr, args)
         self.assertIn("1. 배포도 할까", self.show())
 
     def test_빈_질문은_받지_않는다(self):

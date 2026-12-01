@@ -2,10 +2,14 @@
 """되돌릴 수 없는 명령 몇 가지를 모든 세션에서 막는다.
 
 fade 를 깐 모든 세션의 Bash 호출에 걸린다. job 기록과 상관없다. 막기만 하고 허용은 하지 않는다.
-막는 것: 루트, 홈과 그 위 폴더, ~/.ssh 의 재귀 삭제, 기본 브랜치로의 force push, 장치에 쓰는 dd, mkfs.
+막는 것: 루트, 홈과 그 위 폴더, ~/.ssh 의 재귀 삭제, 기본 브랜치로의 force push, 장치에 쓰는 dd, mkfs,
+세션의 현재 폴더가 든 워크트리를 지우는 것(`git worktree remove`, 그 워크트리나 그것을 담은 폴더의 재귀 rm).
+자기 폴더를 지우면 세션이 깨지고 그 안의 job 기록이 사라진다. 다른 폴더(메인 체크아웃 등)에서 하는 정리는 막지 않는다.
+세션의 현재 폴더는 훅 입력의 cwd 다. 같은 명령 줄의 cd 는 지울 경로를 푸는 데만 쓴다.
 명령 해석은 병합 훅과 같다. 인용된 글자와 heredoc 본문은 명령으로 치지 않는다.
 이 훅이 오류로 죽으면 판정하지 않고 평소 권한 흐름으로 넘긴다. 실수를 막는 난간이지 보안 경계가 아니다.
 """
+import glob
 import json
 import os
 import sys
@@ -37,7 +41,8 @@ def wipes_home(path, home):
     return path in (home, ssh) or path.startswith(ssh + "/") or home.startswith(path.rstrip("/") + "/")
 
 
-def rm_problem(args, cwd, home):
+def rm_operands(args):
+    """재귀 rm 의 대상들. 재귀가 아니면 빈 목록(rm 은 폴더를 지우지 않는다)."""
     recursive, operands, options = False, [], True
     for a in args:
         if options and a == "--":
@@ -48,8 +53,11 @@ def rm_problem(args, cwd, home):
             recursive = recursive or "r" in a or "R" in a
         else:
             operands.append(a)
-    if not recursive:
-        return None  # 재귀가 없으면 rm 은 폴더를 지우지 않는다
+    return operands if recursive else []
+
+
+def rm_problem(args, cwd, home):
+    operands = rm_operands(args)
     if cwd is None:  # 폴더를 알 수 없다: 그 폴더째나 그 위를 지우는 상대 경로는 홈일 수 있다
         hits = [a for a in operands if wipes_home(resolve(a, UNKNOWN, home), home) or
                 wipes_home(resolve(a, UNKNOWN, home), UNKNOWN)]
@@ -108,16 +116,52 @@ def push_problem(args, cwd):
     return None
 
 
+def removed(name, args, here, home):
+    """조각이 지우는 절대 경로들: `git worktree remove <경로>` 와 재귀 rm 의 대상. 이름이 걸린 글롭은 맞는 것들로 펼친다.
+    폴더를 알 수 없는 조각의 상대 경로는 풀 수 없어 빼다."""
+    if name == "git":
+        rest = [a for a in args if not a.startswith("-")]
+        targets = rest[2:] if rest[:2] == ["worktree", "remove"] else []
+    elif name == "rm":
+        targets = rm_operands(args)
+    else:
+        return []
+    out = []
+    for t in targets:
+        t = merge_gate.expand_home(t, home, here)
+        if here is None and not os.path.isabs(t):
+            continue
+        path = resolve(t, here or "/", home)
+        out += sorted(glob.glob(path)) if any(ch in path for ch in "*?[") else [path]
+    return out
+
+
+def own_worktree(cwd):
+    """세션의 현재 폴더가 든 워크트리의 맨 위 폴더. git 레포가 아니면 None."""
+    top = git_out(cwd, "rev-parse", "--show-toplevel") if cwd and os.path.isdir(cwd) else ""
+    return os.path.realpath(top) if top else None
+
+
 def problem(command, cwd, home):
     """막을 명령이면 (무엇, 그 조각), 아니면 None. 명령 해석(cd 따라가기, git -C, 리다이렉트 떼기)은 병합 훅의
     located 를 그대로 쓴다. 글자로 적은 없는 폴더는 && 로 이을 때만 그 경로로 푼다(mkdir -p out && cd out && rm -rf *).
     폴더를 알 수 없는 조각(셸 변수나 명령 치환으로 cd 한 뒤, && 가 아닌 것으로 이은 없는 폴더로의 cd 뒤)의 상대 경로는
     그 폴더째나 그 위를 지우는 것(`.`, `*`, `..`)이면 막는다. 비어 있는 셸 변수로 cd 하면 홈으로 가고, 실패한 cd 뒤의
     ; 는 앞 폴더에서 돌아서다."""
+    own = []  # 세션 폴더의 워크트리. 지우는 조각이 있을 때만 git 을 부른다
     for here, seg in merge_gate.located(command, cwd, lexical=True):
         name, args = os.path.basename(seg[0]), seg[1:]
         found = None
-        if name == "rm":
+        for path in removed(name, args, here, home):
+            own = own or [own_worktree(cwd)]
+            real = os.path.realpath(path)
+            if own[0] and (real == own[0] or own[0].startswith(real.rstrip("/") + "/")):
+                found = ("세션의 현재 폴더가 든 워크트리(%s)의 삭제. 지우면 세션이 깨지고 그 안의 job 기록이 사라진다. "
+                         "정리는 사람이 필요할 때 다른 폴더에서 한다" % own[0])
+                break
+        if found:
+            pass
+        elif name == "rm":
             found = rm_problem(args, here, home)
         elif name == "git":
             found = push_problem(args, here or cwd)

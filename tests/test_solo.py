@@ -1,0 +1,295 @@
+"""job 하나가 세션 역할을 가리지 않고 혼자 병합까지 간다. 사람이 확인했다는 기록 대신 질문 하나로 멈추고 잇는다."""
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+
+from helpers import DESTRUCTIVE, GATE, PERMISSION, commit_and_switch, commit_file, fake_gh, git_repo, hook, job, mistakes
+
+GONE = ("human", "human-done", "resume", "attended", "contrasted", "hardened", "stop")
+
+
+def state_file(cwd):
+    d = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=cwd, capture_output=True, text=True).stdout.strip()
+    return os.path.join(d, "fade-job.json")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.repo = git_repo()
+        self.addCleanup(self.repo.cleanup)
+        self.cwd = os.path.realpath(self.repo.name)
+        commit_and_switch(self.cwd, "feat/x")
+        self.bin = tempfile.TemporaryDirectory()
+        self.addCleanup(self.bin.cleanup)
+
+    def complete(self):
+        """병합 조건을 모두 채운 작업."""
+        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        job(self.cwd, "red", "test -f done.txt")
+        commit_file(self.cwd, "done.txt", "", "구현")
+        job(self.cwd, "green")
+        shot = os.path.join(self.cwd, ".git", "s.png")
+        open(shot, "w").close()
+        job(self.cwd, "evidence", "기준", shot)
+        job(self.cwd, "tried", "써 봄", shot)
+        job(self.cwd, "review", "0", "작은 변경이라 버그 축만")
+        job(self.cwd, "door", "two-way", "스크립트만 바뀐다")
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)
+
+    def check(self):
+        return job(self.cwd, "check")
+
+    def gate(self, command="gh pr merge 3 --squash"):
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.cwd, capture_output=True, text=True).stdout.strip()
+        fake_gh(self.bin.name, head=head)
+        env = dict(os.environ, PATH=self.bin.name + os.pathsep + os.environ["PATH"])
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": self.cwd,
+                   "tool_input": {"command": command}}
+        r = hook(GATE, json.dumps(payload), env=env)
+        return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
+
+
+class NumberTest(Base):
+    """번호와 수를 받는 자리는 ² 같은 숫자 모양 글자를 traceback 없이 거부한다."""
+
+    def test_숫자_모양_글자는_거부한다(self):
+        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        job(self.cwd, "slip", "user", "some-key", "실수")
+        for args in (("review", "²", "요약"), ("review", "0", "요약", "--dropped=²"), ("mark", "²", "key", "x")):
+            r = job(self.cwd, *args)
+            self.assertNotEqual(r.returncode, 0, args)
+            self.assertNotIn("Traceback", r.stderr, args)
+
+
+class GoneCommandsTest(Base):
+    def test_지운_명령은_모르는_명령으로_거부한다(self):
+        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        for name in GONE:
+            r = job(self.cwd, name, "1", "근거")
+            self.assertNotEqual(r.returncode, 0, name)
+            self.assertIn("모르는 명령: " + name, r.stderr, name)
+
+    def test_start_는_사람_없음_옵션을_모른다(self):
+        r = job(self.cwd, "start", "작업", "--unattended")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("모르는 옵션: --unattended", r.stderr)
+
+    def test_도움말에_지운_명령이_없다(self):
+        r = job(self.cwd, "nope")
+        self.assertIn("모르는 명령: nope", r.stderr)
+        for name in GONE:
+            self.assertNotIn("job.py %s " % name, r.stderr, name)
+        self.assertNotIn("--unattended", r.stderr)
+
+
+class OldRecordTest(Base):
+    """옛 기록의 모르는 칸은 무시하고, 옛 멈춤은 답 없는 질문으로 승격한다."""
+
+    def write_old(self, **extra):
+        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        with open(state_file(self.cwd), encoding="utf-8") as f:
+            state = json.load(f)
+        state.update({"unattended": True, "human": ["앱 화면은 사람이 본다"], "human_done": {},
+                      "resumed": [{"stop": "x", "by": "y", "at": 0, "head": "abc", "dirty": False}],
+                      "attended": [{"by": "y", "at": 0, "head": "abc", "dirty": False}],
+                      "contrasted": {"note": "대조", "at": 0, "head": "abc", "dirty": False},
+                      "hardened": {"note": "제안", "at": 0, "head": "abc", "dirty": False}}, **extra)
+        with open(state_file(self.cwd), "w", encoding="utf-8") as f:
+            json.dump(state, f)
+
+    def test_옛_칸이_든_기록도_show_와_check_가_돈다(self):
+        self.write_old(stopped=None)
+        for args in (("show",), ("show", "--full"), ("check",)):
+            r = job(self.cwd, *args)
+            self.assertNotIn("Traceback", r.stderr, args)
+        out = job(self.cwd, "show", "--full").stdout
+        self.assertEqual(out.splitlines()[0], "상태: 진행 중")
+        for word in ("사람이 볼 것", "사람 없음", "대조", "hardener"):
+            self.assertNotIn(word, out, word)
+        self.assertNotIn("사람이 볼 것", job(self.cwd, "check").stdout)
+
+    def test_옛_멈춤은_답_없는_질문이_되고_답하면_풀린다(self):
+        self.write_old(stopped="레포의 승인 규칙이 병합에 사람의 확인을 요구한다")
+        out = job(self.cwd, "show").stdout.splitlines()
+        self.assertTrue(out[0].startswith("상태: 멈춤"), out[0])
+        self.assertIn("1. 레포의 승인 규칙이 병합에 사람의 확인을 요구한다", out)
+        self.assertIn("레포의 승인 규칙", job(self.cwd, "check").stdout)
+        r = job(self.cwd, "answered", "1", "사용자가 확인했다. 병합해도 된다")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("레포의 승인 규칙", job(self.cwd, "check").stdout)
+        with open(state_file(self.cwd), encoding="utf-8") as f:
+            self.assertNotIn("stopped", json.load(f))
+
+    def test_질문_없이_한쪽_문만_있는_옛_기록도_막는다(self):
+        self.complete()
+        with open(state_file(self.cwd), encoding="utf-8") as f:
+            state = json.load(f)
+        state["door"] = {"kind": "one-way", "why": "저장 형식을 바꾼다"}
+        with open(state_file(self.cwd), "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        self.assertEqual(self.check().returncode, 1)
+        self.assertIn("병합해도 되는가", self.check().stdout)
+        self.assertEqual(self.gate()["permissionDecision"], "deny")
+
+
+class StopQuestionTest(Base):
+    def test_멈춤_질문이_남으면_병합을_막고_답하면_통과한다(self):
+        self.complete()
+        r = job(self.cwd, "ask", "--stop", "보안 문제: 토큰이 로그에 찍힌다. 고칠까")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(job(self.cwd, "show").stdout.startswith("상태: 멈춤"))
+        self.assertEqual(self.check().returncode, 1)
+        out = self.gate()
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("토큰이 로그에 찍힌다", out["permissionDecisionReason"])
+        self.assertEqual(job(self.cwd, "answered", "1", "고치지 않아도 된다").returncode, 0)
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)
+        self.assertIsNone(self.gate())
+
+    def test_멈추지_않는_질문도_답이_없으면_병합을_막는다(self):
+        self.complete()
+        job(self.cwd, "ask", "A 와 B 중 무엇으로 할까")
+        self.assertEqual(self.check().returncode, 1)
+        self.assertEqual(self.gate()["permissionDecision"], "deny")
+
+    def test_멈춤_질문은_실수_기록에_stop_으로_남고_그냥_질문은_남지_않는다(self):
+        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        before = len(mistakes())
+        job(self.cwd, "ask", "A 와 B 중 무엇으로 할까")
+        self.assertEqual(len(mistakes()), before)
+        job(self.cwd, "ask", "같은 실패를 두 번 고쳐도 남는다. 어떻게 할까", "--stop")
+        rows = mistakes()[before:]
+        self.assertEqual([r["source"] for r in rows], ["stop"])
+        self.assertIn("두 번 고쳐도", rows[0]["what"])
+
+    def test_기록이_없어도_멈춤_질문을_남기고_다시_딴_뒤의_start_가_덮는다(self):
+        r = job(self.cwd, "ask", "--stop", "다른 PR 위에 딴 브랜치라 시작하지 못했다")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(job(self.cwd, "show").stdout.startswith("상태: 멈춤"))
+        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        self.assertEqual(job(self.cwd, "show").stdout.splitlines()[0], "상태: 진행 중")
+
+
+class DoorTest(Base):
+    def test_한쪽_문은_병합해도_되는가를_묻고_답하면_통과한다(self):
+        self.complete()
+        r = job(self.cwd, "door", "one-way", "저장 형식을 바꾼다. 옛 기록은 읽지 못한다")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        show = job(self.cwd, "show").stdout
+        self.assertIn("병합해도 되는가", show)
+        self.assertEqual(self.check().returncode, 1)
+        self.assertEqual(self.gate()["permissionDecision"], "deny")
+        self.assertEqual(job(self.cwd, "answered", "1", "병합해도 된다").returncode, 0)
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)
+        self.assertIsNone(self.gate())
+
+    def test_양쪽_문으로_바꾸면_그_질문이_닫힌다(self):
+        self.complete()
+        job(self.cwd, "door", "one-way", "저장 형식을 바꾼다")
+        self.assertEqual(self.check().returncode, 1)
+        self.assertEqual(job(self.cwd, "door", "two-way", "옛 기록도 읽는다. revert 로 돌아간다").returncode, 0)
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)
+        self.assertNotIn("답을 받지 못한 질문", job(self.cwd, "show").stdout)
+
+
+class HumanTriedTest(Base):
+    """tester 가 띄울 수 없으면 사람에게 써 봐 달라고 묻고, 받은 답을 써 보기로 남긴다."""
+
+    def test_파일_없는_써_보기는_답을_받은_질문을_가리킬_때만_받는다(self):
+        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        r = job(self.cwd, "tried", "사람이 앱에서 눌러 봤다")
+        self.assertNotEqual(r.returncode, 0)
+        job(self.cwd, "ask", "--stop", "macOS 앱을 띄울 수 없다. 설정 화면을 눌러 보고 결과를 알려 달라")
+        r = job(self.cwd, "tried", "사람이 앱에서 눌러 봤다", "--from=1")
+        self.assertNotEqual(r.returncode, 0)  # 아직 답이 없다
+        for bad in ("--from=2", "--from=x", "--from=²"):
+            r = job(self.cwd, "tried", "x", bad)
+            self.assertNotEqual(r.returncode, 0, bad)
+            self.assertNotIn("Traceback", r.stderr, bad)
+        job(self.cwd, "answered", "1", "설정 화면이 열리고 저장된다")
+        r = job(self.cwd, "tried", "사람이 앱에서 설정 화면을 눌러 봤다: 열리고 저장된다", "--from=1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("사람이 앱에서 설정 화면", job(self.cwd, "show").stdout)
+
+    def test_사람이_써_본_기록도_커밋이_바뀌면_낡는다(self):
+        self.complete()
+        job(self.cwd, "drop", "--tried")
+        job(self.cwd, "ask", "--stop", "써 봐 달라")
+        job(self.cwd, "answered", "1", "된다")
+        job(self.cwd, "tried", "사람이 써 봤다", "--from=1")
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)
+        commit_file(self.cwd, "more.txt", "x\n")
+        self.assertIn("직접 써 보기: 낡은 기록", self.check().stdout)
+
+
+class PermissionTest(Base):
+    def ask(self, cwd=None):
+        payload = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "cwd": cwd or self.cwd,
+                   "tool_input": {"command": "git rebase origin/main"}}
+        r = hook(PERMISSION, json.dumps(payload))
+        return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
+
+    def test_job_기록이_있는_워크트리에서는_늘_거부한다(self):
+        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        out = self.ask()
+        self.assertEqual(out["decision"]["behavior"], "deny")
+        self.assertIn("job.py ask --stop", out["decision"]["message"])
+
+    def test_병합된_기록이_있는_워크트리에서도_거부한다(self):
+        job(self.cwd, "start", "작업")
+        job(self.cwd, "merged", "abc1234", "CI 통과")
+        self.assertEqual(self.ask()["decision"]["behavior"], "deny")
+
+    def test_기록이_없거나_다른_브랜치면_말하지_않는다(self):
+        self.assertIsNone(self.ask())
+        job(self.cwd, "start", "작업")
+        commit_and_switch(self.cwd, "other")
+        self.assertIsNone(self.ask())
+
+
+class SelfWorktreeTest(unittest.TestCase):
+    """세션의 현재 폴더가 든 워크트리를 지우는 명령만 막는다. 다른 폴더에서 하는 정리는 막지 않는다."""
+
+    def setUp(self):
+        self.repo = git_repo()
+        self.addCleanup(self.repo.cleanup)
+        self.main = os.path.realpath(self.repo.name)
+        subprocess.run(["git", "checkout", "-q", "-b", "main"], cwd=self.main, check=True)
+        commit_file(self.main, "a.txt", "a\n", "처음")
+        self.wt = os.path.join(self.main, ".claude", "worktrees", "x")
+        subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/x", self.wt], cwd=self.main, check=True)
+        os.makedirs(os.path.join(self.wt, "build"))
+
+    def run_hook(self, command, cwd):
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cwd, "tool_input": {"command": command}}
+        r = hook(DESTRUCTIVE, json.dumps(payload))
+        return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
+
+    def test_자기_워크트리를_지우는_명령을_막는다(self):
+        sub = os.path.join(self.wt, "build")
+        for command, cwd in (("git worktree remove %s" % self.wt, self.wt),
+                             ("git -C %s worktree remove --force %s" % (self.main, self.wt), self.wt),
+                             ("cd %s && git worktree remove .claude/worktrees/x" % self.main, self.wt),
+                             ("rm -rf %s" % self.wt, self.wt),
+                             ("rm -rf .", self.wt),
+                             ("rm -r ../x", self.wt),
+                             ("rm -rf ../../../worktrees", sub),
+                             ("rm -rf %s" % self.wt, sub)):
+            out = self.run_hook(command, cwd)
+            self.assertIsNotNone(out, command)
+            self.assertEqual(out["permissionDecision"], "deny", command)
+            self.assertIn("세션", out["permissionDecisionReason"], command)
+
+    def test_다른_폴더에서_하는_정리와_워크트리_안의_지우기는_막지_않는다(self):
+        for command, cwd in (("git worktree remove %s" % self.wt, self.main),
+                             ("rm -rf .claude/worktrees/x", self.main),
+                             ("rm -rf build", self.wt),
+                             ("rm -rf %s/build" % self.wt, self.wt),
+                             ("git worktree list", self.wt)):
+            self.assertIsNone(self.run_hook(command, cwd), command)
+
+
+if __name__ == "__main__":
+    unittest.main()

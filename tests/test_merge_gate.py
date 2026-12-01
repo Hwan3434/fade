@@ -187,7 +187,7 @@ class MergeGateTest(unittest.TestCase):
         job(self.cwd, "door", "one-way", "배포가 함께 나간다")
         out = self.gate("gh pr merge 3 --squash")
         self.assertEqual(out["permissionDecision"], "deny")
-        self.assertIn("한쪽 문", out["permissionDecisionReason"])
+        self.assertIn("병합해도 되는가", out["permissionDecisionReason"])
 
     def test_막으면_실수_기록에_남긴다(self):
         job(self.cwd, "start", "작업")

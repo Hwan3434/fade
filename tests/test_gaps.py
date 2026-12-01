@@ -34,7 +34,7 @@ class Repo(unittest.TestCase):
         commit_file(self.main, "a.txt", "a\n", "처음")
         self.wt = os.path.join(self.main, ".claude", "worktrees", "x")
         subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/x", self.wt], cwd=self.main, check=True)
-        self.assertEqual(job(self.wt, "start", "작업", "--unattended").returncode, 0)
+        self.assertEqual(job(self.wt, "start", "작업").returncode, 0)
         self.bin = tempfile.TemporaryDirectory()
         self.addCleanup(self.bin.cleanup)
         self.outside = tempfile.TemporaryDirectory()  # git 레포가 아닌 폴더
