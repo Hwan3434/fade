@@ -615,11 +615,21 @@ def mask(text):
 
 
 def main_checkout(cwd):
-    """워크트리는 작업이 끝나면 사라지니, 실수 기록에는 메인 체크아웃 경로를 레포로 남긴다."""
+    """워크트리는 작업이 끝나면 사라지니, 실수 기록에는 메인 체크아웃 경로를 레포로 남긴다.
+    서브모듈의 git 폴더(<바깥>/.git/modules/<이름>)는 core.worktree 가 서브모듈의 작업 폴더를 가리킨다(git 폴더 기준
+    상대 경로). 서브모듈의 워크트리에서도 같다. 작업 폴더를 알 수 없으면(bare 레포 등) git 폴더를 돌려준다."""
     r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=cwd,
                        capture_output=True, text=True)
     common = r.stdout.strip()
-    return os.path.dirname(common) if r.returncode == 0 and os.path.basename(common) == ".git" else common
+    if r.returncode != 0:
+        return common
+    if os.path.basename(common) == ".git":
+        return os.path.dirname(common)
+    # --work-tree 를 주지 않으면 git 이 core.worktree 의 폴더로 옮겨 가려다, 그 폴더가 지워졌으면(워크트리만 남은
+    # 서브모듈) 죽어 값을 읽지 못한다. --file <공통>/config 는 sparse-checkout 이 옮긴 config.worktree 를 읽지 못한다
+    w = subprocess.run(["git", "--git-dir=" + common, "--work-tree=" + common, "config", "core.worktree"], cwd=cwd,
+                       capture_output=True, text=True).stdout.strip()
+    return os.path.normpath(os.path.join(common, w)) if w else common
 
 
 def throwaway(cwd):
