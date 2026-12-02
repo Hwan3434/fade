@@ -6,10 +6,12 @@ Bash 도구에서는 명령에 입력을 줄 수 없다. 입력 없는 `cat > �
 /dev/null 이면 빈 파일만 남겨 그 뒤의 `--body-file 파일` 이 빈 글을 보낸다.
 막는 것: 감싸는 명령(timeout, env 등)을 뗀 단순 명령이 cat 이고, 읽을 파일 인자가 없고(옵션과 `-` 는 파일이 아니다.
 `--` 뒤의 인자는 파일이다), 입력 리다이렉트(<, <<, <<<)가 없고, 파이프(| 나 |&)의 받는 쪽이 아닌 것.
-판정하지 않는 것: 명령 문자열 어디에든(따옴표나 heredoc 본문 안이어도) 괄호, 중괄호, 백틱이 있는 명령. 명령 치환과
-묶음과 함수를 손으로 해석하면 드문 경우가 끝없이 나와서다. 반복문이나 if 가 시작된 뒤의 조각도 판정하지 않는다
-(`while read l; do cat; done < f` 처럼 바깥 리다이렉트로 입력이 들어온다). 표준 입력을 읽지 않는 `command -v cat`,
-`cat --help`, `cat --version` 은 넘긴다.
+판정하지 않는 것: heredoc 본문 밖 어디에든(따옴표 안이어도) 괄호, 중괄호, 백틱이 있는 명령. 명령 치환과 묶음과 함수를
+손으로 해석하면 드문 경우가 끝없이 나와서다. heredoc 본문은 빼고 본다. PR 본문 같은 마크다운은 거의 늘 백틱을 담아,
+본문까지 보면 그 앞의 입력 없는 cat 을 놓친다. 반복문이나 if 가 시작된 뒤의 조각도 판정하지 않는다
+(`while read l; do cat; done < f` 처럼 바깥 리다이렉트로 입력이 들어온다. 그것이 끝난 뒤의 cat 도 판정하지 않는다).
+표준 입력을 읽지 않는 `command -v cat`, `cat --help`, `cat --version` 은 넘긴다.
+못 막는 것: 위의 판정하지 않는 꼴(`x=$(cat)`, `cat > ${f}`), 따옴표에 든 명령(`sh -c 'cat > f'`), `>|` 로 쓰는 cat.
 토큰은 병합 훅의 해석기로 나눈다. 인용된 글자와 heredoc 본문, 주석은 명령으로 치지 않는다.
 이 훅이 오류로 죽거나 명령을 해석하지 못하면 판정하지 않고 평소 권한 흐름으로 넘긴다. 실수를 막는 난간이지 보안 경계가 아니다.
 """
@@ -41,7 +43,7 @@ def reads_stdin(args):
 
 def waiting_cat(command):
     """표준 입력을 기다릴 cat 명령의 글. 없으면 None. 해석하지 못하면 ValueError."""
-    if GROUPING & set(command):
+    if GROUPING & set(merge_gate.without_heredoc_bodies(command)):
         return None
     words, redirected, before, skip = [], False, "", False
     for tok in merge_gate.tokens(command) + [";"]:

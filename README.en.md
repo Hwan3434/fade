@@ -85,7 +85,7 @@ Subagents the skills launch. No model is fixed.
 | `hooks/review_gate.py` | Right before a review is recorded, finds the `bug-reviewer` subagent transcript and checks that it really read the diff to the end |
 | `hooks/permission_gate.py` | In a worktree with a `job` record, refuses an approval prompt instead of waiting on it. If the blocked step is needed, the job stops with `job.py ask --stop` |
 | `hooks/destructive_gate.py` | Blocks a few irreversible commands, such as deleting the home folder or force-pushing to the default branch, and any command that deletes the worktree holding the session's current folder |
-| `hooks/stdin_gate.py` | Blocks a `cat > file` that has no file to read, no input redirect and no pipe, so it reads only standard input, and says to write with a heredoc or the Write tool. The Bash tool cannot feed that input, so the command either hangs until the timeout or leaves an empty file. Commands containing parentheses, braces or backticks, and anything inside a loop or an if, are not judged |
+| `hooks/stdin_gate.py` | Blocks a `cat > file` that has no file to read, no input redirect and no pipe, so it reads only standard input, and says to write with a heredoc or the Write tool. The Bash tool cannot feed that input, so the command either hangs until the timeout or leaves an empty file. Commands with parentheses, braces or backticks outside heredoc bodies, and everything after a loop or an if starts, are not judged |
 | `bin/` | The entry point that lets `job.py` be called without a path |
 | `tests/` | Tests for all of the above. Run on every PR. `python3 tests/run.py` runs each module in its own process, in parallel (`-v` for verbose output) |
 
