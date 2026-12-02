@@ -268,6 +268,16 @@ WRAPPERS = job.WRAPPERS
 WRAPPER_ARGS = {"timeout": 1}
 
 
+def looks_up(seg):
+    """`command -v cat`, `command -pv cat`, `command -p -V cat` 처럼 명령을 찾기만 하고 돌리지 않는 command 인가."""
+    for a in seg[1:]:
+        if a == "--" or not a.startswith("-"):
+            return False
+        if "v" in a or "V" in a:
+            return True
+    return False
+
+
 def unwrapped(seg):
     """셸 예약어, 환경 변수 지정, 감싸는 명령(sudo -u root, env -i, timeout 5, nice -n 5, time -p)과 그 옵션을 뗀다."""
     seg = list(seg)
@@ -276,8 +286,8 @@ def unwrapped(seg):
             seg.pop(0)
             continue
         name = os.path.basename(seg[0])
-        if name not in WRAPPERS or (name == "command" and seg[1:2] in (["-v"], ["-V"])):
-            break  # command -v 와 -V 는 명령을 찾기만 하고 돌리지 않는다
+        if name not in WRAPPERS or (name == "command" and looks_up(seg)):
+            break
         seg.pop(0)
         while seg and seg[0].startswith("-") and seg[0] != "-":
             a = seg.pop(0)
