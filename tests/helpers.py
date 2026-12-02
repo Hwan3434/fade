@@ -15,6 +15,7 @@ RUN = os.path.join(ROOT, "tests", "run.py")
 GATE = os.path.join(ROOT, "hooks", "merge_gate.py")
 PERMISSION = os.path.join(ROOT, "hooks", "permission_gate.py")
 DESTRUCTIVE = os.path.join(ROOT, "hooks", "destructive_gate.py")
+STDIN = os.path.join(ROOT, "hooks", "stdin_gate.py")
 AGENTS = os.path.join(ROOT, "agents")
 READMES = ("README.md", "README.en.md")
 

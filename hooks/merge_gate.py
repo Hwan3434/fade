@@ -209,11 +209,10 @@ def segments(command):
     return [seg for seg, _ in joined(command)]
 
 
-def joined(command, assigned=None):
-    """명령 줄을 실제로 실행될 단순 명령 조각(토큰 목록)과 그 뒤를 잇는 글자의 짝들로 나눈다. 앞에 붙은 환경 변수 지정과 리다이렉트(그 대상까지)는
-    뗀다. 인용된 글자, heredoc 본문, 주석은 명령으로 치지 않는다. 해석하지 못하면 ValueError.
-    shlex 가 못 읽는 bash 의 $'...' 는 빈 따옴표로 바꿔 읽는다. 인용된 글자라 명령으로 치지 않는 것은 같다.
-    assigned 목록을 주면 변수 지정만 있는 조각(`D=/경로;`)을 (그 뒤에 올 조각의 번호, 이름, 값)으로 담는다."""
+def tokens(command):
+    """명령 줄을 shlex 토큰으로 나눈다. heredoc 본문과 주석은 빼고, shlex 가 못 읽는 bash 의 $'...' 는 빈 따옴표로 바꾼다.
+    따옴표 안이나 \\ 뒤의 연산자 글자는 숨겨 둔다(낱말은 SHOW 로 되돌려 쓴다).
+    해석하지 못하면 ValueError."""
     # 리다이렉트에 붙은 fd 번호(2>, 1>&2)를 뗀다. shlex 는 「3 >」과 「3>」을 같은 낱말로 나눠, 나눈 뒤에는
     # 띄어 쓴 인자(gh pr merge 3 >/dev/null 의 PR 번호)와 가를 수 없다
     command = re.sub(r"(?<![\w$\"'/.~-])\d+(?=[<>])", "", without_heredoc_bodies(command))
@@ -222,8 +221,16 @@ def joined(command, assigned=None):
     lex.whitespace_split = True
     lex.whitespace = " \t\r"  # 줄바꿈은 명령을 나누는 글자로 읽는다
     lex.commenters = ""
+    return list(lex)
+
+
+def joined(command, assigned=None):
+    """명령 줄을 실제로 실행될 단순 명령 조각(토큰 목록)과 그 뒤를 잇는 글자의 짝들로 나눈다. 앞에 붙은 환경 변수 지정과 리다이렉트(그 대상까지)는
+    뗀다. 인용된 글자, heredoc 본문, 주석은 명령으로 치지 않는다. 해석하지 못하면 ValueError.
+    shlex 가 못 읽는 bash 의 $'...' 는 빈 따옴표로 바꿔 읽는다. 인용된 글자라 명령으로 치지 않는 것은 같다.
+    assigned 목록을 주면 변수 지정만 있는 조각(`D=/경로;`)을 (그 뒤에 올 조각의 번호, 이름, 값)으로 담는다."""
     segment, found, skip = [], [], False
-    for tok in list(lex) + [";"]:
+    for tok in tokens(command) + [";"]:
         if tok and set(tok) <= CONTROL:
             alone = []
             while segment and "=" in segment[0] and not segment[0].startswith("-"):
@@ -252,6 +259,16 @@ WRAPPERS = job.WRAPPERS
 WRAPPER_ARGS = {"timeout": 1}
 
 
+def looks_up(seg):
+    """`command -v cat`, `command -pv cat`, `command -p -V cat` 처럼 명령을 찾기만 하고 돌리지 않는 command 인가."""
+    for a in seg[1:]:
+        if a == "--" or not a.startswith("-"):
+            return False
+        if "v" in a or "V" in a:
+            return True
+    return False
+
+
 def unwrapped(seg):
     """셸 예약어, 환경 변수 지정, 감싸는 명령(sudo -u root, env -i, timeout 5, nice -n 5, time -p)과 그 옵션을 뗀다."""
     seg = list(seg)
@@ -260,7 +277,7 @@ def unwrapped(seg):
             seg.pop(0)
             continue
         name = os.path.basename(seg[0])
-        if name not in WRAPPERS:
+        if name not in WRAPPERS or (name == "command" and looks_up(seg)):
             break
         seg.pop(0)
         while seg and seg[0].startswith("-") and seg[0] != "-":

@@ -84,14 +84,16 @@ Subagents the skills launch. No model is fixed.
 | `hooks/merge_gate.py` | Right before a merge, checks that work's record and CI. Blocks if anything is missing |
 | `hooks/review_gate.py` | Right before a review is recorded, finds the `bug-reviewer` subagent transcript and checks that it really read the diff to the end |
 | `hooks/permission_gate.py` | In a worktree with a `job` record, refuses an approval prompt instead of waiting on it. If the blocked step is needed, the job stops with `job.py ask --stop` |
-| `hooks/destructive_gate.py` | Blocks a few irreversible commands, such as deleting the home folder or force-pushing to the default branch, and any command that deletes the worktree holding the session's current folder. **The only hook that applies to every session with fade installed** |
+| `hooks/destructive_gate.py` | Blocks a few irreversible commands, such as deleting the home folder or force-pushing to the default branch, and any command that deletes the worktree holding the session's current folder |
+| `hooks/stdin_gate.py` | Blocks a `cat > file` that has no file to read, no input redirect and no pipe, so it reads only standard input, and says to write with a heredoc or the Write tool. The Bash tool cannot feed that input, so the command either hangs until the timeout or leaves an empty file. Commands with parentheses, braces or backticks outside heredoc bodies, and everything after a loop or an if starts, are not judged |
 | `bin/` | The entry point that lets `job.py` be called without a path |
 | `tests/` | Tests for all of the above. Run on every PR. `python3 tests/run.py` runs each module in its own process, in parallel (`-v` for verbose output) |
 
-- The first three judge only in a worktree that has a `job` record. Where `job` is not used, they do nothing.
+- `merge_gate`, `review_gate` and `permission_gate` judge only in a worktree that has a `job` record. Where `job` is not used, they do nothing.
+- **Two hooks apply to every session with fade installed: `destructive_gate` and `stdin_gate`.**
 - If a hook crashes, it does not block and hands over to the normal permission flow.
 - What each hook blocks and cannot block is in the header comment of its file. Calling `job.py` with no arguments lists its commands.
-- Mistakes pile up in `~/.claude/fade/mistakes.jsonl`. A line is added when a hook blocks and for each finding fixed in review, and `hardener` groups them.
+- Mistakes pile up in `~/.claude/fade/mistakes.jsonl`. A line is added when `merge_gate`, `review_gate` or `permission_gate` blocks and for each finding fixed in review, and `hardener` groups them.
 
 ## Install
 
