@@ -204,15 +204,6 @@ def hide_quoted(command):
     return "".join(out)
 
 
-def unglued(tok):
-    """shlex 가 한 토큰으로 붙여 내는 잇는 글자와 리다이렉트(`(echo a)>out` 의 `)>`)를 가른다. 가르지 않으면 `)` 가 낱말로
-    조각에 들어가 괄호가 닫히지 않은 것으로 읽힌다. `&>` 의 & 는 리다이렉트 쪽에 둔다."""
-    i = next((k for k, c in enumerate(tok) if c in "<>"), 0)
-    if i and tok[i - 1] == "&":
-        i -= 1
-    return [tok[:i], tok[i:]] if i and set(tok[:i]) <= CONTROL else [tok]
-
-
 def segments(command):
     """명령 줄의 단순 명령 조각(토큰 목록)들. joined 에서 잇는 글자를 뺀 것이다."""
     return [seg for seg, _ in joined(command)]
@@ -220,7 +211,7 @@ def segments(command):
 
 def tokens(command):
     """명령 줄을 shlex 토큰으로 나눈다. heredoc 본문과 주석은 빼고, shlex 가 못 읽는 bash 의 $'...' 는 빈 따옴표로 바꾼다.
-    따옴표 안이나 \\ 뒤의 연산자 글자는 숨겨 둔다(낱말은 SHOW 로 되돌려 쓴다). 붙어 나온 잇는 글자와 리다이렉트는 가른다.
+    따옴표 안이나 \\ 뒤의 연산자 글자는 숨겨 둔다(낱말은 SHOW 로 되돌려 쓴다).
     해석하지 못하면 ValueError."""
     # 리다이렉트에 붙은 fd 번호(2>, 1>&2)를 뗀다. shlex 는 「3 >」과 「3>」을 같은 낱말로 나눠, 나눈 뒤에는
     # 띄어 쓴 인자(gh pr merge 3 >/dev/null 의 PR 번호)와 가를 수 없다
@@ -230,7 +221,7 @@ def tokens(command):
     lex.whitespace_split = True
     lex.whitespace = " \t\r"  # 줄바꿈은 명령을 나누는 글자로 읽는다
     lex.commenters = ""
-    return [part for tok in lex for part in unglued(tok)]
+    return list(lex)
 
 
 def joined(command, assigned=None):

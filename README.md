@@ -85,7 +85,7 @@ Claude Code 전용 플러그인이다. job 하나가 테스트 먼저부터 병�
 | `hooks/review_gate.py` | 리뷰를 기록하기 직전에 `bug-reviewer` 의 하위 에이전트 기록을 찾아 diff 를 실제로 끝까지 읽었는지 본다 |
 | `hooks/permission_gate.py` | `job` 기록이 있는 워크트리에서 승인 창이 뜨면 기다리지 않고 거부한다. 막힌 일이 꼭 필요하면 `job.py ask --stop` 으로 멈춘다 |
 | `hooks/destructive_gate.py` | 홈 폴더 삭제, 기본 브랜치 force push 같은 되돌릴 수 없는 명령 몇 가지와, 세션의 현재 폴더가 든 워크트리를 지우는 명령을 막는다 |
-| `hooks/stdin_gate.py` | 읽을 파일도 입력 리다이렉트도 파이프도 없어 표준 입력만 읽는 `cat > 파일` 을 막고, heredoc 이나 Write 도구로 쓰라고 알린다. Bash 도구에서는 그 입력을 줄 수 없어 시간 초과까지 멈추거나 빈 파일만 남는다 |
+| `hooks/stdin_gate.py` | 읽을 파일도 입력 리다이렉트도 파이프도 없어 표준 입력만 읽는 `cat > 파일` 을 막고, heredoc 이나 Write 도구로 쓰라고 알린다. Bash 도구에서는 그 입력을 줄 수 없어 시간 초과까지 멈추거나 빈 파일만 남는다. 괄호, 중괄호, 백틱이 든 명령과 반복문이나 if 안은 판정하지 않는다 |
 | `bin/` | `job.py` 를 경로 없이 부르게 하는 입구 |
 | `tests/` | 위 전부의 테스트. PR 마다 돈다. `python3 tests/run.py` 가 모듈마다 따로 프로세스를 띄워 나눠 돌린다(`-v` 는 자세한 출력) |
 
