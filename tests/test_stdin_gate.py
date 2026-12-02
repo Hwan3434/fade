@@ -50,6 +50,12 @@ class StdinGateTest(unittest.TestCase):
                         "echo x | (cat > g); cat > f"):
             self.assertBlocked(command)
 
+    def test_괄호_바로_뒤에_리다이렉트가_붙어도_괄호가_닫혀_뒤의_cat_을_막는다(self):
+        # shlex 는 `)>` 를 한 토큰으로 내어, 가르지 않으면 `)` 를 못 봐 뒤의 조각을 모두 괄호 안으로 친다
+        for command in ("(echo a)>out; cat > g", "echo $(date)>>log; cat > g", "(make)2>err; cat > g",
+                        "cat <(echo x)>f; cat > g", "(cd sub && make)>build.log 2>&1\ncat > notes.md"):
+            self.assertBlocked(command)
+
     def test_명령_치환을_리다이렉트_대상으로_쓴_cat_도_막는다(self):
         self.assertBlocked("cat > $(mktemp)")
 
@@ -88,6 +94,10 @@ class StdinGateTest(unittest.TestCase):
 
     def test_cat_이_아닌_명령은_넘긴다(self):
         for command in ("echo x > f", "concat > f", "ls -la", "catalog", "printf '%s' x > f"):
+            self.assertAllowed(command)
+
+    def test_표준_입력을_읽지_않는_cat_은_넘긴다(self):
+        for command in ("command -v cat", "command -V cat", "cat --help", "cat --version", "(cat)<f"):
             self.assertAllowed(command)
 
     # 모든 세션, 깨진 입력
