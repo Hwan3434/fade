@@ -97,8 +97,13 @@ class StdinGateTest(unittest.TestCase):
             self.assertAllowed(command)
 
     def test_표준_입력을_읽지_않는_cat_은_넘긴다(self):
-        for command in ("command -v cat", "command -V cat", "cat --help", "cat --version", "(cat)<f"):
+        for command in ("command -v cat", "command -V cat", "command -pv cat", "command -p -v cat", "cat --help",
+                        "cat --version", "(cat)<f"):
             self.assertAllowed(command)
+
+    def test_command_로_돌리는_cat_은_막는다(self):
+        for command in ("command cat > f", "command -p cat > f", "command -- cat > f"):
+            self.assertBlocked(command)
 
     # 모든 세션, 깨진 입력
 
