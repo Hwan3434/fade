@@ -218,13 +218,10 @@ def segments(command):
     return [seg for seg, _ in joined(command)]
 
 
-def joined(command, assigned=None, links=None):
-    """명령 줄을 실제로 실행될 단순 명령 조각(토큰 목록)과 그 뒤를 잇는 글자의 짝들로 나눈다. 앞에 붙은 환경 변수 지정과 리다이렉트(그 대상까지)는
-    뗀다. 인용된 글자, heredoc 본문, 주석은 명령으로 치지 않는다. 해석하지 못하면 ValueError.
-    shlex 가 못 읽는 bash 의 $'...' 는 빈 따옴표로 바꿔 읽는다. 인용된 글자라 명령으로 치지 않는 것은 같다.
-    assigned 목록을 주면 변수 지정만 있는 조각(`D=/경로;`)을 (그 뒤에 올 조각의 번호, 이름, 값)으로 담는다.
-    links 목록을 주면 돌려주는 조각마다 (앞 조각 뒤로 이 조각 전까지 나온 잇는 글자 전부, 이 조각에서 뗀 리다이렉트
-    연산자들)을 담는다. 잇는 글자는 빈 조각((, 변수 지정만 있는 조각)을 건너 이어 붙여 `(echo x) | cat` 의 `)|` 를 남긴다."""
+def tokens(command):
+    """명령 줄을 shlex 토큰으로 나눈다. heredoc 본문과 주석은 빼고, shlex 가 못 읽는 bash 의 $'...' 는 빈 따옴표로 바꾼다.
+    따옴표 안이나 \\ 뒤의 연산자 글자는 숨겨 둔다(낱말은 SHOW 로 되돌려 쓴다). 붙어 나온 잇는 글자와 리다이렉트는 가른다.
+    해석하지 못하면 ValueError."""
     # 리다이렉트에 붙은 fd 번호(2>, 1>&2)를 뗀다. shlex 는 「3 >」과 「3>」을 같은 낱말로 나눠, 나눈 뒤에는
     # 띄어 쓴 인자(gh pr merge 3 >/dev/null 의 PR 번호)와 가를 수 없다
     command = re.sub(r"(?<![\w$\"'/.~-])\d+(?=[<>])", "", without_heredoc_bodies(command))
@@ -233,8 +230,16 @@ def joined(command, assigned=None, links=None):
     lex.whitespace_split = True
     lex.whitespace = " \t\r"  # 줄바꿈은 명령을 나누는 글자로 읽는다
     lex.commenters = ""
-    segment, found, skip, before, redirects = [], [], False, "", []
-    for tok in [part for tok in lex for part in unglued(tok)] + [";"]:
+    return [part for tok in lex for part in unglued(tok)]
+
+
+def joined(command, assigned=None):
+    """명령 줄을 실제로 실행될 단순 명령 조각(토큰 목록)과 그 뒤를 잇는 글자의 짝들로 나눈다. 앞에 붙은 환경 변수 지정과 리다이렉트(그 대상까지)는
+    뗀다. 인용된 글자, heredoc 본문, 주석은 명령으로 치지 않는다. 해석하지 못하면 ValueError.
+    shlex 가 못 읽는 bash 의 $'...' 는 빈 따옴표로 바꿔 읽는다. 인용된 글자라 명령으로 치지 않는 것은 같다.
+    assigned 목록을 주면 변수 지정만 있는 조각(`D=/경로;`)을 (그 뒤에 올 조각의 번호, 이름, 값)으로 담는다."""
+    segment, found, skip = [], [], False
+    for tok in tokens(command) + [";"]:
         if tok and set(tok) <= CONTROL:
             alone = []
             while segment and "=" in segment[0] and not segment[0].startswith("-"):
@@ -244,16 +249,11 @@ def joined(command, assigned=None, links=None):
                 assigned += [(len(found), name, value) for name, value in alone]
             if segment:
                 found.append((segment, tok))  # 조각과 그 뒤를 잇는 글자(&&, ;, ||, 줄바꿈 등)
-                if links is not None:
-                    links.append((before, redirects))
-                before = ""
-            before += tok
-            segment, skip, redirects = [], False, []
+            segment, skip = [], False
         elif skip:
             skip = False  # 리다이렉트의 대상
         elif tok and set(tok) <= set("<>&"):
             skip = True  # 리다이렉트(>/dev/null, 2>&1, < f). 따옴표로 묶은 글자는 hide_quoted 가 숨겨 여기 오지 않는다
-            redirects.append(tok)
         else:
             segment.append(tok.translate(SHOW))
     return found
