@@ -86,6 +86,7 @@ class HooksTest(unittest.TestCase):
         commands = [h["command"] for entry in hooks["PreToolUse"] if entry.get("matcher") == "Bash"
                     for h in entry["hooks"]]
         self.assertIn('python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/destructive_gate.py"', commands)
+        self.assertIn('python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/stdin_gate.py"', commands)
         self.assertIn('python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/merge_gate.py"', commands)
 
 
