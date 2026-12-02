@@ -8,7 +8,8 @@ Bash 도구에서는 명령에 입력을 줄 수 없다. 입력 없는 `cat > �
 `--` 뒤의 인자는 파일이다), 입력 리다이렉트(<, <<, <<<)가 없고, 파이프(| 나 |&)의 받는 쪽이 아닌 것.
 넘기는 것: 괄호, 중괄호, 반복문, if, case 안의 cat. 묶음 바깥의 리다이렉트나 파이프로 입력이 들어올 수 있어서다.
 표준 입력을 읽지 않는 `command -v cat`, `cat --help`, `cat --version`.
-못 막는 것: 명령 치환 안의 cat(`x=$(cat)`), 따옴표에 든 명령(`sh -c 'cat > f'`), `>|` 로 쓰는 cat(`>|` 를 파일 인자로 읽는다).
+못 막는 것: 명령 치환 안의 cat(`x=$(cat)`), 따옴표에 든 명령(`sh -c 'cat > f'`), `>|` 로 쓰는 cat(`>|` 를 파일 인자로 읽는다),
+따옴표 없는 명령 치환이 든 cat(`cat > $(mktemp)`. 해석기가 `$(` 에서 조각을 끊어 그 뒤의 리다이렉트를 다 볼 수 없어 넘긴다).
 명령 해석은 병합 훅과 같다. 인용된 글자와 heredoc 본문, 주석은 명령으로 치지 않는다.
 이 훅이 오류로 죽거나 명령을 해석하지 못하면 판정하지 않고 평소 권한 흐름으로 넘긴다. 실수를 막는 난간이지 보안 경계가 아니다.
 """
@@ -30,12 +31,14 @@ def waiting_cat(command):
     줄 전체의 묶음 깊이를 따라가 조각이 시작할 때 묶음 안인지 본다. 닫는 말은 그것을 연 묶음이 맨 위일 때만 닫는다
     (case 의 `a)` 처럼 짝 없는 `)` 에 깊이가 흔들리지 않게)."""
     links, closers = [], []
-    for (seg, _), (before, redirects) in zip(merge_gate.joined(command, links=links), links):
+    for (seg, end), (before, redirects) in zip(merge_gate.joined(command, links=links), links):
         for c in before:
             if c == "(":
                 closers.append(")")
             elif c == ")" and closers[-1:] == [")"]:
                 closers.pop()
+        if before and set(before) == {")"}:
+            continue  # ) 바로 뒤의 낱말은 앞 낱말에 이어진 것(`$(pwd)/cat`)이지 새 명령이 아니다
         words = list(seg)
         while words and (words[0] in OPENERS or words[0] in merge_gate.RESERVED or words[0] in closers[-1:]):
             word = words.pop(0)
@@ -48,8 +51,8 @@ def waiting_cat(command):
         name = merge_gate.unwrapped(words)
         if inside or not name or os.path.basename(name[0]) != "cat":
             continue
-        if PIPE.search(before) or any("<" in r for r in redirects):
-            continue
+        if PIPE.search(before) or any("<" in r for r in redirects) or end.startswith("("):
+            continue  # ( 로 끝난 조각은 $( 에서 끊겨 그 뒤의 인자와 리다이렉트를 다 볼 수 없다
         files, options, reads = [], True, True
         for a in name[1:]:
             if options and a == "--":
