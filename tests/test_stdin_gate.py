@@ -36,6 +36,12 @@ class StdinGateTest(unittest.TestCase):
         self.assertIn("heredoc", reason)
         self.assertIn("Write", reason)
 
+    def test_heredoc_본문의_백틱과_괄호는_판정을_끄지_않는다(self):
+        # PR 55 사고 꼴: 입력 없는 cat 과, 백틱과 괄호가 든 마크다운 본문 heredoc 이 한 Bash 호출에 있다
+        self.assertBlocked("cat > \"$TMPDIR/../pr-body.md\" 2>/dev/null; B=/tmp/pr-body.md; cat > $B <<'EOF'\n"
+                           "- `job.py review` 가 줄었을 때(`--dropped` 를 빼고 계산) {x}\nEOF\n"
+                           "gh pr create --base main --title \"fix: x\" --body-file $B")
+
     def test_덧붙이기와_감싸는_명령과_맨_cat_도_막는다(self):
         for command in ("cat >> f", "timeout 5 cat > f", "cat", "/bin/cat > f", "env LC_ALL=C cat > f",
                         "command cat > f", "command -p cat > f"):
@@ -74,9 +80,11 @@ class StdinGateTest(unittest.TestCase):
             self.assertAllowed(command)
 
     def test_괄호나_중괄호나_명령_치환이_있으면_판정하지_않고_넘긴다(self):
-        # 셸을 손으로 해석하면 이런 꼴에서 드문 경우가 끝없이 나와, 문자열 어디에든 있으면 판정하지 않는다
+        # 셸을 손으로 해석하면 이런 꼴에서 드문 경우가 끝없이 나와, heredoc 본문 밖 어디에든(따옴표 안이어도) 있으면
+        # 판정하지 않는다
         for command in ("echo x | (cat > f)", "{ cat; } < f", "cat <(echo x) > f", "x=$(date) cat > f",
-                        "cat > $(mktemp)", "cat > `date +%s`.md", "f() { cat; }", 'echo "(" ; cat > f'):
+                        "cat > $(mktemp)", "cat > `date +%s`.md", "f() { cat; }", 'echo "(" ; cat > f',
+                        "git commit -m \"$(cat <<'EOF'\n본문\nEOF\n)\""):
             self.assertAllowed(command)
 
     def test_반복문과_if_가_든_줄은_판정하지_않고_넘긴다(self):
