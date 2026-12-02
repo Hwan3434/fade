@@ -56,8 +56,24 @@ class StdinGateTest(unittest.TestCase):
                         "cat <(echo x)>f; cat > g", "(cd sub && make)>build.log 2>&1\ncat > notes.md"):
             self.assertBlocked(command)
 
-    def test_따옴표_친_명령_치환을_리다이렉트_대상으로_쓴_cat_도_막는다(self):
-        self.assertBlocked('cat > "$(mktemp)"')
+    def test_명령_치환이_닫힌_뒤는_같은_명령이다(self):
+        # $(...), $((...)) 가 닫힌 뒤의 낱말과 리다이렉트는 새 명령이 아니라 그 명령의 것이다
+        for command in ("x=$(date) cat > f", "timeout $(echo 5) cat > f", "sudo -u $(whoami) cat > f",
+                        "env A=$(date +%s) cat > f", 'cat > "$(mktemp)"'):
+            self.assertBlocked(command)
+
+    def test_리다이렉트_대상에_명령_치환이_들어도_입력이_없으면_막고_있으면_넘긴다(self):
+        for target in ("$(mktemp)", "/tmp/pr-$(date +%s).md", "part-$((n+1)).txt", "out/$(whoami).conf"):
+            self.assertBlocked("cat > " + target)
+            self.assertAllowed("cat > %s <<'EOF'\n본문\nEOF" % target)
+            self.assertAllowed("cat -n > %s < in.txt" % target)
+            self.assertAllowed("cat > %s <<< x" % target)
+
+    def test_묶음이_닫힌_뒤의_cat_은_막는다(self):
+        for command in ("for d in a b; do (cd $d && make) done; cat > f", "if true; then (x) fi; cat > f",
+                        "{ (cd x && make) }; cat > f", "case $x in a) esac; cat > f", "{ echo a; } > log; cat > f",
+                        "while read l; do echo; done < f; cat > g", "if true; then echo; fi\ncat > f"):
+            self.assertBlocked(command)
 
     def test_막아도_실수_기록에_남기지_않는다(self):
         self.assertBlocked("cat > f")
@@ -75,12 +91,6 @@ class StdinGateTest(unittest.TestCase):
                         "(echo x) | cat > f", "echo $(date) | cat > f", "git log | cat", "ls | xargs cat"):
             self.assertAllowed(command)
 
-    def test_명령_치환_뒤에_오는_입력_리다이렉트도_cat_의_것이다(self):
-        # 해석기는 $( 의 ( 에서 조각을 끊는다. 끊긴 cat 은 뒤의 리다이렉트를 다 볼 수 없어 넘긴다
-        for command in ("cat > $(mktemp) <<'EOF'\n본문\nEOF", "cat > /tmp/pr-$(date +%s).md <<'EOF'\n본문\nEOF",
-                        "cat -n > $(mktemp) < in.txt", "cat > out/$(whoami).conf <<< x"):
-            self.assertAllowed(command)
-
     def test_읽을_파일이_있으면_넘긴다(self):
         for command in ("cat a.md > f", "cat -n a.md", "cat -- a.md > f", "cat -- -n > f", "cat <(echo x) > f",
                         "cat $(ls) > f"):
@@ -90,8 +100,13 @@ class StdinGateTest(unittest.TestCase):
         for command in ("echo x | (cat > f)", "{ cat; } < f", "{ echo a; cat; } < f",
                         "while read l; do cat; done < f", "for x in a; do cat; done < f",
                         "if true; then cat; fi < f", "case x in a) cat;; esac < f", "x=$(cat)",
-                        "tee >(cat > f) < a.md"):
+                        "tee >(cat > f) < a.md", "(diff <(sort a) <(sort b); cat > g) < f",
+                        "(diff $(pwd)/a <(sort b); cat) < f",
+                        "case x in x) case y in y) echo;; esac; cat > g;; esac < f"):
             self.assertAllowed(command)
+
+    def test_cat_이라는_함수를_정의하는_것은_넘긴다(self):
+        self.assertAllowed("cat() { command cat \"$@\"; }")
 
     def test_따옴표와_heredoc_본문과_주석_안의_cat_글자는_명령이_아니다(self):
         for command in ('echo "cat > f"', "echo 'cat > f'", "gh pr create --body-file - <<'EOF'\ncat > f\nEOF",
@@ -104,8 +119,9 @@ class StdinGateTest(unittest.TestCase):
             self.assertAllowed(command)
 
     def test_알려진_한계(self):
-        # 막아야 맞지만 해석기가 보지 못하는 꼴. 고치면 이 목록에서 막는 테스트로 옮긴다
-        self.assertAllowed("cat > $(mktemp)")  # 명령 치환에서 끊긴 cat 은 뒤의 리다이렉트를 다 볼 수 없어 넘긴다
+        # 해석기가 바르게 가르지 못하는 꼴. 고치면 이 목록에서 맞는 쪽 테스트로 옮긴다
+        # 리다이렉트 대상 안의 명령 치환 뒤 낱말은 대상에 붙은 것으로 본다(pr-$(date).md). 띄어 쓴 파일 인자도 그렇게 읽혀 막는다
+        self.assertBlocked("cat > $(mktemp) a.md")
 
     def test_표준_입력을_읽지_않는_cat_은_넘긴다(self):
         for command in ("command -v cat", "command -V cat", "command -pv cat", "command -p -v cat", "cat --help",
