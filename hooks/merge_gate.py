@@ -204,6 +204,15 @@ def hide_quoted(command):
     return "".join(out)
 
 
+def unglued(tok):
+    """shlex 가 한 토큰으로 붙여 내는 잇는 글자와 리다이렉트(`(echo a)>out` 의 `)>`)를 가른다. 가르지 않으면 `)` 가 낱말로
+    조각에 들어가 괄호가 닫히지 않은 것으로 읽힌다. `&>` 의 & 는 리다이렉트 쪽에 둔다."""
+    i = next((k for k, c in enumerate(tok) if c in "<>"), 0)
+    if i and tok[i - 1] == "&":
+        i -= 1
+    return [tok[:i], tok[i:]] if i and set(tok[:i]) <= CONTROL else [tok]
+
+
 def segments(command):
     """명령 줄의 단순 명령 조각(토큰 목록)들. joined 에서 잇는 글자를 뺀 것이다."""
     return [seg for seg, _ in joined(command)]
@@ -225,7 +234,7 @@ def joined(command, assigned=None, links=None):
     lex.whitespace = " \t\r"  # 줄바꿈은 명령을 나누는 글자로 읽는다
     lex.commenters = ""
     segment, found, skip, before, redirects = [], [], False, "", []
-    for tok in list(lex) + [";"]:
+    for tok in [part for tok in lex for part in unglued(tok)] + [";"]:
         if tok and set(tok) <= CONTROL:
             alone = []
             while segment and "=" in segment[0] and not segment[0].startswith("-"):
@@ -267,8 +276,8 @@ def unwrapped(seg):
             seg.pop(0)
             continue
         name = os.path.basename(seg[0])
-        if name not in WRAPPERS:
-            break
+        if name not in WRAPPERS or (name == "command" and seg[1:2] in (["-v"], ["-V"])):
+            break  # command -v 와 -V 는 명령을 찾기만 하고 돌리지 않는다
         seg.pop(0)
         while seg and seg[0].startswith("-") and seg[0] != "-":
             a = seg.pop(0)

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""표준 입력을 기다리며 멈추는 cat 을 모든 세션에서 막는다.
+"""표준 입력만 읽는 입력 없는 cat 을 모든 세션에서 막는다.
 
 fade 를 깐 모든 세션의 Bash 호출에 걸린다. job 기록과 상관없다. 막기만 하고 허용은 하지 않는다.
-Bash 도구는 명령에 표준 입력을 주지 않아, 입력을 기다리는 `cat > 파일` 은 시간 초과까지 멈춘다.
+Bash 도구에서는 명령에 입력을 줄 수 없다. 입력 없는 `cat > 파일` 은 표준 입력이 열려 있으면 시간 초과까지 멈추고,
+/dev/null 이면 빈 파일만 남겨 그 뒤의 `--body-file 파일` 이 빈 글을 보낸다.
 막는 것: 감싸는 명령(timeout, env 등)을 뗀 단순 명령이 cat 이고, 읽을 파일 인자가 없고(옵션과 `-` 는 파일이 아니다.
 `--` 뒤의 인자는 파일이다), 입력 리다이렉트(<, <<, <<<)가 없고, 파이프(| 나 |&)의 받는 쪽이 아닌 것.
 넘기는 것: 괄호, 중괄호, 반복문, if, case 안의 cat. 묶음 바깥의 리다이렉트나 파이프로 입력이 들어올 수 있어서다.
+표준 입력을 읽지 않는 `command -v cat`, `cat --help`, `cat --version`.
 못 막는 것: 명령 치환 안의 cat(`x=$(cat)`), 따옴표에 든 명령(`sh -c 'cat > f'`), `>|` 로 쓰는 cat(`>|` 를 파일 인자로 읽는다).
 명령 해석은 병합 훅과 같다. 인용된 글자와 heredoc 본문, 주석은 명령으로 치지 않는다.
 이 훅이 오류로 죽거나 명령을 해석하지 못하면 판정하지 않고 평소 권한 흐름으로 넘긴다. 실수를 막는 난간이지 보안 경계가 아니다.
@@ -48,13 +50,15 @@ def waiting_cat(command):
             continue
         if PIPE.search(before) or any("<" in r for r in redirects):
             continue
-        files, options = [], True
+        files, options, reads = [], True, True
         for a in name[1:]:
             if options and a == "--":
                 options = False
+            elif options and a in ("--help", "--version"):
+                reads = False  # 도움말이나 판만 찍고 끝난다
             elif a != "-" and not (options and a.startswith("-")):
                 files.append(a)
-        if not files:
+        if reads and not files:
             return " ".join(seg)
     return None
 
@@ -69,9 +73,10 @@ def main():
     found = waiting_cat(command)
     if not found:
         return
-    reason = ("fade 가 표준 입력을 기다릴 cat 을 막았다(`%s`). 읽을 파일도, 입력 리다이렉트(<, <<, <<<)도, 앞에서 들어오는 "
-              "파이프도 없다. Bash 도구는 표준 입력을 주지 않아 이 명령은 시간 초과까지 멈춘다. 파일에 글을 쓰려면 heredoc"
-              "(`cat <<'EOF' > 파일` 다음 줄부터 본문, 마지막 줄에 EOF)이나 Write 도구로 쓴다." % found)
+    reason = ("fade 가 입력 없는 cat 을 막았다(`%s`). 읽을 파일도, 입력 리다이렉트(<, <<, <<<)도, 앞에서 들어오는 파이프도 "
+              "없어 표준 입력만 읽는다. Bash 도구에서는 그 입력을 줄 수 없어, 입력을 기다리며 시간 초과까지 멈추거나 빈 파일만 "
+              "남긴다. 파일에 글을 쓰려면 heredoc(`cat <<'EOF' > 파일` 다음 줄부터 본문, 마지막 줄에 EOF)이나 Write 도구로 "
+              "쓴다." % found)
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                              "permissionDecisionReason": reason}}, ensure_ascii=False))
 
