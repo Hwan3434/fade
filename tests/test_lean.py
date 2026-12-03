@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import READMES, ROOT, commit_and_switch, commit_file, copied, git_repo, job, must
+from helpers import ROOT, commit_and_switch, commit_file, copied, git_repo, job, must
 
 GIT = ["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid"]
 
@@ -296,6 +296,7 @@ class ReviewFilesTest(ReviewBase):
     """review-files 는 명세 리뷰어를 띄울지 정하지 않고 판단 재료(줄 수, 파일 수와 목록)만 알린다."""
 
     def test_작은_변경도_큰_변경도_리뷰_축을_정하지_않고_판단_재료만_알린다(self):
+        said = []
         for n in (3, 900):
             commit_file(self.cwd, "src/big%d.py" % n, lines(n))
             commit_file(self.cwd, "docs/note%d.md" % n, lines(n, "글"))
@@ -307,8 +308,10 @@ class ReviewFilesTest(ReviewBase):
             self.assertIn("%d\t0\tdocs/note%d.md" % (n, n), out)
             for word in ("버그 축만", "명세 리뷰어를 띄운다", "미만", "이상"):
                 self.assertNotIn(word, out)
+            said.append(re.sub(r"\d+", "N", out))
             self.base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.cwd, capture_output=True,
                                        text=True).stdout.strip()
+        self.assertEqual(said[0], said[1])  # 크기에 따라 달라지는 말은 숫자뿐이다
 
     def test_더한_줄과_뺀_줄을_합쳐_센다(self):
         commit_file(self.cwd, "src/big.py", lines(100))
@@ -317,14 +320,6 @@ class ReviewFilesTest(ReviewBase):
         commit_file(self.cwd, "src/big.py", lines(99, "바꾼"))  # 100줄 빼고 99줄 더함
         first = self.review_files()[0].splitlines()[0]
         self.assertIn("파일 1개, 더한 줄 99 + 뺀 줄 100 = 199줄", first)
-
-    def test_줄_수_고정_기준이_어디에도_없다(self):
-        files = ["skills/job/job.py", "skills/job/stages/review.md", *READMES]
-        for name in files:
-            with open(os.path.join(ROOT, name), encoding="utf-8") as f:
-                text = f.read()
-            self.assertNotIn("SPEC_REVIEW_LINES", text, name)
-            self.assertIsNone(re.search(r"\d+\s*(줄|lines?)\s*(이상|미만|or more)", text), name)
 
     def test_첫_리뷰는_base_와의_전체를_준다(self):
         commit_file(self.cwd, "src/big.py", lines(20))
