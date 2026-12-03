@@ -35,6 +35,33 @@ The goal is to delete prose as models get smarter until no lines are left, hence
 | OS | macOS and Linux. On Windows the hooks and `job.py` do not run |
 | Checked with | Workers were run and checked on Claude Opus 5.5. On a lower model, mistakes that deleted lines used to prevent may come back |
 
+## Overview
+
+```mermaid
+flowchart TD
+    person([Person])
+    subgraph prose["Prose: skills. Trimmed as models improve"]
+        lead["Lead session · take<br/>intake, split, launch, collect"]
+        workerA["Worker session · job<br/>repo A"]
+        workerB["Worker session · job<br/>repo B"]
+    end
+    subgraph structure["Structure: stays"]
+        record[("job record<br/>only what a command was run to confirm")]
+        hook{{"Hooks<br/>check the record and CI"}}
+    end
+    merged([Merged into the base branch])
+    person -->|hands off work| lead
+    lead -->|launches one per repo| workerA & workerB
+    workerA & workerB -.->|reports| lead
+    workerA & workerB -->|job.py at every step| record
+    record -->|read right before merge| hook
+    hook -->|if it passes| merged
+```
+
+The upper group is prose in skills, so it shrinks as models improve. The lower group is the `job.py` record and the hooks, so it stays. The hooks block the merge when the record is incomplete, CI failed, or a question is still unanswered.
+
+An explainer page that spells out the same structure is at [docs/overview.html](docs/overview.html). GitHub shows its source, so download it and open it in a browser.
+
 ## How it is built
 
 - Guarding a repo (static checks, hooks, lint, tests) is that repo's job. fade holds only how a job works on top of it.
