@@ -83,7 +83,7 @@ flowchart TD
 
 | 스킬 | 하는 일 |
 |---|---|
-| `job` | 업무의 최소 단위. 계획서 하나를 받아 테스트 먼저, 구현, 증거, 직접 써 보기, 코드 리뷰, PR, 병합, 병합 뒤 정리, 여러 레포 대조, 보고까지 혼자 끝낸다. 정할 것은 권장안으로 정해 PR 본문에 남기고, 멈출 때만 질문을 남긴다. 「PR 까지만」처럼 범위를 줄이면 그만큼만 한다 |
+| `job` | 업무의 최소 단위. 계획서 하나를 받아 테스트 먼저, 구현, 증거, 직접 써 보기, 코드 리뷰, PR, 검사 제안, 병합, 여러 레포 대조, 보고까지 혼자 끝낸다. 정할 것은 권장안으로 정해 PR 본문에 남기고, 멈출 때만 질문을 남긴다. 「PR 까지만」처럼 범위를 줄이면 그만큼만 한다 |
 | `take` | 무엇이 들어와도(티켓, 에러, 대화, 기획 문서) 받아 영향 레포마다 이슈로 접수하고, 코드를 읽어 레포별 계획서로 가르고, 레포마다 워크트리에 job 세션(워커)을 띄워 병합까지 보낸다. 여러 레포의 대조는 마지막으로 병합한 job 이 한다 |
 | `try` | 결과물을 사용자가 쓰는 방식 그대로 써 보고 화면과 로그를 남긴다 |
 | `harden` | AI 가 한 실수를 지침의 글이 아니라 검사(린트, 테스트, 훅, 권한 설정)로 막는다 |
@@ -101,7 +101,7 @@ flowchart TD
 | `reviewer` | 구현자의 보고를 믿지 않고 계획서와 diff 를 대조한다. 읽기만 한다 |
 | `bug-reviewer` | 리뷰할 diff 를 끝 줄까지 읽고 정확성 버그만 찾는다. 읽기만 한다 |
 | `tester` | 결과물을 사용자처럼 써 보고 보고만 한다. 고치지 않는다 |
-| `hardener` | 끝난 작업의 실수를 묶어 검사 제안을 만든다. 제안만 한다 |
+| `hardener` | 병합 앞에서, 늦게 잡힌 것마다 그 레포의 어느 검사가 더 앞에서 잡을 수 있었는지 찾아 돌려서 확인한 것만 제안한다. 제안만 한다 |
 
 ## 구조
 
@@ -109,18 +109,19 @@ flowchart TD
 |---|---|
 | `skills/job/job.py` | 작업 기록. 테스트의 실패와 통과는 명령을 직접 돌려 확인한 것만 남긴다. 기록은 워크트리의 git 폴더에 있어 커밋되지 않는다 |
 | `hooks/merge_gate.py` | 병합 직전에 그 작업의 기록과 CI 를 본다. 빠진 것이 있으면 막는다 |
-| `hooks/review_gate.py` | 리뷰를 기록하기 직전에 `bug-reviewer` 의 하위 에이전트 기록을 찾아 diff 를 실제로 끝까지 읽었는지 본다 |
+| `hooks/review_gate.py` | 리뷰를 기록하기 직전에 `bug-reviewer` 의 하위 에이전트 기록을 찾아 diff 를 실제로 끝까지 읽었는지 본다. 검사 제안을 기록하기 직전에는 `hardener` 를 띄웠는지 본다 |
+| `hooks/agent_report.py` | `reviewer`, `bug-reviewer`, `tester` 가 끝나며 낸 보고 글을 그 작업의 git 폴더(`fade-agent-reports`)에 그대로 남긴다. 막지 않는다 |
 | `hooks/permission_gate.py` | `job` 기록이 있는 워크트리에서 승인 창이 뜨면 기다리지 않고 거부한다. 막힌 일이 꼭 필요하면 `job.py ask --stop` 으로 멈춘다 |
 | `hooks/destructive_gate.py` | 홈 폴더 삭제, 기본 브랜치 force push 같은 되돌릴 수 없는 명령 몇 가지와, 세션의 현재 폴더가 든 워크트리를 지우는 명령을 막는다 |
 | `hooks/stdin_gate.py` | 읽을 파일도 입력 리다이렉트도 파이프도 없어 표준 입력만 읽는 `cat > 파일` 을 막고, heredoc 이나 Write 도구로 쓰라고 알린다. Bash 도구에서는 그 입력을 줄 수 없어 시간 초과까지 멈추거나 빈 파일만 남는다. heredoc 본문 밖에 괄호, 중괄호, 백틱이 든 명령과, 반복문이나 if 가 시작된 뒤는 판정하지 않는다 |
 | `bin/` | `job.py` 를 경로 없이 부르게 하는 입구 |
 | `tests/` | 위 전부의 테스트. PR 마다 돈다. `python3 tests/run.py` 가 모듈마다 따로 프로세스를 띄워 나눠 돌린다(`-v` 는 자세한 출력) |
 
-- `merge_gate`, `review_gate`, `permission_gate` 는 `job` 기록이 있는 워크트리에서만 판정한다. `job` 을 쓰지 않는 곳에서는 아무것도 하지 않는다.
+- `merge_gate`, `review_gate`, `permission_gate`, `agent_report` 는 `job` 기록이 있는 워크트리에서만 판정한다. `job` 을 쓰지 않는 곳에서는 아무것도 하지 않는다.
 - **fade 를 깐 모든 세션에 걸리는 훅은 `destructive_gate` 와 `stdin_gate` 둘이다.**
 - 훅이 오류로 죽으면 막지 않고 평소 권한 흐름으로 넘긴다. 병합 훅이 명령 줄을 해석하지 못했는데 그 줄에 `gh pr merge` 가 명령으로 있으면, 따로 부르라고 막는다.
 - 무엇을 막고 무엇을 못 막는지는 각 훅 파일의 머리 설명에 있다. `job.py` 의 명령은 `job.py` 를 인자 없이 부르면 나온다.
-- 실수는 `~/.claude/fade/mistakes.jsonl` 에 쌓인다. `merge_gate`, `review_gate`, `permission_gate` 가 막을 때와 리뷰에서 고친 지적이 한 줄씩 남고, `hardener` 가 묶는다.
+- 실수는 `~/.claude/fade/mistakes.jsonl` 에 쌓인다. `merge_gate`, `review_gate`, `permission_gate` 가 막을 때와 리뷰에서 고친 지적이 한 줄씩 남고, `hardener` 가 그 작업의 줄을 읽는다.
 
 ## 설치
 
