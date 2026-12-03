@@ -92,6 +92,11 @@ ask --stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 �
   job.py mark    <줄 번호> key|handled <값>
                                          실수 기록 한 줄의 key(같은 실수끼리 묶는 이름)나 처리를 적는다. git 레포 밖에서도 돈다
   job.py pr      <PR 주소>
+  job.py proposed <제안 수> <요약이나 남긴 이슈 주소>
+                                         병합 앞에서 `fade:hardener` 가 낸 검사 제안의 수와 요약을 남긴다. 제안이 없으면 0 과
+                                         그 이유를 적는다. 기록이 없으면 병합을 막는다. fade 플러그인 자신의 레포(레포 루트의
+                                         .claude-plugin/plugin.json 의 name 이 fade)에서는 병합 조건이 아니다. fade 훅
+                                         (review_gate)은 이 작업을 시작한 뒤 `fade:hardener` 를 띄웠는지 세션 기록에서 본다
   job.py check                           병합 조건을 본다. 빠진 것을 모두 찍고, 있으면 종료 코드 1. 병합 조건에 더해,
                                          start 와 같이 다른 PR 의 커밋이 섞였는지 본다(병합 훅은 이것을 보지 않는다).
                                          이 작업의 PR 은 head 브랜치가 지금 브랜치나 앞 이름이거나 주소가 기록한 PR 인 것이다
@@ -160,6 +165,7 @@ def upgraded(state):
     """옛 기록을 지금 꼴로 읽는다. 모르는 칸(사람 확인 기록 등)은 무시하고, 옛 멈춤(stopped)과 질문 없는 한쪽 문은
     답 없는 질문으로 바꾼다. 병합 훅과 승인 창 훅도 load 로 읽으니 같은 판정을 받는다."""
     state.setdefault("questions", [])
+    state.setdefault("proposed", None)
     if state.get("stopped"):
         ask_question(state, state["stopped"], stop=True)
     state.pop("stopped", None)
@@ -792,7 +798,19 @@ def missing(state, cwd):
         out.append("리뷰: 마지막 커밋(%s)에서 커밋 전 변경 없이 다시 하지 않았다" % s)
     elif review["left"]:
         out.append("리뷰: 남은 막는 지적 %d개" % review["left"])
+    if not state["proposed"] and not is_fade(cwd):
+        out.append("검사 제안: 기록이 없다. PR 을 올린 뒤 `fade:hardener` 를 띄워 늦게 잡힌 것을 앞에서 잡을 검사를 받고 "
+                   "job.py proposed <제안 수> \"<요약이나 남긴 이슈 주소>\" 로 남긴다. 띄울 수 없으면 ask --stop 으로 묻는다")
     return out
+
+
+def is_fade(cwd):
+    """이 레포가 fade 플러그인 자신인가. fade 가 스스로 돌린 hardener 의 제안으로 자기를 고치지 않게, 여기서는 요구하지 않는다."""
+    try:
+        with open(os.path.join(top_dir(cwd), ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+            return json.load(f).get("name") == "fade"
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 GITHUB = re.compile(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$")
@@ -951,6 +969,8 @@ def show(state, cwd, full=False):
             " — " + review["note"] if review["note"] else ""))
     if state["pr"]:
         lines.append("- PR: " + state["pr"])
+    if state["proposed"]:
+        lines.append("- 검사 제안: %d개 — %s" % (state["proposed"]["count"], state["proposed"]["note"]))
     if state["merged"]:
         lines.append("- 병합: " + state["merged"]["commit"] + (" · " + state["merged"]["ci"] if state["merged"]["ci"] else ""))
     return mask("\n".join(lines))
@@ -1368,7 +1388,8 @@ NOT_WRITTEN = "임시 폴더나 다른 레포의 .git 안에 있는 레포라 �
 def new_state(cwd, title, options):
     return {"title": title, "scope": "pr" if "--pr-only" in options else "merge", "started": time.time(),
             "branch": branch(cwd), "red": None, "green": None, "no_test": None, "evidence": [], "tried": [], "try_na": None,
-            "questions": [], "review": None, "door": None, "pr": None, "merged": None}
+            "questions": [], "review": None, "door": None, "pr": None, "proposed": None,
+            "merged": None}
 
 
 def main(argv):
@@ -1420,7 +1441,8 @@ def main(argv):
     if state is None:
         sys.exit("작업 기록이 없다. job.py start 부터 한다")
     need = {"scope": 1, "red": 1, "no-test": 1, "evidence": 2, "log": 2, "tried": 1, "try-na": 1,
-            "review": 1, "review-files": 1, "door": 2, "ask": 1, "answered": 2, "slip": 1, "pr": 1, "merged": 1}
+            "review": 1, "review-files": 1, "door": 2, "ask": 1, "answered": 2, "slip": 1, "pr": 1, "proposed": 2,
+            "merged": 1}
     if len(args) < need.get(cmd, 0):
         sys.exit(usage(cmd))
     if cmd == "show":
@@ -1636,6 +1658,11 @@ def main(argv):
         if written and keys and key not in keys:  # 처음부터 key 를 주면 같은 실수에 새 이름을 지을 수 있다
             said += ("\n새 key 다. 있는 key: %s. 그 가운데 같은 실수가 있으면 job.py mark <줄 번호> key <있는 key> 로 고친다"
                      % ", ".join(keys[:30]))
+    elif cmd == "proposed":
+        if len(args) != 2 or not args[0].isascii() or not args[0].isdigit() or not args[1].strip():
+            sys.exit("제안 수는 0 이상의 정수고 요약은 비지 않는다\n" + usage("proposed"))
+        state["proposed"] = {"count": int(args[0]), "note": args[1], "at": time.time(), **where(cwd)}
+        said = "검사 제안을 기록했다: %d개" % int(args[0])
     elif cmd == "pr":
         state["pr"] = args[0]
         save(cwd, state)  # PR 기록이 먼저다. 실수 기록 채우기가 실패해도 PR 은 남는다

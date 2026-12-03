@@ -26,13 +26,14 @@ class JobTest(unittest.TestCase):
         return path
 
     def complete(self, door=True):
-        """병합 조건을 모두 채운다: red, green, 증거, 써 보기, 리뷰, 되돌릴 수 있는가."""
+        """병합 조건을 모두 채운다: red, green, 증거, 써 보기, 리뷰, 검사 제안, 되돌릴 수 있는가."""
         self.assertEqual(job(self.cwd, "red", "test -f done.txt").returncode, 0)
         open(os.path.join(self.cwd, "done.txt"), "w").close()
         self.assertEqual(job(self.cwd, "green").returncode, 0)
         self.assertEqual(job(self.cwd, "evidence", "기준 1", self.shot()).returncode, 0)
         self.assertEqual(job(self.cwd, "tried", "화면에서 눌러 봄", self.shot("try.png")).returncode, 0)
         self.assertEqual(job(self.cwd, "review", "0", "작은 변경이라 버그 축만").returncode, 0)
+        self.assertEqual(job(self.cwd, "proposed", "0", "늦게 잡힌 것이 없다").returncode, 0)
         if door:
             self.assertEqual(job(self.cwd, "door", "two-way", "스크립트 변경, revert 하면 돌아간다").returncode, 0)
 
@@ -211,6 +212,7 @@ class JobTest(unittest.TestCase):
         job(self.cwd, "try-na", "화면도 명령도 없는 문서 변경")
         job(self.cwd, "review", "0", "작은 변경이라 버그 축만")
         job(self.cwd, "door", "two-way", "문서만 바뀐다")
+        job(self.cwd, "proposed", "0", "늦게 잡힌 것이 없다")
         self.assertEqual(job(self.cwd, "check").returncode, 0)
 
     def test_PR_까지만이면_병합_조건을_채워도_막는다(self):

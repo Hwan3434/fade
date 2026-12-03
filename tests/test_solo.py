@@ -36,6 +36,7 @@ class Base(unittest.TestCase):
         job(self.cwd, "tried", "써 봄", shot)
         job(self.cwd, "review", "0", "작은 변경이라 버그 축만")
         job(self.cwd, "door", "two-way", "스크립트만 바뀐다")
+        job(self.cwd, "proposed", "0", "늦게 잡힌 것이 없다")
         self.assertEqual(self.check().returncode, 0, self.check().stdout)
 
     def check(self):
