@@ -46,7 +46,7 @@ class ModelNameTest(unittest.TestCase):
         found = []
         for rel in plugin_files():
             for n, line in enumerate(read(rel).splitlines(), 1):
-                if names_model(line):
+                if names_model(line) and (rel, line) != ("agents/hardener.md", "model: opus"):  # test_agents 가 본다
                     found.append("%s:%d: %s" % (rel, n, line))
         self.assertEqual(found, [])
 

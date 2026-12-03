@@ -67,7 +67,7 @@ An explainer page that spells out the same structure is at [docs/overview.html](
 - Guarding a repo (static checks, hooks, lint, tests) is that repo's job. fade holds only how a job works on top of it.
 - That way of working is also guarded by structure rather than prose. `job.py` records only what it confirmed by running the command itself, and right before a merge a hook checks that record and CI.
 - A rule that a check can enforce is taken out of the skills and sent to a check. The repo's checks come first, and what differs per person belongs to that person's settings.
-- Values that differ per repo or per person (base branch, merge method, branch names, model) are not written down. The repo's rules and the person's settings decide them.
+- Values that differ per repo or per person (base branch, merge method, branch names, model) are not written down. The repo's rules and the person's settings decide them. The one model written down is `hardener`'s.
 - Adding a line requires a failure it prevents, confirmed in a real session. The same goes for hooks.
 - The hooks are a guardrail against mistakes, not a security boundary. They do not catch commands hidden in `bash -c` or a script, and do not try to.
 - It only works properly in a repo that has its checks in place.
@@ -94,7 +94,7 @@ The detailed order is in each skill's `SKILL.md`.
 
 ## Agents
 
-Subagents the skills launch. No model is fixed.
+Subagents the skills launch. Only `hardener` fixes its model: choosing which check blocks a mistake is a judgment call, so it runs on Opus even when the session model is lower. The rest follow the session model.
 
 | Agent | What it does |
 |---|---|
