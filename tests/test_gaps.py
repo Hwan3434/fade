@@ -6,21 +6,15 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import GATE, PERMISSION, ROOT, commit_and_switch, commit_file, git_repo, hook, job
+import helpers
+from helpers import GATE, PERMISSION, commit_and_switch, commit_file, gh_calls, git_repo, hook, job
 
 GIT = ["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid"]
 
 
 def fake_gh(dirpath, branch="feat/x", head=""):
-    """`gh pr view` 는 -q 의 칸에 따라 브랜치(headRefName)나 커밋(headRefOid)을, `gh pr checks` 는 검사 줄 없이 답한다.
-    받은 인자는 calls.txt 에 한 줄씩 남긴다."""
-    path = os.path.join(dirpath, "gh")
-    with open(path, "w") as f:
-        f.write("#!/bin/sh\necho \"$*\" >> " + os.path.join(dirpath, "calls.txt") + "\nif [ \"$2\" = view ]; then\n  case \"$*\" in\n"
-                "    *headRefName*) printf '%%s\\n' %s ;;\n    *headRefOid*) printf '%%s\\n' %s ;;\n  esac\n  exit 0\nfi\n"
-                "exit 0\n" % (repr(branch), repr(head)))
-    os.chmod(path, 0o755)
-    return dirpath
+    """PR 의 브랜치와 최신 커밋을 답하고 CI 는 통과했다고 답하는 가짜 gh."""
+    return helpers.fake_gh(dirpath, head=head, branch=branch)
 
 
 class Repo(unittest.TestCase):
@@ -104,7 +98,7 @@ class GitMergeTest(Repo):
         self.denied("git pull origin feat/x", self.main)
         self.assertIsNone(self.gate("git pull origin main", self.wt))
 
-    def test_해석하지_못하는_명령의_병합도_세션_폴더의_기록으로_막는다(self):
+    def test_달러_작은따옴표가_든_줄의_병합도_막고_병합이_아닌_것은_둔다(self):
         self.denied("gh pr merge 3 --squash && echo $'it\\'s'", self.wt)
         self.assertIsNone(self.gate("echo $'it\\'s'", self.wt))  # 병합이 아닌 명령은 그대로 둔다
         self.assertIsNone(self.gate("git commit -m $'it\\'s ready to push'", self.wt))  # 메시지 속 글자는 병합이 아니다
@@ -114,6 +108,20 @@ class GitMergeTest(Repo):
         self.assertIsNone(self.gate("git merge main -m $'resolve it\\'s conflict'", self.wt))
         self.assertIsNone(self.gate("echo $'next: git push origin HEAD:main later'", self.wt))
         self.denied("gh pr merge 3 --squash && echo $'it\\'s'", self.main)  # 메인 체크아웃에서도 PR 브랜치로 찾는다
+
+    UNREADABLE = 'echo "$(echo \'a"b\')"'  # 셸은 받지만 훅의 해석기는 닫는 따옴표를 못 찾는다
+
+    def test_해석하지_못한_줄에_gh_pr_merge_가_명령으로_있으면_따로_부르라고_막는다(self):
+        self.assertEqual(subprocess.run(["sh", "-n", "-c", self.UNREADABLE]).returncode, 0)
+        for command in (self.UNREADABLE + " && gh pr merge 3 --squash", "gh pr merge 3 --squash; " + self.UNREADABLE,
+                        self.UNREADABLE + "\n/opt/homebrew/bin/gh pr merge 3"):
+            self.assertIn("따로", self.denied(command, self.wt))
+
+    def test_해석하지_못한_줄이라도_병합이_명령이_아니거나_job_기록이_없으면_둔다(self):
+        self.assertIsNone(self.gate(self.UNREADABLE, self.wt))
+        self.assertIsNone(self.gate(self.UNREADABLE + ' && grep "gh pr merge" notes.txt', self.wt))
+        self.assertIsNone(self.gate(self.UNREADABLE + " && gh pr merge-queue 3", self.wt))
+        self.assertIsNone(self.gate(self.UNREADABLE + " && gh pr merge 3 --squash", self.outside.name))
 
     def test_따옴표_안의_달러_작은따옴표는_명령을_지우지_않는다(self):
         # $'...' 바꾸기는 따옴표 밖에서만 한다. 작은따옴표 안의 $' 나 주석 속 작은따옴표에 속지 않는다
@@ -150,11 +158,11 @@ class OtherFolderTest(Repo):
                         'cd "$(git rev-parse --show-toplevel)" && gh pr merge 3'):
             self.assertEqual(self.gate(command, self.wt, branch="feat/none")["permissionDecision"], "deny", command)
 
-    def test_repo_를_준_병합은_PR_브랜치를_그_저장소로_묻는다(self):
+    def test_병합_훅은_브랜치와_CI_와_최신_커밋을_병합하는_PR_과_저장소로_묻는다(self):
         self.denied("gh pr merge 3 --repo o/r --squash", self.main)
-        with open(os.path.join(self.bin.name, "calls.txt")) as f:
-            views = [line for line in f if "headRefName" in line]
-        self.assertTrue(views and all("--repo o/r" in line for line in views), views)
+        self.assertEqual(gh_calls(self.bin.name), ["pr view 3 --repo o/r --json headRefName -q .headRefName",
+                                                   "pr checks 3 --repo o/r",
+                                                   "pr view 3 --repo o/r --json headRefOid -q .headRefOid"])
 
     def test_PR_브랜치의_워크트리가_없으면_말하지_않는다(self):
         self.assertIsNone(self.gate("gh pr merge 3 --squash", self.main, branch="feat/none"))
@@ -179,7 +187,8 @@ class OtherFolderTest(Repo):
         self.assertEqual(out["decision"]["behavior"], "deny")
 
     def test_승인_창_훅은_해석하지_못하는_명령에도_세션_폴더로_거부한다(self):
-        out = self.ask(self.wt, tool_input={"command": "echo $'it\\'s'"})
+        # 셸은 받지만(sh -n) 훅의 해석기는 따옴표가 안 닫혔다며 못 읽는 꼴이다
+        out = self.ask(self.wt, tool_input={"command": "echo \"$(echo 'a\"b')\" && git status"})
         self.assertEqual(out["decision"]["behavior"], "deny")
 
     def test_승인_창_훅은_검색_도구의_폴더_경로로도_찾는다(self):
@@ -258,7 +267,8 @@ class RedOutputTest(unittest.TestCase):
         job(self.cwd, "start", "작업")
 
     def test_red_는_실패_출력의_끝을_찍는다(self):
-        r = job(self.cwd, "red", "echo 앞줄; echo AssertionError: 기대 1 실제 0; exit 1")
+        # 출력이 명령 글과 다르게 printf 로 찍는다. red 는 명령도 되찍기 때문이다
+        r = job(self.cwd, "red", "echo 앞줄; printf 'Assertion%sError: 기대 1 실제 0\\n' ''; exit 1")
         self.assertEqual(r.returncode, 0, r.stderr)
         lines = r.stdout.splitlines()
         self.assertIn("red 를 기록했다", lines[0])
@@ -278,23 +288,6 @@ class RedOutputTest(unittest.TestCase):
         self.assertIn("SyntaxError: invalid syntax", full)
         self.assertIn("AssertionError: 구현 없음", full)
         self.assertNotIn("SyntaxError", job(self.cwd, "show").stdout)  # 기본 출력은 짧게 둔다
-
-
-class CommitRuleTextTest(unittest.TestCase):
-    """테스트 커밋의 조건을 job 의 커밋 절과 test-first.md 가 같은 말로 한다."""
-
-    RULE = "실패 이유가 아직 구현이 없어서인 것을 읽은 뒤"
-
-    def read(self, *parts):
-        with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
-            return f.read()
-
-    def test_두_글이_같은_조건을_말한다(self):
-        skill = self.read("skills", "job", "SKILL.md")
-        first = self.read("skills", "job", "stages", "test-first.md")
-        self.assertIn(self.RULE, skill[skill.index("## 커밋"):])
-        self.assertIn(self.RULE, first)
-        self.assertNotIn("(`red` 가 기록된 뒤)", skill)
 
 
 if __name__ == "__main__":

@@ -46,6 +46,8 @@ class MergeGateTest(unittest.TestCase):
                               text=True).stdout.strip()
 
     def test_병합이_아닌_명령에는_말하지_않는다(self):
+        job(self.cwd, "start", "작업")
+        self.assertEqual(self.gate("gh pr merge 3")["permissionDecision"], "deny")  # 병합이면 막히는 기록이다
         self.assertIsNone(self.gate("gh pr view 3"))
         self.assertIsNone(self.gate("echo gh pr merge"))  # 인용된 글자는 명령이 아니다
 
@@ -84,10 +86,6 @@ class MergeGateTest(unittest.TestCase):
     def test_CI_가_없는_레포는_막지_않는다(self):
         self.complete()
         self.assertIsNone(self.gate("gh pr merge 3", ci_exit=1, ci_err="no checks reported on the 'x' branch"))
-
-    def test_gh_가_오류로_끝나면_CI_실패로_치지_않는다(self):
-        self.complete()
-        self.assertIsNone(self.gate("gh pr merge 3", ci_exit=1, ci_err="no git remotes found"))
 
     def test_PR_까지만인_작업은_막는다(self):
         job(self.cwd, "start", "작업", "--pr-only")

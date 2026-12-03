@@ -32,13 +32,13 @@ class AgentsTest(unittest.TestCase):
         meta, body = frontmatter(os.path.join(AGENTS, name + ".md"))
         self.assertEqual(meta.get("name"), name)
         self.assertTrue(meta.get("description"), name)
-        self.assertNotIn("model", meta, name)  # 모델은 쓰는 사람이 고른다. 에이전트가 정하면 본체 모델을 무시한다
         self.assertTrue(body.strip(), name)
         return meta, body
 
-    def test_에이전트는_넷이다(self):
-        self.assertEqual(sorted(os.path.basename(p) for p in glob.glob(os.path.join(AGENTS, "*.md"))),
-                         ["bug-reviewer.md", "hardener.md", "reviewer.md", "tester.md"])
+    def test_모델은_hardener_만_정한다(self):
+        # 모델은 쓰는 사람이 고른다. 에이전트가 정하면 본체 모델을 무시한다. 검사를 고르는 hardener 만 낮은 모델로 돌지 않게 정한다
+        models = {os.path.basename(p): frontmatter(p)[0].get("model") for p in glob.glob(os.path.join(AGENTS, "*.md"))}
+        self.assertEqual({name: model for name, model in models.items() if model}, {"hardener.md": "opus"})
 
     def test_reviewer_는_읽기_도구만_가진다(self):
         meta, _ = self.agent("reviewer")
@@ -80,14 +80,19 @@ class AgentsTest(unittest.TestCase):
 
 
 class HooksTest(unittest.TestCase):
-    def test_파괴적_명령_차단_훅이_모든_Bash_호출에_걸린다(self):
+    def test_훅_다섯이_제_사건과_도구에_등록되어_있다(self):
         with open(os.path.join(ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
             hooks = json.load(f)["hooks"]
-        commands = [h["command"] for entry in hooks["PreToolUse"] if entry.get("matcher") == "Bash"
-                    for h in entry["hooks"]]
-        self.assertIn('python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/destructive_gate.py"', commands)
-        self.assertIn('python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/stdin_gate.py"', commands)
-        self.assertIn('python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/merge_gate.py"', commands)
+        found = {event: [(entry.get("matcher"), [h["command"] for h in entry["hooks"] if h["type"] == "command"])
+                         for entry in entries] for event, entries in hooks.items()}
+        run = 'python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/%s.py"'
+        self.assertEqual(found, {
+            "PreToolUse": [("Bash", [run % name for name in ("merge_gate", "review_gate", "destructive_gate",
+                                                              "stdin_gate")])],
+            "PermissionRequest": [(None, [run % "permission_gate"])],  # matcher 가 없어 모든 도구의 승인 창에 걸린다
+        })
+        for name in ("merge_gate", "review_gate", "destructive_gate", "stdin_gate", "permission_gate"):
+            self.assertTrue(os.path.isfile(os.path.join(ROOT, "hooks", name + ".py")), name)
 
 
 if __name__ == "__main__":

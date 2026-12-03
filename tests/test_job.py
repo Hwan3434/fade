@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import subprocess
@@ -182,12 +183,13 @@ class JobTest(unittest.TestCase):
 
     def test_log_는_명령_출력을_파일로_남긴다(self):
         self.start()
-        r = job(self.cwd, "log", "기준 1", "echo 기대=3 실제=3")
+        r = job(self.cwd, "log", "기준 1", "echo 기대=3 실제=$((1+2))")
         self.assertEqual(r.returncode, 0, r.stderr)
         show = job(self.cwd, "show", "--full").stdout
         self.assertIn("기준 1", show)
-        log = [line for line in show.splitlines() if line.strip().endswith(".log")]
-        self.assertTrue(log, show)
+        [log] = [line.strip()[2:] for line in show.splitlines() if line.strip().endswith(".log")]
+        with open(log, encoding="utf-8") as f:
+            self.assertIn("실제=3", f.read())  # 명령 글이 아니라 출력에만 나오는 글자
 
     def test_check_는_빠진_것을_모두_알린다(self):
         self.start()
@@ -443,6 +445,18 @@ class JobTest(unittest.TestCase):
         out = job(self.cwd, "show").stdout
         self.assertIn(full[:7], out)
         self.assertNotIn(full, out)
+        # 앞 7자만 같은 다른 커밋에서 찍은 green 은 지금 커밋의 것이 아니다
+        path = os.path.join(self.cwd, ".git", "fade-job.json")
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+        self.assertEqual(state["green"]["head"], full)
+        state["green"]["head"] = full[:7] + full[:6:-1]
+        self.assertNotEqual(state["green"]["head"], full)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        r = job(self.cwd, "check")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("green", r.stdout)
 
     def test_drop_은_그_기준의_증거를_지운다(self):
         self.start()
@@ -478,8 +492,15 @@ class JobTest(unittest.TestCase):
 
     def test_증거마다_찍은_커밋을_적는다(self):
         self.start()
-        job(self.cwd, "evidence", "기준", self.shot())
-        self.assertIn("커밋 없음", job(self.cwd, "show").stdout)
+        heads = []
+        for criterion in ("기준 A", "기준 B"):
+            self.commit()
+            heads.append(subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.cwd, capture_output=True,
+                                        text=True).stdout.strip())
+            job(self.cwd, "evidence", criterion, self.shot(criterion + ".png"))
+        out = job(self.cwd, "show").stdout.splitlines()
+        self.assertIn("  - 기준 A (증거 1개, 커밋 %s)" % heads[0][:7], out)
+        self.assertIn("  - 기준 B (증거 1개, 커밋 %s)" % heads[1][:7], out)
 
     def test_show_full_은_로그_내용을_붙인다(self):
         self.start()
@@ -567,7 +588,7 @@ class JobTest(unittest.TestCase):
         self.start()
         self.assertEqual(self.first_line(), "상태: 진행 중")
 
-    def test_show_첫_줄은_멈춘_이유를_보인다(self):
+    def test_show_첫_줄은_멈춤_질문이_있으면_멈춤과_그_질문_번호다(self):
         self.start()
         job(self.cwd, "ask", "--stop", "권한 설정이 push 를 막았다. 허용해 줄 수 있나")
         self.assertEqual(self.first_line(), "상태: 멈춤(답을 기다리는 질문 1번)")

@@ -4,18 +4,20 @@ import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "hooks"))
 
-from helpers import GATE, PERMISSION, commit_and_switch, commit_file, git_repo, hook, job
-from test_gaps import Repo, job_dir
+from helpers import GATE, PERMISSION, commit_and_switch, commit_file, gh_calls, git_repo, hook, job
+from test_gaps import Repo, fake_gh, job_dir
 
 
 class CrashTest(Repo):
     """세션은 기록이 덜 찬 작업 워크트리다. 아래 명령은 모두 막혀야 한다(PR 27 이전 훅은 앞의 셋을 막았다)."""
 
     def test_cd_뒤에_리다이렉트가_붙어도_죽지_않고_막는다(self):
-        self.denied("cd %s >/dev/null 2>&1 && git pull && gh pr merge 3 --squash" % self.wt, self.wt)
+        # 세션 폴더가 레포 밖이라 cd 를 따라가야 기록을 찾는다
+        self.denied("cd %s >/dev/null 2>&1 && git pull && gh pr merge 3 --squash" % self.wt, self.outside.name)
 
     def test_셸_변수_경로의_cd_뒤의_병합은_세션_폴더로_막는다(self):
         self.denied('cd "$WT" && git pull --rebase && gh pr merge 3 --squash', self.wt)
@@ -33,11 +35,15 @@ class CrashTest(Repo):
         import merge_gate
         broken = merge_gate.git_targets
         merge_gate.git_targets = lambda here, seg: 1 / 0  # 앞 조각의 판정이 죽는다
+        fake_gh(self.bin.name)
         try:
-            found = merge_gate.problems("git push origin feat/x; gh pr merge 3", self.wt)
+            # 훅을 이 프로세스에서 부르니, 설치된 진짜 gh 가 불리지 않게 가짜를 PATH 앞에 둔다
+            with mock.patch.dict(os.environ, PATH=self.bin.name + os.pathsep + os.environ["PATH"]):
+                found = merge_gate.problems("git push origin feat/x; gh pr merge 3", self.wt)
         finally:
             merge_gate.git_targets = broken
         self.assertTrue(found)
+        self.assertEqual(gh_calls(self.bin.name)[0], "pr view 3 --json headRefName -q .headRefName")
 
     def test_없는_폴더의_git_조각이_훅을_죽이지_않는다(self):
         self.denied("cd /nonexistent/fade-x && git merge feat/x; gh pr merge 3", self.wt)

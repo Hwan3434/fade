@@ -88,30 +88,59 @@ def hook(path, payload, env=None, crash=False):
     return r
 
 
-def fake_gh(dirpath, exit_code=0, output="", error="", head=None, head_exit=0, api=None):
-    """PATH 앞에 둘 가짜 gh.
+def fake_gh(dirpath, exit_code=0, output="", error="", head=None, head_exit=0, api=None, branch=None):
+    """PATH 앞에 둘 가짜 gh. 아래 꼴의 명령에만 답하고, 그 밖의 것은 stderr 에 `가짜 gh: 모르는 명령` 을 내고
+    종료 코드 64 로 끝난다. 받은 인자는 dirpath 의 calls.txt 에 한 줄씩 남긴다.
 
-    `gh pr checks` 는 exit_code, output, error 로 답한다. `gh pr view` 는 head 가 있으면 그 커밋을 내고
-    head_exit 로 끝나며, head 가 없으면 PR 을 못 찾은 오류로 끝난다.
-    `gh api <경로>` 는 api 가 있을 때만 받는다. api 는 커밋 SHA 에서 (종료 코드, stdout, stderr) 로 가는 dict 이고,
-    경로에 든 SHA 가 없으면 빈 목록([])으로 답한다(그 커밋에 PR 이 없다).
+    `gh pr checks [PR] [--repo 저장소]` 는 exit_code, output, error 로 답한다.
+    `gh pr view [PR] [--repo 저장소] --json <칸> -q .<칸>` 은 칸이 headRefOid 면 head 를 내고 head_exit 로 끝나며,
+    headRefName 이면 branch 를 낸다. 그 값이 None 이면 PR 을 못 찾은 오류로 끝난다.
+    `gh api <경로>` 는 api 가 있을 때만 받는다. api 는 경로(셸 case 패턴)에서 (종료 코드, stdout, stderr) 로 가는 dict 이고
+    앞에 적은 것이 먼저 맞는다.
     """
+    def view(value, code):
+        if value is None:
+            return "printf '%s' 'no pull requests found' >&2; exit 1"
+        return "printf '%%s\\n' %s; exit %d" % (shlex.quote(value), code)
+
+    cases = "".join("    %s) printf '%%s' %s; printf '%%s' %s >&2; exit %d;;\n"
+                    % (pattern, shlex.quote(out), shlex.quote(err), code) for pattern, (code, out, err) in (api or {}).items())
+    script = """#!/bin/sh
+all="$*"
+printf '%%s\\n' "$all" >> %(calls)s
+if [ "$1" = api ] && [ $# -eq 2 ]; then
+  case "$2" in
+%(cases)s    *) ;;
+  esac
+fi
+if [ "$1" = pr ] && [ $# -ge 2 ]; then
+  sub=$2; shift 2
+  case "$1" in ""|-*) ;; *) shift;; esac
+  case "$1" in --repo|-R) [ $# -ge 2 ] && shift 2;; esac
+  case "$sub $*" in
+    "checks ") printf '%%s' %(output)s; printf '%%s' %(error)s >&2; exit %(exit_code)d;;
+    "view --json headRefOid -q .headRefOid") %(oid)s;;
+    "view --json headRefName -q .headRefName") %(name)s;;
+  esac
+fi
+printf '가짜 gh: 모르는 명령: %%s\\n' "$all" >&2
+exit 64
+""" % {"calls": shlex.quote(os.path.join(dirpath, "calls.txt")), "cases": cases, "output": shlex.quote(output),
+       "error": shlex.quote(error), "exit_code": exit_code, "oid": view(head, head_exit), "name": view(branch, 0)}
     path = os.path.join(dirpath, "gh")
-    if head is None:
-        view = "printf '%s' 'no pull requests found' >&2\n  exit 1\n"
-    else:
-        view = "printf '%s\\n' " + repr(head) + "\n  exit " + str(head_exit) + "\n"
-    answers = ""
-    if api is not None:
-        cases = "".join("    *%s*) printf '%%s' %s; printf '%%s' %s >&2; exit %d;;\n"
-                        % (sha, shlex.quote(out), shlex.quote(err), code) for sha, (code, out, err) in api.items())
-        answers = "if [ \"$1\" = api ]; then\n  case \"$2\" in\n" + cases + "  esac\n  printf '[]'\n  exit 0\nfi\n"
-    with open(path, "w") as f:
-        f.write("#!/bin/sh\n" + answers + "if [ \"$2\" = view ]; then\n  " + view + "fi\n"
-                "printf '%s' " + repr(output) + "\nprintf '%s' " + repr(error) + " >&2\nexit "
-                + str(exit_code) + "\n")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(script)
     os.chmod(path, 0o755)
     return dirpath
+
+
+def gh_calls(dirpath):
+    """fake_gh 가 받은 명령들. 한 번도 불리지 않았으면 빈 목록."""
+    path = os.path.join(dirpath, "calls.txt")
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return f.read().splitlines()
 
 
 # spied_job 이 자식으로 띄우는 파이썬. fcntl.flock 을 감싸 진짜 flock 직전에 [파일 이름, op] 한 줄을 argv[1] 의 fd 로

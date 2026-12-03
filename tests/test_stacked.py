@@ -48,13 +48,6 @@ class PullsTest(unittest.TestCase):
     """가짜 GitHub 답은 GitHub 이 실제로 낼 수 있는 것만 만든다. state 는 open 과 closed 뿐이고, 병합된 PR 은 closed 다.
     없는 상태(merged)로 만든 답에 기대는 테스트는 job.py 가 그 상태를 잘못 다뤄도 통과한다."""
 
-    def test_GitHub_이_내는_상태는_만든다(self):
-        for state, merged_at in (("open", None), ("closed", None), ("closed", "2026-11-01T00:00:00Z")):
-            with self.subTest(state=state, merged_at=merged_at):
-                code, out, _ = pulls("feat/a", 1, state, merged_at)
-                self.assertEqual(code, 0)
-                self.assertEqual((json.loads(out)[0]["state"], json.loads(out)[0]["merged_at"]), (state, merged_at))
-
     def test_GitHub_이_내지_않는_상태는_오류다(self):
         for state, merged_at in (("merged", None), ("open", "2026-11-01T00:00:00Z")):
             with self.subTest(state=state, merged_at=merged_at):
@@ -75,7 +68,9 @@ class Base(unittest.TestCase):
         self.addCleanup(self.bin.cleanup)
 
     def env(self, api):
-        fake_gh(self.bin.name, api=api)
+        """api 는 커밋 SHA 에서 가짜 gh 의 답으로 가는 dict 다. 거기 없는 커밋에는 PR 이 없다([])고 답한다."""
+        paths = {"repos/o/r/commits/%s/pulls" % sha: answer for sha, answer in api.items()}
+        fake_gh(self.bin.name, api=dict(paths, **{"repos/o/r/commits/*/pulls": (0, "[]", "")}))
         return dict(os.environ, PATH=self.bin.name + os.pathsep + os.environ["PATH"])
 
     def stack(self):

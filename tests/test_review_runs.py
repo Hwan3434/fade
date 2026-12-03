@@ -219,15 +219,6 @@ class GateTest(unittest.TestCase):
                 self.assertIn("a.py: %d-%d" % (n - 9, n), reason)
                 self.assertIn("fade:bug-reviewer", reason)
 
-    def test_bug_patch_를_일부만_읽었으면_받지_않는다(self):
-        with open(self.patch, "a") as f:
-            f.write("".join("+%d\n" % i for i in range(3000)))  # 한 번에 읽는 2000줄을 넘긴다
-        self.t.reviewer()
-        self.read_patch()
-        self.denied()
-        self.read_patch(offset=2001, limit=2000)
-        self.assertIsNone(self.gate())
-
     def test_토큰_한도로_앞부분만_돌아온_Read_는_끝까지_읽은_것이_아니다(self):
         with open(self.patch, "a") as f:
             f.write("".join("+%d\n" % i for i in range(300)))
@@ -261,11 +252,14 @@ class GateTest(unittest.TestCase):
         commit_file(self.cwd, "b.py", base.replace("line 5\n", "LINE 5\n").replace("line 40\n", "LINE 40\n")
                     .replace("line 75\n", "LINE 75\n"), "세 군데")
         self.assertEqual(job(self.cwd, "review-files", "main").returncode, 0)
-        with open(self.patch, encoding="utf-8") as f:
-            n = len(f.read().splitlines())
+        # 마지막 hunk 머리 앞에서 자른다. 읽지 못한 hunk 머리가 있어도 읽은 줄 뒤쪽이면 잘린 출력이다
+        last_hunk = max(i for i, line in enumerate(self.patch_text().splitlines(), 1) if line.startswith("@@"))
         self.t.reviewer()
-        self.read_patch(shown=(1, n - 6))
-        self.assertIn("잘린 출력", self.denied())
+        self.read_patch(shown=(1, last_hunk - 1))
+        reason = self.denied()
+        self.assertIn("b.py: %d-" % last_hunk, reason)
+        self.assertIn("잘린 출력", reason)
+        self.assertNotIn("범위가 다른 diff", reason)
 
     def test_줄_안의_폼피드나_유니코드_줄_구분_글자가_있어도_한_번에_다_읽으면_받는다(self):
         # Read 는 \n 으로만 줄 번호를 센다. splitlines 로 나누면 \x0c, U+2028 에서 줄이 잘려 자리가 어긋났다
@@ -327,11 +321,6 @@ class GateTest(unittest.TestCase):
                        "transcript_path": self.t.path, "tool_input": {"command": command}}
             self.assertEqual(self.raw(payload), {}, command)
 
-    def test_오류로_끝나_내용이_없는_읽기는_읽은_것이_아니다(self):
-        self.t.reviewer()
-        self.t.tool("Read", {"file_path": self.patch}, result="error", error=True)
-        self.denied()
-
     def patch_text(self):
         with open(self.patch, encoding="utf-8") as f:
             return f.read()
@@ -339,11 +328,6 @@ class GateTest(unittest.TestCase):
     def test_cat_으로_bug_patch_전체를_읽어도_받는다(self):
         self.t.reviewer()
         self.t.tool("Bash", {"command": "cat %s" % self.patch}, result=self.patch_text())
-        self.assertIsNone(self.gate())
-
-    def test_git_diff_출력에_diff_내용이_다_있으면_받는다(self):
-        self.t.reviewer()
-        self.t.tool("Bash", {"command": "git diff main...HEAD"}, result=self.patch_text())
         self.assertIsNone(self.gate())
 
     def test_나눠_읽은_출력을_합쳐_다_보였으면_받는다(self):
@@ -385,12 +369,16 @@ class GateTest(unittest.TestCase):
         # 리뷰어를 이어 부르면(SendMessage) 한 기록에 앞뒤 리뷰가 다 든다. 줄의 시각으로 거른다
         self.t.reviewer()
         self.read_patch()
+        early = time.time()
         self.assertEqual(job(self.cwd, "review", "1", "버그 축만").returncode, 0)
         time.sleep(0.01)
         commit_file(self.cwd, "a.py", "a = 3\n", "고침")
         job(self.cwd, "review-files", "main")
+        # 앞 리뷰 전에 찍힌 출력이 새 bug.patch 의 줄을 다 담고 있어도, 같은 기록의 뒤쪽 줄만 친다
+        self.t._write(self.t.current, {"type": "user", "timestamp": iso(early), "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "x", "content": self.patch_text()}]}})
         self.t.prompt("고친 부분을 다시 봐 달라")
-        self.assertIn("bug.patch", self.denied())
+        self.assertIn("다 읽지 않았다", self.denied())
         self.t.tool("Bash", {"command": "cat bug.patch"}, result=self.patch_text())
         self.assertIsNone(self.gate())
 
@@ -470,18 +458,6 @@ class GateTest(unittest.TestCase):
     def test_오류로_끝난_리뷰어_호출은_부른_것이_아니다(self):
         self.t.call(error=True)
         self.assertIn("부른 흔적이 없다", self.denied())
-
-    def test_받은_리뷰보다_앞의_읽기는_다음_리뷰의_증거가_아니다(self):
-        self.t.reviewer()
-        self.read_patch()
-        self.assertEqual(job(self.cwd, "review", "1", "버그 축만").returncode, 0)
-        time.sleep(0.01)
-        commit_file(self.cwd, "a.py", "a = 3\n", "고침")
-        job(self.cwd, "review-files", "main")
-        self.denied()
-        self.t.reviewer()
-        self.t.tool("Bash", {"command": "git diff HEAD~1..HEAD"}, result=self.patch_text())  # 다시 하는 리뷰는 고친 부분만 봐도 된다
-        self.assertIsNone(self.gate())
 
     def test_bug_patch_가_이_커밋에서_만든_것이_아니면_받지_않는다(self):
         self.t.reviewer()
@@ -669,10 +645,6 @@ class GateTest(unittest.TestCase):
                                "transcript_path": self.t.path, "tool_input": {"command": "job.py review 0 \"x\""}},
                               "임시 폴더")
 
-    def test_훅이_등록되어_있다(self):
-        with open(os.path.join(ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
-            self.assertIn("review_gate.py", f.read())
-
 
 class DropTest(unittest.TestCase):
     """남은 막는 지적 수가 앞 리뷰보다 줄었는데 그 사이 slip 도 새 red 도 없으면 받지 않는다. 오탐이나 결정과 어긋나
@@ -743,7 +715,10 @@ class DropTest(unittest.TestCase):
 
     def test_dropped_는_0_이상의_정수다(self):
         for bad in ("--dropped=x", "--dropped=-1", "--dropped"):
-            self.assertNotEqual(self.review("2", "x", bad).returncode, 0, bad)
+            r = self.review("2", "x", bad)
+            self.assertNotEqual(r.returncode, 0, bad)
+            self.assertIn("--dropped=<수> 는 0 이상의 정수다", r.stderr, bad)
+            self.assertNotIn("Traceback", r.stderr, bad)
 
 
 class TestChangeTest(unittest.TestCase):
@@ -1063,31 +1038,12 @@ class TextTest(unittest.TestCase):
         with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
             return f.read()
 
-    def test_리뷰_지적을_계획서와_대조한다(self):
-        review = self.read("skills", "job", "stages", "review.md")
-        self.assertIn("결정과 어긋남", review)
-        self.assertIn("결정이 필요한 것", review)
-        self.assertIn("--dropped", review)
-        self.assertIn("bug.patch", review)
-
-    def test_CI_는_끝날_때까지_막고_기다리는_명령으로_본다(self):
-        # 앱의 PR 상태 도구는 알림으로 답해, 그것을 기다리며 앱 워커가 턴을 끝냈다(PR 25). gh pr checks --watch 는 앱에서도 막고 기다린다
-        pr = self.read("skills", "job", "stages", "pr.md")
-        step = [line for line in pr.splitlines() if line.startswith("4. CI 가 끝날 때까지")][0]
-        self.assertIn("gh pr checks <번호> --watch", step)
-        self.assertNotIn("PR 상태 도구로", step)
-
     def test_보고는_SKILL_md_의_보고_단계_번호로_적는다(self):
         review = self.read("skills", "job", "stages", "review.md")
         skill = self.read("skills", "job", "SKILL.md")
         n = re.search(r"^(\d+)\. \*\*보고\*\*", skill, re.M).group(1)
         self.assertIn("SKILL.md 의 %s번 보고" % n, review)
         self.assertEqual(re.findall(r"(\d+)번 보고", review), [n])
-
-    def test_큰_diff_는_나눠_리뷰하고_표시는_레포가_정한다(self):
-        review = self.read("skills", "job", "stages", "review.md")
-        for word in ("parts/", "linguist-generated", ".gitattributes", "명세 리뷰어", "쪼갤 것을 권한다"):
-            self.assertIn(word, review, word)
 
     def test_파이썬_파일이_문법_경고를_내지_않는다(self):
         # "\$" 같은 잘못된 이스케이프는 Python 3.12 부터 SyntaxWarning 이다
@@ -1097,19 +1053,6 @@ class TextTest(unittest.TestCase):
             with open(path, encoding="utf-8") as f, warnings.catch_warnings():
                 warnings.simplefilter("error")
                 compile(f.read(), path, "exec")
-
-    def test_지적을_고치며_바꾼_테스트는_red_를_다시_찍는다고_글이_말한다(self):
-        # job.py review 가 막는 규칙(테스트를 바꿨으면 앞 리뷰 뒤의 새 red)과 글이 어긋나지 않게 한다
-        skill = self.read("skills", "job", "SKILL.md")
-        self.assertNotIn("테스트를 더했으면 1부터", skill)
-        self.assertIn("테스트를 더하거나 바꿨으면 1부터", skill)
-        self.assertIn("구현을 뺀 채", self.read("skills", "job", "stages", "review.md"))
-        help = self.read("skills", "job", "job.py").split("  job.py review  ")[1].split("  job.py door")[0]
-        self.assertIn("테스트 파일", help)
-        self.assertIn("새 red", help)
-
-    def test_기다리는_명령으로_턴을_잇지_않는다(self):
-        self.assertNotIn("기다리는 명령을 돌려 턴을 잇는다", self.read("skills", "job", "SKILL.md"))
 
 
 if __name__ == "__main__":

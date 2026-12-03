@@ -164,17 +164,21 @@ class TempRepoTest(Base):
         self.assertFalse(os.path.exists(self.default_log()))
 
     def test_써_보기_세션은_임시_폴더_밖의_레포에서도_기본_실수_기록에_쓰지_않는다(self):
-        common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=ROOT,
-                                capture_output=True, text=True).stdout.strip()
-        outside = tempfile.TemporaryDirectory(dir=common)
+        # 임시 폴더도 다른 레포의 .git 안도 아닌 자리는 이 체크아웃의 작업 폴더뿐이다. 그 자리여야 표시만으로 걸러진다
+        outside = tempfile.TemporaryDirectory(dir=ROOT, prefix=".fade-test-")
         self.addCleanup(outside.cleanup)
         subprocess.run(["git", "init", "-q", outside.name], check=True)
         commit_and_switch(outside.name, "feat/x")
+        if job_py.throwaway(outside.name):
+            self.skipTest("이 체크아웃이 임시 폴더나 .git 안에 있어 표시 없이도 걸러진다")
         env = dict(self.no_log_env(), FADE_TRY_REPO=outside.name)
         job(outside.name, "start", "작업", env=env)
         r = job(outside.name, "slip", "user", "k", "써 보기의 지적", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(os.path.exists(self.default_log()))
+        r = job(outside.name, "slip", "user", "k", "표시가 없는 세션의 지적", env=self.no_log_env())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([m["what"] for m in mistakes(self.default_log())], ["표시가 없는 세션의 지적"])
 
     def in_git_dir(self):
         """이 체크아웃의 git 폴더 안(임시 폴더 밖)에 만든 레포. PR 42 의 써 보기 레포가 이 자리에 있었다."""
@@ -576,6 +580,7 @@ class LockTest(Base):
             p = spied_job(self, self.cwd, "pr", "https://github.com/o/r/pull/7", env=env)
             self.assertEqual(flock_on(self, p, path + ".lock"), fcntl.LOCK_EX)  # LOCK_NB 없이 잡으려 한다
             self.assertIsNone(p.poll())
+            self.assertEqual([m["pr"] for m in mistakes(path)], [""])  # 잠금을 잡기 전에는 고쳐 쓰지 않는다
             with open(path, "a", encoding="utf-8") as f:  # 잠금을 잡은 다른 세션이 붙인 줄
                 f.write(json.dumps({"time": "2999-01-01T00:00:00+0000", "repo": "/elsewhere", "branch": "b", "pr": "",
                                     "source": "ci", "what": "다른 세션", "key": "k", "handled": ""}) + "\n")
@@ -596,8 +601,10 @@ class AppendLockTest(Base):
             p = spied_job(self, self.cwd, "slip", "ci", "k", "나중", env=env)
             self.assertEqual(flock_on(self, p, path + ".lock"), fcntl.LOCK_EX)  # LOCK_NB 없이 잡으려 한다
             self.assertIsNone(p.poll())
+            self.assertEqual([m["what"] for m in mistakes(path)], ["먼저"])  # 잠금을 잡기 전에는 붙이지 않는다
         _, err = p.communicate(timeout=30)
         self.assertEqual(p.returncode, 0, err)
+        self.assertEqual([m["what"] for m in mistakes(path)], ["먼저", "나중"])
 
 
 class TempFileTest(Base):
@@ -628,12 +635,6 @@ class ReportOrderTest(Base):
         said = job(self.cwd, "no-test", "이유").stdout
         self.assertIn("보고의 첫 줄인 기록 주소 다음에", said)
         self.assertNotIn("맨 위", said)
-
-    def test_job_의_보고_절은_기록_주소를_첫_줄에_둔다(self):
-        with open(os.path.join(ROOT, "skills", "job", "SKILL.md"), encoding="utf-8") as f:
-            report = [line for line in f if line.split(". ", 1)[-1].startswith("**보고**")][0]  # 단계 번호에 묶지 않는다
-        self.assertIn("보고 첫 줄에는 그 댓글의 주소", report)
-        self.assertLess(report.index("보고 첫 줄에는 그 댓글의 주소"), report.index("답을 받지 못한 질문"))
 
 
 if __name__ == "__main__":
