@@ -1,0 +1,596 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fade 구조</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* 레이아웃: 위에서 아래로 한 줄기. 첫 그림에서 글(스킬)과 구조(기록, 훅)가 갈리고, 아래 섹션이 층마다 펼친다. Still 디자인 시스템, 다크 기본 */
+
+:root {
+  color-scheme: dark;
+  --bg: #0a0a0b;
+  --surface: #141415;
+  --surface-raised: #1c1c1e;
+  --border-subtle: #2c2c2e;
+  --border-strong: #6c6c72;
+  --ink: #f5f5f7;
+  --ink-muted: #a1a1a6;
+  --ink-faint: #8a8a90;
+  --brand: #2fd3b5;
+  --brand-soft: rgba(47, 211, 181, 0.12);
+  --on-brand: #0a0a0b;
+  --elevation-1: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --elevation-2: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 24px rgba(0, 0, 0, 0.5);
+
+  --sans: "SUIT Variable", "SUIT", "Apple SD Gothic Neo", "Pretendard", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --space-inline: 8px;
+  --space-stack: 12px;
+  --space-group: 24px;
+  --space-pad: 24px;
+  --space-section: 64px;
+  --content-max: 1120px;
+  --prose-max: 680px;
+
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+  --radius-full: 9999px;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #f5f5f7;
+  --surface-raised: #ffffff;
+  --border-subtle: #e5e5ea;
+  --border-strong: #86868b;
+  --ink: #111113;
+  --ink-muted: #5d5d63;
+  --ink-faint: #6e6e73;
+  --brand: #0a7466;
+  --brand-soft: rgba(10, 116, 102, 0.08);
+  --on-brand: #ffffff;
+  --elevation-1: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --elevation-2: 0 1px 3px rgba(0, 0, 0, 0.06), 0 6px 16px rgba(0, 0, 0, 0.08);
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: 26px;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+}
+.page {
+  max-width: calc(var(--content-max) + 64px);
+  margin: 0 auto;
+  padding-left: max(32px, env(safe-area-inset-left, 0px));
+  padding-right: max(32px, env(safe-area-inset-right, 0px));
+  padding-block: 32px 96px;
+}
+@media (max-width: 600px) {
+  .page {
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+}
+
+/* 글자 */
+.label { font-size: 14px; line-height: 20px; font-weight: 500; }
+.caption { font-size: 12px; line-height: 16px; color: var(--ink-faint); }
+.muted { color: var(--ink-muted); }
+h1, h2, h3 { margin: 0; text-wrap: balance; }
+h2 { font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -0.01em; }
+h3 { font-size: 20px; line-height: 28px; font-weight: 600; }
+p { margin: 0; }
+code {
+  font-family: var(--mono);
+  font-size: 0.875em;
+  font-variant-ligatures: none;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+/* 머리 */
+.top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-inline);
+}
+.theme-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface);
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.theme-btn:active { transform: scale(0.97); }
+.theme-btn:focus-visible, a:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.theme-btn svg { width: 20px; height: 20px; }
+
+.hero { padding-block: 64px 0; display: grid; gap: var(--space-group); }
+.hero h1 {
+  font-size: 56px;
+  line-height: 64px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+.hero .thesis { font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -0.01em; }
+.hero .lede { font-size: 18px; line-height: 30px; color: var(--ink-muted); max-width: var(--prose-max); }
+.counts { display: flex; flex-wrap: wrap; gap: var(--space-inline); }
+.count {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-muted);
+  font-size: 14px;
+  line-height: 20px;
+}
+.count b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* 섹션 */
+section { padding-top: var(--space-section); display: grid; gap: var(--space-group); }
+.sec-head { display: grid; gap: var(--space-stack); max-width: var(--prose-max); }
+.sec-head p { color: var(--ink-muted); }
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elevation-1);
+  padding: var(--space-pad);
+  min-width: 0;
+}
+
+/* 한눈에: 층 그림 */
+.flow { display: grid; grid-template-columns: minmax(0, 720px); gap: 0; }
+.node { display: grid; gap: var(--space-stack); }
+.node-top { display: flex; justify-content: space-between; align-items: center; gap: var(--space-inline); }
+.node-top .label { color: var(--ink-faint); }
+.kind {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+.kind.solid { border-color: var(--border-strong); color: var(--ink); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip {
+  font-size: 14px;
+  line-height: 20px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+.chips .sep { color: var(--ink-faint); font-size: 12px; }
+
+.node.small { padding: 16px var(--space-pad); }
+.node.stack { position: relative; }
+.node.stack::before, .node.stack::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  border: 1px solid var(--border-subtle);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  background: var(--surface);
+}
+.node.stack::before { top: 0; bottom: -8px; z-index: -1; }
+.node.stack::after { top: 0; bottom: -15px; left: 24px; right: 24px; z-index: -2; opacity: 0.7; }
+.stack-wrap { position: relative; z-index: 0; padding-bottom: 15px; }
+
+.node.record { background: var(--brand-soft); border-color: var(--brand); }
+.node.record .kind.solid { border-color: var(--brand); color: var(--brand); }
+
+.link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-left: 32px;
+  min-height: 56px;
+}
+.link .line {
+  position: relative;
+  width: 1px;
+  align-self: stretch;
+  background: var(--border-strong);
+  margin-block: 4px;
+}
+.link .line::after {
+  content: "";
+  position: absolute;
+  left: -4px;
+  bottom: -1px;
+  width: 7px;
+  height: 7px;
+  border-right: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  transform: rotate(45deg);
+}
+.link .line.up::after { bottom: auto; top: -1px; transform: rotate(-135deg); }
+.link .caption { color: var(--ink-muted); }
+.link.pair { gap: 32px; }
+.link.pair > span { display: flex; align-items: center; gap: 12px; align-self: stretch; }
+
+.end {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-inline);
+  padding: 10px 16px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-strong);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.legend { display: grid; gap: var(--space-stack); align-content: start; }
+.legend p { color: var(--ink-muted); }
+.overview { display: grid; grid-template-columns: minmax(0, 720px) minmax(0, 1fr); gap: 48px; align-items: start; }
+@media (max-width: 900px) { .overview { grid-template-columns: minmax(0, 1fr); } }
+
+/* job 단계 */
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-stack);
+}
+@media (max-width: 1200px) { .steps { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .steps { grid-template-columns: minmax(0, 1fr); } }
+.step { display: grid; gap: var(--space-inline); align-content: start; padding: 20px; }
+.step .no { font-family: var(--mono); font-size: 12px; line-height: 16px; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+.step h3 { font-size: 18px; line-height: 26px; }
+.step p { font-size: 14px; line-height: 22px; color: var(--ink-muted); }
+.step .meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.who {
+  font-size: 12px;
+  line-height: 16px;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-muted);
+}
+.notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-stack); }
+@media (max-width: 900px) { .notes { grid-template-columns: minmax(0, 1fr); } }
+.note { display: grid; gap: 6px; padding: 20px; }
+.note p { font-size: 14px; line-height: 22px; color: var(--ink-muted); }
+.note .label { color: var(--ink); }
+
+/* 훅 */
+.hooks { display: grid; grid-template-columns: 3fr 2fr; gap: var(--space-group); }
+@media (max-width: 900px) { .hooks { grid-template-columns: minmax(0, 1fr); } }
+.hook-group { display: grid; gap: var(--space-stack); align-content: start; }
+.hook-group > .label { color: var(--ink-faint); }
+.rows { display: grid; padding: 0; overflow: hidden; }
+.row { display: grid; gap: 4px; padding: 16px 20px; border-top: 1px solid var(--border-subtle); }
+.row:first-child { border-top: 0; }
+.row-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.row-head .name { font-family: var(--mono); font-size: 15px; line-height: 22px; font-weight: 500; }
+.row-head .when { font-size: 12px; line-height: 16px; color: var(--ink-faint); }
+.row p { font-size: 14px; line-height: 22px; color: var(--ink-muted); }
+.aside { font-size: 14px; line-height: 22px; color: var(--ink-faint); max-width: var(--prose-max); }
+
+/* 멈춤 */
+.stop { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-group); }
+@media (max-width: 900px) { .stop { grid-template-columns: minmax(0, 1fr); } }
+.plain { margin: 0; padding: 0; list-style: none; display: grid; }
+.plain li { padding: 12px 0; border-top: 1px solid var(--border-subtle); font-size: 15px; line-height: 24px; }
+.plain li:first-child { border-top: 0; padding-top: 0; }
+.qa { display: grid; gap: var(--space-stack); align-content: start; }
+.qa ol { margin: 0; padding-left: 20px; display: grid; gap: var(--space-stack); color: var(--ink-muted); font-size: 15px; line-height: 24px; }
+.qa ol li::marker { color: var(--ink-faint); font-family: var(--mono); font-size: 13px; }
+
+/* 실수를 검사로 */
+.loop { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: var(--space-stack); align-items: stretch; }
+.loop .card { display: grid; gap: 6px; align-content: start; padding: 20px; }
+.loop .card p { font-size: 14px; line-height: 22px; color: var(--ink-muted); }
+.loop .arrow { align-self: center; color: var(--ink-faint); }
+.loop .arrow svg { width: 20px; height: 20px; display: block; }
+@media (max-width: 900px) {
+  .loop { grid-template-columns: minmax(0, 1fr); }
+  .loop .arrow { justify-self: start; margin-left: 20px; transform: rotate(90deg); }
+}
+
+/* 스킬과 에이전트 */
+.ref { display: grid; grid-template-columns: 3fr 2fr; gap: var(--space-group); }
+@media (max-width: 900px) { .ref { grid-template-columns: minmax(0, 1fr); } }
+.ref .rows .row { grid-template-columns: 112px minmax(0, 1fr); gap: 12px; align-items: baseline; }
+@media (max-width: 600px) { .ref .rows .row { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
+.ref .row .name { font-family: var(--mono); font-size: 15px; line-height: 22px; font-weight: 500; }
+
+/* 끝 */
+.foot { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-group); }
+@media (max-width: 900px) { .foot { grid-template-columns: minmax(0, 1fr); } }
+pre {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 14px;
+  line-height: 22px;
+  font-variant-ligatures: none;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  overflow-x: auto;
+}
+pre .c { color: var(--ink-faint); }
+.facts { margin: 0; display: grid; gap: 0; }
+.facts div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-top: 1px solid var(--border-subtle); font-size: 14px; line-height: 22px; }
+.facts div:first-child { border-top: 0; padding-top: 0; }
+.facts dt { color: var(--ink-faint); }
+.facts dd { margin: 0; color: var(--ink-muted); }
+a { color: var(--ink); text-underline-offset: 3px; text-decoration-color: var(--border-strong); }
+a:hover { text-decoration-color: var(--ink); }
+
+@media (prefers-reduced-motion: reduce) { .theme-btn { transition: none; } }
+</style>
+
+<div class="page">
+  <header class="top">
+    <span class="label muted">Claude Code 플러그인</span>
+    <button class="theme-btn" id="theme-toggle" type="button" aria-label="라이트 테마로 바꾸기">
+      <svg id="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+      <svg id="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+    </button>
+  </header>
+
+  <div class="hero">
+    <h1>fade</h1>
+    <p class="thesis">글은 줄이고, 구조는 남겨요.</p>
+    <p class="lede">일 하나를 받아 테스트부터 병합까지 사람을 기다리지 않고 끝내는 방식이에요. 지침의 글만 믿지 않아요. 명령을 직접 돌려 확인한 기록을 남기고, 훅이 그 기록을 보고 병합을 막아요.</p>
+    <div class="counts" aria-label="구성">
+      <span class="count"><b>6</b>스킬</span>
+      <span class="count"><b>4</b>에이전트</span>
+      <span class="count"><b>5</b>훅</span>
+      <span class="count"><b>1</b>기록 스크립트 <code>job.py</code></span>
+    </div>
+  </div>
+
+  <section aria-labelledby="s-overview">
+    <div class="sec-head">
+      <h2 id="s-overview">한눈에 보기</h2>
+      <p>위 두 층은 글로 된 스킬이라 모델이 좋아질수록 줄여요. 아래 두 층은 스크립트와 훅이라 남아요.</p>
+    </div>
+
+    <div class="overview">
+      <div class="flow">
+        <div class="card node small">
+          <div class="node-top"><span class="label">사람</span></div>
+          <p>티켓, 에러, 대화, 기획 문서를 건네요.</p>
+        </div>
+        <div class="link"><span class="line"></span><span class="caption">맡겨요</span></div>
+
+        <div class="card node">
+          <div class="node-top"><span class="label">리드 세션 · take</span><span class="kind">글</span></div>
+          <p>영향 받는 레포마다 GitHub 이슈와 계획서를 만들고 워커를 띄워요.</p>
+          <div class="chips"><span class="chip">접수</span><span class="sep">›</span><span class="chip">갈림</span><span class="sep">›</span><span class="chip">띄우기</span><span class="sep">›</span><span class="chip">받기</span></div>
+        </div>
+        <div class="link pair">
+          <span><span class="line"></span><span class="caption">레포마다 띄워요</span></span>
+          <span><span class="line up"></span><span class="caption">보고해요</span></span>
+        </div>
+
+        <div class="stack-wrap">
+          <div class="card node stack">
+            <div class="node-top"><span class="label">워커 세션 · job</span><span class="kind">글</span></div>
+            <p>레포마다 하나씩, 자기 워크트리에서 테스트부터 병합까지 혼자 해요.</p>
+            <div class="chips"><span class="chip">테스트 먼저</span><span class="sep">›</span><span class="chip">구현</span><span class="sep">›</span><span class="chip">증거</span><span class="sep">›</span><span class="chip">써 보기</span><span class="sep">›</span><span class="chip">리뷰</span><span class="sep">›</span><span class="chip">PR</span><span class="sep">›</span><span class="chip">병합</span></div>
+          </div>
+        </div>
+        <div class="link"><span class="line"></span><span class="caption">단계마다 <code>job.py</code> 로 남겨요</span></div>
+
+        <div class="card node record">
+          <div class="node-top"><span class="label">job 기록</span><span class="kind solid">구조</span></div>
+          <p>명령을 직접 돌려 확인한 것만 남아요. 워크트리의 git 폴더에 있어 커밋되지 않아요.</p>
+        </div>
+        <div class="link"><span class="line"></span><span class="caption">병합 직전에 읽어요</span></div>
+
+        <div class="card node">
+          <div class="node-top"><span class="label">훅</span><span class="kind solid">구조</span></div>
+          <p>기록이 모자라거나, CI 가 실패했거나, 답을 받지 못한 질문이 남았으면 병합을 막아요.</p>
+        </div>
+        <div class="link"><span class="line"></span><span class="caption">통과하면</span></div>
+
+        <span class="end">base 브랜치에 병합</span>
+      </div>
+
+      <div class="legend">
+        <h3>왜 이렇게 나눴나</h3>
+        <p>글로 에이전트를 통제하려던 길은 버렸어요. 모델은 글을 잊거나 건너뛸 수 있지만, 기록이 없으면 병합 명령 자체가 막혀요.</p>
+        <p>그래서 새 모델이 나올 때마다 스킬의 줄을 하나씩 지워 보고, 그 줄 없이도 해내면 다시 넣지 않아요. 검사는 모델이 좋아졌다는 이유만으로 지우지 않아요.</p>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="s-job">
+    <div class="sec-head">
+      <h2 id="s-job">워커가 하는 일</h2>
+      <p>계획서 하나를 받아 이 순서로 끝까지 가요. 계획서가 곧 승인이라, 계획을 보여 주고 답을 기다리지 않아요.</p>
+    </div>
+    <ol class="steps">
+      <li class="card step"><span class="no">01</span><h3>테스트 먼저</h3><p>완료 기준마다 테스트를 쓰고, 실패해야 기록돼요.</p><div class="meta"><code>job.py red</code></div></li>
+      <li class="card step"><span class="no">02</span><h3>구현</h3><p>같은 테스트가 통과해야 기록돼요.</p><div class="meta"><code>job.py green</code><span class="who">debug 스킬</span></div></li>
+      <li class="card step"><span class="no">03</span><h3>증거</h3><p>기준마다 실제 값을 로그 파일로 남겨요.</p><div class="meta"><code>job.py log</code></div></li>
+      <li class="card step"><span class="no">04</span><h3>직접 써 보기</h3><p>사용자처럼 써 보고 화면과 출력을 남겨요.</p><div class="meta"><code>job.py tried</code><span class="who">tester</span></div></li>
+      <li class="card step"><span class="no">05</span><h3>코드 리뷰</h3><p>막는 지적이 0 이 될 때까지 되풀이해요.</p><div class="meta"><code>job.py review</code><span class="who">reviewer</span><span class="who">bug-reviewer</span></div></li>
+      <li class="card step"><span class="no">06</span><h3>PR</h3><p>되돌릴 수 있는 변경인지 스스로 판정해요.</p><div class="meta"><code>job.py door</code></div></li>
+      <li class="card step"><span class="no">07</span><h3>병합</h3><p>기록을 PR 댓글로 단 뒤 병합해요. 직전에 훅이 다시 봐요.</p><div class="meta"><span class="who">merge_gate</span></div></li>
+      <li class="card step"><span class="no">08</span><h3>병합 뒤</h3><p>실수를 묶고, 남은 일을 GitHub 이슈로 남겨요.</p><div class="meta"><span class="who">hardener</span></div></li>
+      <li class="card step"><span class="no">09</span><h3>대조</h3><p>레포가 둘 이상이면 마지막으로 병합한 워커가 완료 기준을 레포마다 맞춰 봐요.</p></li>
+      <li class="card step"><span class="no">10</span><h3>보고</h3><p>기록 댓글 주소와 남은 질문을 리드 세션에 넘겨요.</p></li>
+    </ol>
+    <div class="notes">
+      <div class="card note"><span class="label">고치면 다시 돌아요</span><p>증거, 써 보기, 리뷰에서 문제가 나오면 고친 뒤 3단계부터 다시 해요. 커밋이 바뀌면 낡은 기록은 <code>job.py check</code> 가 알려 주고, 남아 있으면 병합이 막혀요.</p></div>
+      <div class="card note"><span class="label">범위를 줄일 수 있어요</span><p>계획서에 「PR 까지만」이라고 적으면 6단계에서 멈추고 보고해요. 나중에 「병합해」라고 하면 이어서 병합해요.</p></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="s-hooks">
+    <div class="sec-head">
+      <h2 id="s-hooks">훅이 막는 것</h2>
+      <p>셋은 job 기록이 있는 워크트리에서만 판정하고, 둘은 fade 를 깐 모든 세션에 걸려요.</p>
+    </div>
+    <div class="hooks">
+      <div class="hook-group">
+        <span class="label">job 기록이 있는 워크트리에서만</span>
+        <div class="card rows">
+          <div class="row"><div class="row-head"><span class="name">merge_gate</span><span class="when">병합 명령 직전</span></div><p>기록이 다 있는지, CI 가 통과했는지, PR 의 최신 커밋이 로컬과 같은지 봐요.</p></div>
+          <div class="row"><div class="row-head"><span class="name">review_gate</span><span class="when"><code>job.py review</code> 직전</span></div><p>bug-reviewer 가 diff 를 끝 줄까지 실제로 읽었는지 세션 기록에서 확인해요. 리뷰어의 자기 보고는 믿지 않아요.</p></div>
+          <div class="row"><div class="row-head"><span class="name">permission_gate</span><span class="when">승인 창이 뜰 때</span></div><p>기다리지 않고 거부해요. 꼭 필요한 일이면 워커가 질문을 남기고 멈춰요.</p></div>
+        </div>
+      </div>
+      <div class="hook-group">
+        <span class="label">fade 를 깐 모든 세션</span>
+        <div class="card rows">
+          <div class="row"><div class="row-head"><span class="name">destructive_gate</span><span class="when">Bash 명령마다</span></div><p>홈 폴더 삭제, 기본 브랜치 force push, 지금 세션의 워크트리 삭제처럼 되돌릴 수 없는 명령을 막아요.</p></div>
+          <div class="row"><div class="row-head"><span class="name">stdin_gate</span><span class="when">Bash 명령마다</span></div><p>입력이 없어 멈추거나 빈 파일만 남기는 <code>cat &gt; 파일</code> 을 막아요.</p></div>
+        </div>
+      </div>
+    </div>
+    <p class="aside">훅은 실수를 막는 난간이지 보안 경계가 아니에요. <code>bash -c</code> 로 감춘 명령은 잡지 않고, 훅이 오류로 죽으면 막지 않고 평소 권한 흐름으로 넘겨요.</p>
+  </section>
+
+  <section aria-labelledby="s-stop">
+    <div class="sec-head">
+      <h2 id="s-stop">사람이 끼는 곳</h2>
+      <p>정할 것은 권장안으로 정해 PR 본문에 남기고 가요. 멈추는 때는 아래뿐이에요.</p>
+    </div>
+    <div class="stop">
+      <div class="card">
+        <ul class="plain">
+          <li>보안 문제를 발견했어요.</li>
+          <li>권장안으로 가를 수 없는 결정이 남았어요.</li>
+          <li>되돌릴 수 없는 변경을 병합하려 해요.</li>
+          <li>완료 기준에 꼭 필요한 명령을 권한이나 훅이 막았어요.</li>
+          <li>결과물을 실제로 써 볼 수 없어요.</li>
+          <li>레포 규칙이 사람의 확인을 요구해요.</li>
+          <li>같은 문제를 두 번 고쳐도 남아요.</li>
+        </ul>
+      </div>
+      <div class="qa">
+        <h3>멈추면 이렇게 이어가요</h3>
+        <ol>
+          <li>워커가 <code>job.py ask --stop</code> 으로 질문과 권장안을 남기고 보고해요.</li>
+          <li>사람이 워커 대화나 이슈 댓글로 답해요.</li>
+          <li>워커가 <code>job.py answered</code> 로 답을 적고 이어가요.</li>
+        </ol>
+        <p class="aside">답을 받지 못한 질문이 하나라도 남으면 병합이 막혀요.</p>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="s-harden">
+    <div class="sec-head">
+      <h2 id="s-harden">실수는 검사가 돼요</h2>
+      <p>같은 실수를 지침에 한 줄 더 적어 막지 않아요. 검사로 막고, 그 줄은 지워요.</p>
+    </div>
+    <div class="loop">
+      <div class="card"><span class="label">실수 기록</span><p>훅이 막을 때와 리뷰에서 고친 지적이 <code>mistakes.jsonl</code> 에 한 줄씩 쌓여요.</p></div>
+      <span class="arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+      <div class="card"><span class="label">hardener</span><p>병합 뒤에 같은 실수끼리 묶어요. 두 번 이상 났으면 검사 제안을 이슈로 남겨요.</p></div>
+      <span class="arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+      <div class="card"><span class="label">harden</span><p>린트, 테스트, 훅, 권한 순으로 붙일 곳을 골라 막아요. 어느 것으로도 못 막을 때만 지침에 한 줄 넣어요.</p></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="s-ref">
+    <div class="sec-head">
+      <h2 id="s-ref">스킬과 에이전트</h2>
+    </div>
+    <div class="ref">
+      <div class="hook-group">
+        <span class="label">스킬</span>
+        <div class="card rows">
+          <div class="row"><span class="name">take</span><p>무엇이 들어와도 받아 레포별 이슈와 계획서로 가르고 워커를 띄워요.</p></div>
+          <div class="row"><span class="name">job</span><p>계획서 하나를 테스트부터 병합, 보고까지 끝내요.</p></div>
+          <div class="row"><span class="name">try</span><p>결과물을 사용자가 쓰는 방식 그대로 써 보고 증거를 남겨요.</p></div>
+          <div class="row"><span class="name">debug</span><p>실패하는 명령 하나부터 만들고 정해진 순서로 진단해요.</p></div>
+          <div class="row"><span class="name">grill</span><p>실행 전에 남은 결정을 끝까지 물어요.</p></div>
+          <div class="row"><span class="name">harden</span><p>지적받은 실수를 글 대신 검사로 막아요.</p></div>
+        </div>
+      </div>
+      <div class="hook-group">
+        <span class="label">에이전트 · 스킬이 띄우는 하위 세션</span>
+        <div class="card rows">
+          <div class="row"><span class="name">reviewer</span><p>계획서와 diff 를 대조해요. 읽기만 해요.</p></div>
+          <div class="row"><span class="name">bug-reviewer</span><p>diff 를 끝 줄까지 읽고 버그만 찾아요.</p></div>
+          <div class="row"><span class="name">tester</span><p>사용자처럼 써 보고 보고만 해요.</p></div>
+          <div class="row"><span class="name">hardener</span><p>실수를 묶어 검사 제안을 만들어요.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="s-install">
+    <div class="sec-head">
+      <h2 id="s-install">설치</h2>
+    </div>
+    <div class="foot">
+      <pre><span class="c"># 사람의 Claude Code 에 한 번 깔아요</span>
+claude plugin marketplace add Hwan3434/fade
+claude plugin install fade@fade</pre>
+      <dl class="facts">
+        <div><dt>도는 곳</dt><dd>로컬 Claude Code 세션. 클라우드 세션은 플러그인을 읽지 않아요.</dd></div>
+        <div><dt>운영체제</dt><dd>macOS, Linux</dd></div>
+        <div><dt>레포</dt><dd>레포에는 fade 를 위한 파일을 두지 않아요. 레포의 검사가 갖춰져 있어야 제대로 돌아요.</dd></div>
+        <div><dt>소스</dt><dd><a href="https://github.com/Hwan3434/fade">github.com/Hwan3434/fade</a></dd></div>
+      </dl>
+    </div>
+  </section>
+</div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var btn = document.getElementById('theme-toggle');
+  var sun = document.getElementById('icon-sun');
+  var moon = document.getElementById('icon-moon');
+  function apply(t) {
+    if (t === 'light') root.setAttribute('data-theme', 'light'); else root.setAttribute('data-theme', 'dark');
+    var light = t === 'light';
+    sun.hidden = light;
+    moon.hidden = !light;
+    btn.setAttribute('aria-label', light ? '다크 테마로 바꾸기' : '라이트 테마로 바꾸기');
+  }
+  var saved = null;
+  try { saved = localStorage.getItem('fade-theme'); } catch (e) {}
+  apply(saved || (root.getAttribute('data-theme') === 'light' ? 'light' : 'dark'));
+  btn.addEventListener('click', function () {
+    var next = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+    apply(next);
+    try { localStorage.setItem('fade-theme', next); } catch (e) {}
+  });
+})();
+</script>

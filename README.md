@@ -35,6 +35,33 @@ Claude Code 전용 플러그인이다. job 하나가 테스트 먼저부터 병�
 | 운영체제 | macOS 와 Linux. Windows 에서는 훅과 `job.py` 가 돌지 않는다 |
 | 확인한 모델 | 워커는 Claude Opus 5.5 로 돌려 확인했다. 그보다 낮은 모델에서는 지운 줄이 막던 실수가 다시 날 수 있다 |
 
+## 한눈에 보기
+
+```mermaid
+flowchart TD
+    person([사람])
+    subgraph prose["글: 스킬. 모델이 좋아질수록 줄인다"]
+        lead["리드 세션 · take<br/>접수, 갈림, 띄우기, 받기"]
+        workerA["워커 세션 · job<br/>레포 A"]
+        workerB["워커 세션 · job<br/>레포 B"]
+    end
+    subgraph structure["구조: 남는다"]
+        record[("job 기록<br/>명령을 직접 돌려 확인한 것만")]
+        hook{{"훅<br/>기록과 CI 를 본다"}}
+    end
+    merged([base 브랜치에 병합])
+    person -->|맡긴다| lead
+    lead -->|레포마다 띄운다| workerA & workerB
+    workerA & workerB -.->|보고한다| lead
+    workerA & workerB -->|단계마다 job.py| record
+    record -->|병합 직전에 읽는다| hook
+    hook -->|통과하면| merged
+```
+
+위 묶음은 글로 된 스킬이라 모델이 좋아질수록 줄이고, 아래 묶음은 `job.py` 기록과 훅이라 남는다. 훅은 기록이 모자라거나 CI 가 실패했거나 답을 받지 못한 질문이 남으면 병합을 막는다.
+
+같은 구조를 풀어 쓴 설명 페이지가 [docs/overview.html](docs/overview.html) 에 있다. GitHub 에서는 소스가 보이니 내려받아 브라우저로 연다.
+
 ## 어떻게 만들었나
 
 - 레포를 지키는 일(정적 검사, 훅, 린트, 테스트)은 그 레포가 맡는다. fade 는 그 위에서 job 이 일하는 방식만 담는다.
