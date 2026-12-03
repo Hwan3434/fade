@@ -84,14 +84,19 @@ class AgentsTest(unittest.TestCase):
 
 
 class HooksTest(unittest.TestCase):
-    def test_파괴적_명령_차단_훅이_모든_Bash_호출에_걸린다(self):
+    def test_훅_다섯이_제_사건과_도구에_등록되어_있다(self):
         with open(os.path.join(ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
             hooks = json.load(f)["hooks"]
-        commands = [h["command"] for entry in hooks["PreToolUse"] if entry.get("matcher") == "Bash"
-                    for h in entry["hooks"]]
-        self.assertIn('python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/destructive_gate.py"', commands)
-        self.assertIn('python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/stdin_gate.py"', commands)
-        self.assertIn('python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/merge_gate.py"', commands)
+        found = {event: [(entry.get("matcher"), [h["command"] for h in entry["hooks"] if h["type"] == "command"])
+                         for entry in entries] for event, entries in hooks.items()}
+        run = 'python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/%s.py"'
+        self.assertEqual(found, {
+            "PreToolUse": [("Bash", [run % name for name in ("merge_gate", "review_gate", "destructive_gate",
+                                                              "stdin_gate")])],
+            "PermissionRequest": [(None, [run % "permission_gate"])],  # matcher 가 없어 모든 도구의 승인 창에 걸린다
+        })
+        for name in ("merge_gate", "review_gate", "destructive_gate", "stdin_gate", "permission_gate"):
+            self.assertTrue(os.path.isfile(os.path.join(ROOT, "hooks", name + ".py")), name)
 
 
 if __name__ == "__main__":

@@ -669,10 +669,6 @@ class GateTest(unittest.TestCase):
                                "transcript_path": self.t.path, "tool_input": {"command": "job.py review 0 \"x\""}},
                               "임시 폴더")
 
-    def test_훅이_등록되어_있다(self):
-        with open(os.path.join(ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
-            self.assertIn("review_gate.py", f.read())
-
 
 class DropTest(unittest.TestCase):
     """남은 막는 지적 수가 앞 리뷰보다 줄었는데 그 사이 slip 도 새 red 도 없으면 받지 않는다. 오탐이나 결정과 어긋나
