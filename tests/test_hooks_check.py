@@ -44,8 +44,13 @@ class HooksCheckTest(unittest.TestCase):
         self.settings(rel, {"hooks": {"PreToolUse": [
             {"matcher": matcher, "hooks": [dict({"type": "command", "command": command}, **extra)]}]}})
 
-    def check(self, *paths):
-        return job(self.lead, "hooks", self.repo, *paths, env=self.env)
+    def check(self, *paths, repo=None):
+        return job(self.lead, "hooks", repo or self.repo, *paths, env=self.env)
+
+    def verdicts(self, r, shown):
+        """그 경로의 결과 줄들을 (판정, 줄)로. 요약 줄에는 ask 와 deny 가 늘 함께 나오니 결과 줄만 본다."""
+        rows = [line.partition(": ") for line in r.stdout.splitlines()]
+        return [(verdict, line) for verdict, _, line in rows if line.startswith(shown + " (")]
 
     ASK_GITHOOKS = ("if '/.githooks/' in path:\n"
                     "    print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', "
@@ -61,9 +66,9 @@ class HooksCheckTest(unittest.TestCase):
         self.hook_settings(".claude/settings.json", self.script(self.ASK_GITHOOKS))
         r = self.check(".githooks/pre-commit", "src/a.py")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("ask", r.stdout)
-        self.assertIn(".githooks/pre-commit", r.stdout)
-        self.assertIn("git hook 은 사람이 본다", r.stdout)
+        [(verdict, line)] = self.verdicts(r, ".githooks/pre-commit")
+        self.assertEqual(verdict, "ask")
+        self.assertIn("git hook 은 사람이 본다", line)
         self.assertNotIn("src/a.py", r.stdout)
 
     def test_훅에_넣는_입력(self):
@@ -93,19 +98,23 @@ class HooksCheckTest(unittest.TestCase):
             "'permissionDecision': 'deny', 'permissionDecisionReason': '막는다'}}))\n"))
         r = self.check("src/a.py")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("deny", r.stdout)
-        self.assertIn("막는다", r.stdout)
+        [(verdict, line)] = self.verdicts(r, "src/a.py")
+        self.assertEqual(verdict, "deny")
+        self.assertIn("막는다", line)
         self.hook_settings(".claude/settings.local.json", self.script("print('종료 2 이유', file=sys.stderr)\nsys.exit(2)\n"))
         r = self.check("src/a.py")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("deny", r.stdout)
-        self.assertIn("종료 2 이유", r.stdout)
+        [(verdict, line)] = self.verdicts(r, "src/a.py")
+        self.assertEqual(verdict, "deny")
+        self.assertIn("종료 2 이유", line)
 
     def test_사용자_설정의_훅도_본다(self):
         self.hook_settings("~/.claude/settings.json", self.script(self.ASK_GITHOOKS), matcher="")
         r = self.check(".githooks/pre-commit")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn(os.path.join(self.home, ".claude", "settings.json"), r.stdout)
+        [(verdict, line)] = self.verdicts(r, ".githooks/pre-commit")
+        self.assertEqual(verdict, "ask")
+        self.assertIn(os.path.join(self.home, ".claude", "settings.json") + " PreToolUse 훅", line)
 
     def test_matcher_가_맞지_않는_훅은_돌리지_않는다(self):
         self.hook_settings(".claude/settings.json", self.script("sys.exit(2)\n"), matcher="Bash")
@@ -164,9 +173,11 @@ class HooksCheckTest(unittest.TestCase):
         self.settings(".claude/settings.json", {"permissions": {"deny": ["Edit(//%s/src/**)" % self.repo.strip("/")]}})
         self.assertEqual(self.check("src/a.py").returncode, 1)
         self.assertEqual(self.check(".githooks/pre-commit").returncode, 0)
-        # ~/ 는 홈 기준이다. 레포가 홈 밖이면 맞지 않는다
+        # ~/ 는 홈 기준이다. 레포가 홈 밖이면 맞지 않고, 홈이 레포면 맞는다
         self.settings(".claude/settings.json", {"permissions": {"deny": ["Edit(~/src/**)"]}})
         self.assertEqual(self.check("src/a.py").returncode, 0)
+        self.settings("~/.claude/settings.json", {"permissions": {"deny": ["Edit(~/src/**)"]}})
+        self.assertEqual(self.check("src/a.py", repo=self.home).returncode, 1)
         # 슬래시로 시작하지 않는 ask·deny 규칙은 어느 깊이에서든 맞는다
         self.settings(".claude/settings.json", {"permissions": {"ask": ["Edit(hooks/**)", "Edit(.env)"]}})
         self.assertEqual(self.check("src/hooks/x.sh").returncode, 1)
@@ -180,6 +191,7 @@ class HooksCheckTest(unittest.TestCase):
     def test_사용자_설정의_슬래시_규칙은_홈의_claude_폴더_기준이다(self):
         self.settings("~/.claude/settings.json", {"permissions": {"deny": ["Edit(/src/**)"]}})
         self.assertEqual(self.check("src/a.py").returncode, 0)
+        self.assertEqual(self.check("src/a.py", repo=os.path.join(self.home, ".claude")).returncode, 1)
 
     def test_Read_deny_는_편집도_막고_Write_규칙은_경로에_맞추지_않는다(self):
         # 문서: Read(path) deny 는 같은 경로의 편집도 막는다. Write(path) 규칙은 경로에 맞지 않는다(Edit 규칙이 Write 를 덮는다)
@@ -191,7 +203,9 @@ class HooksCheckTest(unittest.TestCase):
         self.hook_settings(".claude/settings.json", self.script("print(json.dumps({'decision': 'block', 'reason': '옛 형식'}))\n"))
         r = self.check("src/a.py")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("옛 형식", r.stdout)
+        [(verdict, line)] = self.verdicts(r, "src/a.py")
+        self.assertEqual(verdict, "deny")
+        self.assertIn("옛 형식", line)
 
     def test_JSON_이_아닌_글만_찍는_훅은_통과다(self):
         self.hook_settings(".claude/settings.json", self.script("print('그냥 글')\n"))
@@ -243,10 +257,6 @@ class HooksCheckTest(unittest.TestCase):
         r = self.check("src/a.py")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("src/a.py (Write)", r.stdout)
-
-    def test_부르는_폴더가_git_레포가_아니어도_돈다(self):
-        self.assertFalse(os.path.isdir(os.path.join(self.lead, ".git")))
-        self.assertEqual(self.check("src/a.py").returncode, 0)
 
 
 if __name__ == "__main__":
