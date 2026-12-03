@@ -118,7 +118,7 @@ Subagents the skills launch. Only `hardener` fixes its model: choosing which che
 
 - `merge_gate`, `review_gate` and `permission_gate` judge only in a worktree that has a `job` record. Where `job` is not used, they do nothing.
 - **Two hooks apply to every session with fade installed: `destructive_gate` and `stdin_gate`.**
-- If a hook crashes, it does not block and hands over to the normal permission flow.
+- If a hook crashes, it does not block and hands over to the normal permission flow. When the merge hook cannot parse a command line that has `gh pr merge` in command position, it blocks and asks for the merge to be run on its own.
 - What each hook blocks and cannot block is in the header comment of its file. Calling `job.py` with no arguments lists its commands.
 - Mistakes pile up in `~/.claude/fade/mistakes.jsonl`. A line is added when `merge_gate`, `review_gate` or `permission_gate` blocks and for each finding fixed in review, and `hardener` groups them.
 

@@ -109,6 +109,20 @@ class GitMergeTest(Repo):
         self.assertIsNone(self.gate("echo $'next: git push origin HEAD:main later'", self.wt))
         self.denied("gh pr merge 3 --squash && echo $'it\\'s'", self.main)  # 메인 체크아웃에서도 PR 브랜치로 찾는다
 
+    UNREADABLE = 'echo "$(echo \'a"b\')"'  # 셸은 받지만 훅의 해석기는 닫는 따옴표를 못 찾는다
+
+    def test_해석하지_못한_줄에_gh_pr_merge_가_명령으로_있으면_따로_부르라고_막는다(self):
+        self.assertEqual(subprocess.run(["sh", "-n", "-c", self.UNREADABLE]).returncode, 0)
+        for command in (self.UNREADABLE + " && gh pr merge 3 --squash", "gh pr merge 3 --squash; " + self.UNREADABLE,
+                        self.UNREADABLE + "\n/opt/homebrew/bin/gh pr merge 3"):
+            self.assertIn("따로", self.denied(command, self.wt))
+
+    def test_해석하지_못한_줄이라도_병합이_명령이_아니거나_job_기록이_없으면_둔다(self):
+        self.assertIsNone(self.gate(self.UNREADABLE, self.wt))
+        self.assertIsNone(self.gate(self.UNREADABLE + ' && grep "gh pr merge" notes.txt', self.wt))
+        self.assertIsNone(self.gate(self.UNREADABLE + " && gh pr merge-queue 3", self.wt))
+        self.assertIsNone(self.gate(self.UNREADABLE + " && gh pr merge 3 --squash", self.outside.name))
+
     def test_따옴표_안의_달러_작은따옴표는_명령을_지우지_않는다(self):
         # $'...' 바꾸기는 따옴표 밖에서만 한다. 작은따옴표 안의 $' 나 주석 속 작은따옴표에 속지 않는다
         self.denied("grep -q 'ready$' notes.txt && git -C %s merge feat/x && echo 'done'" % self.main, self.wt)

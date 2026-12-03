@@ -6,7 +6,8 @@
 보지 않는다(충돌 풀기). 기록은 세션의 현재 폴더만이 아니라 명령이 가리키는 폴더(같은 명령 줄의 cd, git -C)와
 병합하는 브랜치가 체크아웃된 워크트리에서 찾는다. gh pr merge 는 PR 의 브랜치(headRefName)로 워크트리를 찾는다.
 job 기록이 있는 워크트리에서만 판정한다. 기록이 없는 곳이나 이 훅이 오류로 죽은 경우에는
-아무 판정도 내지 않고 Claude 의 평소 권한 흐름으로 넘긴다. 실수를 막는 난간이지 보안 경계가 아니다.
+아무 판정도 내지 않고 Claude 의 평소 권한 흐름으로 넘긴다. 명령 줄을 해석하지 못하면 넘기되, 세션 폴더에 job 기록이
+있고 그 줄에 `gh pr merge` 가 명령으로 보이면 따로 부르라고 막는다. 실수를 막는 난간이지 보안 경계가 아니다.
 """
 import datetime
 import glob
@@ -28,6 +29,9 @@ HEREDOC = re.compile(r"<<(-?)\s*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z_][^\s;
 QUOTED = ";&|()<>\n"  # 따옴표 안이나 \ 뒤에 있으면 글자일 뿐인 연산자 글자
 HIDE = {ord(c): 0xE000 + i for i, c in enumerate(QUOTED)}  # 해석하는 동안 쓰는 사용 영역 글자
 SHOW = {v: k for k, v in HIDE.items()}
+# 해석하지 못한 명령 줄이 gh pr merge 를 부르는 것으로 보이는가: 명령 자리(줄 첫머리나 ; & | ( 뒤)의 gh pr merge.
+# grep "gh pr merge 같은 다른 명령의 인자는 치지 않는다
+MERGE_WORDS = re.compile(r"(?:^|[;&|(\n])\s*(?:\S*/)?gh\s+pr\s+merge(?![-\w])")
 
 
 def without_heredoc_bodies(command):
@@ -546,12 +550,22 @@ def main():
     data = json.load(sys.stdin)
     if data.get("tool_name") != "Bash":
         return
-    found = problems(data.get("tool_input", {}).get("command", ""), data.get("cwd") or os.getcwd())
-    if not found:
-        return
-    state, cwd, left = found[0]
-    reason = "fade job 의 병합 조건이 채워지지 않았다.\n" + "\n".join("- " + m for m in left) + \
-             "\n채운 뒤 `job.py check` 로 빠진 것이 없는지 보고 다시 병합한다. 채울 수 없으면 병합하지 않고 보고한다."
+    command, session = data.get("tool_input", {}).get("command", ""), data.get("cwd") or os.getcwd()
+    try:
+        found = problems(command, session)
+    except ValueError:  # 셸은 받지만 해석기가 못 읽는 줄. 병합 조건을 볼 수 없다
+        here = MERGE_WORDS.search(command) and job_at(session)
+        if not here:
+            return
+        state, cwd = here
+        left = ["명령 줄을 해석하지 못해 병합 조건을 볼 수 없다"]
+        reason = "fade 병합 훅이 이 명령 줄을 해석하지 못했다. `gh pr merge` 를 다른 명령과 잇지 않고 따로 부른다."
+    else:
+        if not found:
+            return
+        state, cwd, left = found[0]
+        reason = "fade job 의 병합 조건이 채워지지 않았다.\n" + "\n".join("- " + m for m in left) + \
+                 "\n채운 뒤 `job.py check` 로 빠진 것이 없는지 보고 다시 병합한다. 채울 수 없으면 병합하지 않고 보고한다."
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                              "permissionDecisionReason": reason}}, ensure_ascii=False), flush=True)
     job.add_mistake(cwd, state, "gate", "병합하려 했으나 막힘: " + "; ".join(left))  # 판정을 먼저 내보내 기록이 실패해도 막는다

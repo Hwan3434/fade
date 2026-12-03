@@ -118,7 +118,7 @@ flowchart TD
 
 - `merge_gate`, `review_gate`, `permission_gate` 는 `job` 기록이 있는 워크트리에서만 판정한다. `job` 을 쓰지 않는 곳에서는 아무것도 하지 않는다.
 - **fade 를 깐 모든 세션에 걸리는 훅은 `destructive_gate` 와 `stdin_gate` 둘이다.**
-- 훅이 오류로 죽으면 막지 않고 평소 권한 흐름으로 넘긴다.
+- 훅이 오류로 죽으면 막지 않고 평소 권한 흐름으로 넘긴다. 병합 훅이 명령 줄을 해석하지 못했는데 그 줄에 `gh pr merge` 가 명령으로 있으면, 따로 부르라고 막는다.
 - 무엇을 막고 무엇을 못 막는지는 각 훅 파일의 머리 설명에 있다. `job.py` 의 명령은 `job.py` 를 인자 없이 부르면 나온다.
 - 실수는 `~/.claude/fade/mistakes.jsonl` 에 쌓인다. `merge_gate`, `review_gate`, `permission_gate` 가 막을 때와 리뷰에서 고친 지적이 한 줄씩 남고, `hardener` 가 묶는다.
 
