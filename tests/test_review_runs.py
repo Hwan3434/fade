@@ -678,7 +678,7 @@ class DropTest(unittest.TestCase):
         self.assertIn("slip", r.stderr)
 
     def test_slip_이_있으면_받는다(self):
-        job(self.cwd, "slip", "review", "k", "고침", env=self.env)
+        job(self.cwd, "slip", "review", "고침", env=self.env)
         r = self.review("0", "고쳤다")
         self.assertEqual(r.returncode, 0, r.stderr)
 
@@ -700,7 +700,7 @@ class DropTest(unittest.TestCase):
         self.assertEqual(self.review("3", "그대로").returncode, 0)
 
     def test_앞_리뷰_전의_slip_과_red_는_고친_흔적이_아니다(self):
-        job(self.cwd, "slip", "review", "k", "앞 리뷰 전에 고침", env=self.env)
+        job(self.cwd, "slip", "review", "앞 리뷰 전에 고침", env=self.env)
         self.assertEqual(job(self.cwd, "red", "false").returncode, 0)
         time.sleep(0.01)
         self.assertEqual(self.review("2", "그대로").returncode, 0)
@@ -754,7 +754,7 @@ class TestChangeTest(unittest.TestCase):
         return job(self.cwd, "review", *args, env=self.env)
 
     def slip(self):
-        must(job(self.cwd, "slip", "review", "k", "고침", env=self.env))
+        must(job(self.cwd, "slip", "review", "고침", env=self.env))
 
     def git(self, *args):
         subprocess.run(["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid", *args],

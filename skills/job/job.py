@@ -85,12 +85,10 @@ ask --stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 �
                                          hooks.json 은 보지 않는다. 종료 코드: 걸리는 것 없음 0, ask·deny 있음 1, 훅 실패
                                          (0·2 아닌 종료 코드, 시간 초과, 읽을 수 없는 JSON, 돌리지 못하는 훅)나 경로 없음 2.
                                          job 기록이 없는 폴더(git 레포가 아니어도)에서 돈다
-  job.py slip    review|ci|try|user <key> <무엇을 잘못했나>
+  job.py slip    review|ci|try|user <무엇을 잘못했나>
                                          리뷰에서 고친 막는 지적, CI 실패, 써 보기(tester)가 찾은 버그, 사용자 지적을 실수 기록에
-                                         남긴다. key 는 같은 실수끼리 묶는 이름(영문 소문자, 숫자, -)이다. 같은 실수의 key 가
-                                         이미 있으면 그것을 쓴다. key 를 빼면 받지 않고 있는 key 를 알린다
-  job.py mark    <줄 번호> key|handled <값>
-                                         실수 기록 한 줄의 key(같은 실수끼리 묶는 이름)나 처리를 적는다. git 레포 밖에서도 돈다
+                                         남긴다
+  job.py mark    <줄 번호> <처리>         실수 기록 한 줄의 처리(handled)를 적는다. git 레포 밖에서도 돈다
   job.py pr      <PR 주소>
   job.py proposed <제안 수> <요약이나 남긴 이슈 주소>
                                          병합 앞에서 `fade:hardener` 가 낸 검사 제안의 수와 요약을 남긴다. 제안이 없으면 0 과
@@ -568,7 +566,6 @@ def put(records, new, same):
 
 
 SOURCES = ("review", "ci", "try", "user")  # slip 이 받는 출처. gate, permission, stop 은 훅과 ask --stop 이 스스로 쓴다
-KEY = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
 
 def mistakes_path():
@@ -652,14 +649,14 @@ def skips_default(cwd):
     return not os.environ.get("FADE_MISTAKES") and bool(os.environ.get("FADE_TRY_REPO") or throwaway(cwd))
 
 
-def add_mistake(cwd, state, source, what, key=""):
+def add_mistake(cwd, state, source, what):
     """실수 기록에 한 줄을 붙인다. 파일과 폴더가 없으면 만든다. 쓴 파일의 경로를 돌려준다.
     임시 폴더나 다른 레포의 .git 안의 레포에서 FADE_MISTAKES 를 정하지 않았으면 쓰지 않고 None 을 돌려준다. 훅도 이 함수로 쓴다."""
     repo = main_checkout(cwd)
     if skips_default(cwd):
         return None
     row = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "repo": repo, "branch": branch(cwd),
-           "pr": state.get("pr") or "", "source": source, "what": what, "key": key, "handled": ""}
+           "pr": state.get("pr") or "", "source": source, "what": what, "handled": ""}
     path = mistakes_path()
     with mistakes_lock(path), open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -717,8 +714,8 @@ def fill_lines(lines, pr, repo, names, since):
 
 
 def mark(args):
-    if len(args) < 3 or args[1] not in ("key", "handled"):
-        sys.exit("job.py mark <줄 번호> key|handled <값>")
+    if len(args) != 2 or not args[1].strip():
+        sys.exit(usage("mark"))
     # 고치는 것은 전역 기록이라, 버릴 레포 판정은 git 레포 안에서 부를 때만 한다(hardener 는 레포 밖에서도 부른다)
     if not os.environ.get("FADE_MISTAKES") and (os.environ.get("FADE_TRY_REPO") or
                                                 (git_dir(os.getcwd()) and throwaway(os.getcwd()))):
@@ -736,7 +733,7 @@ def mark(args):
         row = loads(lines[n])
         if not isinstance(row, dict):
             sys.exit("실수 기록 %d번 줄은 기록 한 줄(객체)로 읽히지 않는다: %s" % (n + 1, lines[n][:80]))
-        row[args[1]] = args[2]
+        row["handled"] = args[1]
         lines[n] = json.dumps(row, ensure_ascii=False)
         done.append("%d: %s" % (n + 1, lines[n]))
         return True
@@ -1644,20 +1641,12 @@ def main(argv):
         questions[int(args[0]) - 1]["answer"] = args[1]
         said = "질문 %d번의 답을 적었다" % int(args[0])
     elif cmd == "slip":
-        keys = list(dict.fromkeys(r["key"] for r in reversed(mistake_rows()) if r.get("key")))
-        if args[0] not in SOURCES or len(args) != 3 or not KEY.fullmatch(args[1]) or not args[2].strip():
-            sys.exit("job.py slip %s <key> \"<무엇을 잘못했나>\". key 는 같은 실수끼리 묶는 이름(영문 소문자, 숫자, -)이고, "
-                     "같은 실수의 key 가 있으면 그것을 쓴다. 병합 훅·승인 창 훅·ask --stop 은 스스로 남긴다\n있는 key: %s"
-                     % ("|".join(SOURCES), ", ".join(keys[:30]) or "없음"))
-        source, key, what = args
-        written = add_mistake(cwd, state, source, what, key)
-        state.setdefault("slips", []).append({"source": source, "key": key, "what": what, "at": time.time(), **where(cwd)})
-        nth = sum(1 for r in mistake_rows() if r.get("key") == key) if written else 0
-        said = "%s(%s, key %s%s): %s" % ("실수 기록에 남겼다" if written else NOT_WRITTEN, source, key,
-                                       ", 이 key 의 %d번째" % nth if nth else "", brief(what))
-        if written and keys and key not in keys:  # 처음부터 key 를 주면 같은 실수에 새 이름을 지을 수 있다
-            said += ("\n새 key 다. 있는 key: %s. 그 가운데 같은 실수가 있으면 job.py mark <줄 번호> key <있는 key> 로 고친다"
-                     % ", ".join(keys[:30]))
+        if len(args) != 2 or args[0] not in SOURCES or not args[1].strip():
+            sys.exit("job.py slip %s \"<무엇을 잘못했나>\". 병합 훅·승인 창 훅·ask --stop 은 스스로 남긴다" % "|".join(SOURCES))
+        source, what = args
+        written = add_mistake(cwd, state, source, what)
+        state.setdefault("slips", []).append({"source": source, "what": what, "at": time.time(), **where(cwd)})
+        said = "%s(%s): %s" % ("실수 기록에 남겼다" if written else NOT_WRITTEN, source, brief(what))
     elif cmd == "proposed":
         if len(args) != 2 or not args[0].isascii() or not args[0].isdigit() or not args[1].strip():
             sys.exit("제안 수는 0 이상의 정수고 요약은 비지 않는다\n" + usage("proposed"))
