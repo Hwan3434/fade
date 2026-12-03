@@ -1,0 +1,140 @@
+"""검사 제안(hardener)은 병합 앞에서 돈다. job.py proposed 가 그 결과를 남기고, 병합 조건이 그 기록을 본다.
+리뷰 훅은 job.py proposed 직전에 세션 기록에서 fade:hardener 를 부른 흔적을 본다."""
+import json
+import os
+import subprocess
+import tempfile
+import time
+import unittest
+
+from helpers import ROOT, commit_and_switch, commit_file, git_repo, hook, job, must
+from test_review_runs import REVIEW_GATE, Transcript
+
+HARDENER = "fade:hardener"
+MISSING = "검사 제안: 기록이 없다"
+
+
+class ProposedTest(unittest.TestCase):
+    def setUp(self):
+        self.repo = git_repo()
+        self.addCleanup(self.repo.cleanup)
+        self.cwd = self.repo.name
+        commit_and_switch(self.cwd, "feat/x")
+        must(job(self.cwd, "start", "작업"))
+
+    def check(self):
+        return job(self.cwd, "check").stdout
+
+    def test_기록이_없으면_병합_조건에서_빠진_것으로_나오고_채우는_방법을_알린다(self):
+        line = [l for l in self.check().splitlines() if MISSING in l]
+        self.assertEqual(len(line), 1, self.check())
+        for word in ("`fade:hardener`", "job.py proposed", "ask --stop"):
+            self.assertIn(word, line[0])
+
+    def test_제안_수와_요약을_남기면_채워지고_show_에_나온다(self):
+        r = job(self.cwd, "proposed", "2", "https://github.com/o/r/issues/9")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("검사 제안", self.check())
+        self.assertIn("- 검사 제안: 2개 — https://github.com/o/r/issues/9", job(self.cwd, "show").stdout)
+
+    def test_제안이_없어도_0_으로_남긴다(self):
+        must(job(self.cwd, "proposed", "0", "늦게 잡힌 것이 없다"))
+        self.assertNotIn("검사 제안", self.check())
+
+    def test_제안_수가_0_이상의_정수가_아니거나_요약이_비면_받지_않는다(self):
+        for args in (("둘", "요약"), ("-1", "요약"), ("1.5", "요약"), ("1", " "), ("1",)):
+            r = job(self.cwd, "proposed", *args)
+            self.assertNotEqual(r.returncode, 0, args)
+            self.assertNotIn("Traceback", r.stderr, args)
+            self.assertIn("job.py proposed", r.stderr, args)
+        self.assertIn(MISSING, self.check())
+
+    def test_이_칸이_없는_옛_기록도_읽고_빠진_것으로_본다(self):
+        path = os.path.join(subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=self.cwd, capture_output=True,
+                                           text=True).stdout.strip(), "fade-job.json")
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+        del state["proposed"]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        r = job(self.cwd, "show", "--full")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("검사 제안", r.stdout)
+        self.assertIn(MISSING, self.check())
+
+    def test_fade_플러그인_레포에서는_검사_제안을_요구하지_않는다(self):
+        # fade 가 스스로 도는 hardener 로 자기를 고치지 않게, 플러그인 자신의 레포에서는 이 조건이 없다
+        self.assertIn(MISSING, self.check())
+        commit_file(self.cwd, ".claude-plugin/plugin.json", json.dumps({"name": "fade"}), "매니페스트")
+        self.assertNotIn("검사 제안", self.check())
+
+    def test_다른_플러그인의_레포에서는_요구한다(self):
+        commit_file(self.cwd, ".claude-plugin/plugin.json", json.dumps({"name": "other"}), "매니페스트")
+        self.assertIn(MISSING, self.check())
+        commit_file(self.cwd, ".claude-plugin/plugin.json", "{깨진", "깨진 매니페스트")
+        self.assertIn(MISSING, self.check())
+
+
+class ProposedGateTest(unittest.TestCase):
+    """리뷰 훅은 OS 임시 폴더의 레포를 판정하지 않는다. 그래서 이 체크아웃의 git 폴더 안에 레포를 둔다."""
+
+    def setUp(self):
+        common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=ROOT,
+                                capture_output=True, text=True).stdout.strip()
+        repo = tempfile.TemporaryDirectory(dir=common)
+        self.addCleanup(repo.cleanup)
+        self.cwd = repo.name
+        subprocess.run(["git", "init", "-q", "-b", "main", self.cwd], check=True)
+        commit_file(self.cwd, "a.py", "a = 1\n", "처음")
+        commit_and_switch(self.cwd, "feat/x")
+        self.logs = tempfile.TemporaryDirectory()
+        self.addCleanup(self.logs.cleanup)
+        self.t = Transcript(self.logs.name)
+        self.t.call(HARDENER)  # 작업을 시작하기 전의 호출은 이 작업의 것이 아니다
+        time.sleep(0.01)
+        must(job(self.cwd, "start", "작업"))
+        time.sleep(0.01)
+
+    def raw(self, command='job.py proposed 0 "없음"', transcript=True):
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": self.cwd,
+                   "tool_input": {"command": command}}
+        if transcript:
+            payload["transcript_path"] = self.t.path
+        r = hook(REVIEW_GATE, json.dumps(payload))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout) if r.stdout.strip() else {}
+
+    def denied(self, **kw):
+        out = self.raw(**kw).get("hookSpecificOutput", {})
+        self.assertEqual(out.get("permissionDecision"), "deny", out)
+        return out["permissionDecisionReason"]
+
+    def test_작업을_시작한_뒤_hardener_를_부른_흔적이_없으면_막고_띄우라고_알린다(self):
+        self.t.call("fade:reviewer")
+        self.assertIn("`fade:hardener`", self.denied())
+
+    def test_오류로_끝난_호출은_부른_것으로_치지_않는다(self):
+        self.t.call(HARDENER, error=True)
+        self.denied()
+
+    def test_hardener_를_부른_뒤에는_받는다(self):
+        for shape in ("app", "cli"):
+            with self.subTest(shape=shape):
+                self.t.call(HARDENER, shape=shape)
+                self.assertEqual(self.raw(), {})
+
+    def test_경로로_부르거나_다른_명령과_이어_불러도_본다(self):
+        self.denied(command='cd %s && python3 /x/skills/job/job.py proposed 1 "이슈"' % self.cwd)
+
+    def test_proposed_가_아닌_명령에는_말하지_않는다(self):
+        for command in ("job.py check", "job.py show", 'echo "job.py proposed 0"'):
+            self.assertEqual(self.raw(command=command), {}, command)
+
+    def test_세션_기록을_받지_못하면_막지_않고_판정하지_못했다고_알린다(self):
+        out = self.raw(transcript=False)
+        self.assertNotIn("permissionDecision", out.get("hookSpecificOutput", {}))
+        self.assertIn("판정하지 못했다", out["systemMessage"])
+
+
+if __name__ == "__main__":
+    unittest.main()

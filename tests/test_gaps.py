@@ -44,6 +44,7 @@ class Repo(unittest.TestCase):
         job(self.wt, "tried", "써 봄", shot)
         job(self.wt, "review", "0", "작은 변경이라 버그 축만")
         job(self.wt, "door", "two-way", "스크립트만")
+        job(self.wt, "proposed", "0", "늦게 잡힌 것이 없다")
 
     def gate(self, command, cwd, branch="feat/x"):
         fake_gh(self.bin.name, branch, head=subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.wt, capture_output=True,

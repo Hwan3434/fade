@@ -38,6 +38,7 @@ class MergeGateTest(unittest.TestCase):
         job(self.cwd, "evidence", "기준", shot)
         job(self.cwd, "tried", "써 봄", shot)
         job(self.cwd, "review", "0", "작은 변경이라 버그 축만")
+        job(self.cwd, "proposed", "0", "늦게 잡힌 것이 없다")
         if door:
             job(self.cwd, "door", "two-way", "스크립트만 바뀐다")
 
@@ -134,6 +135,7 @@ class MergeGateTest(unittest.TestCase):
         job(self.cwd, "log", "기준", "echo 실제=1", "--paths", "src/a.py")
         job(self.cwd, "tried", "써 봄", shot, "--paths", "src/a.py")
         job(self.cwd, "door", "two-way", "스크립트만 바뀐다")
+        job(self.cwd, "proposed", "0", "늦게 잡힌 것이 없다")
 
     def again(self):
         job(self.cwd, "green")

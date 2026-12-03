@@ -89,7 +89,8 @@ class Base(unittest.TestCase):
     def fill(self, env):
         """병합 조건을 모두 채운다. 그 뒤 check 의 결과는 쌓기 검사만 가른다."""
         for args in (("no-test", "장치 없음"), ("log", "기준", "echo 실제=1"), ("try-na", "써 볼 것 없음"),
-                     ("door", "two-way", "revert 하면 돌아간다"), ("review", "0", "작은 변경이라 버그 축만")):
+                     ("door", "two-way", "revert 하면 돌아간다"), ("review", "0", "작은 변경이라 버그 축만"),
+                     ("proposed", "0", "늦게 잡힌 것이 없다")):
             r = job(self.cwd, *args, env=env)
             self.assertEqual(r.returncode, 0, (args, r.stderr))
 

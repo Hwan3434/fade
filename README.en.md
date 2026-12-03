@@ -83,7 +83,7 @@ An explainer page that spells out the same structure is at [docs/overview.html](
 
 | Skill | What it does |
 |---|---|
-| `job` | The smallest unit of work. Takes one plan and carries it through test-first, implementation, evidence, trying it by hand, code review, PR, merge, after-merge cleanup, the cross-repo check, and report, on its own. It settles open choices with the recommended option and records them in the PR body, and leaves a question only when it stops. If you narrow the scope ("up to the PR only"), it does only that much |
+| `job` | The smallest unit of work. Takes one plan and carries it through test-first, implementation, evidence, trying it by hand, code review, PR, check proposals, merge, the cross-repo check, and report, on its own. It settles open choices with the recommended option and records them in the PR body, and leaves a question only when it stops. If you narrow the scope ("up to the PR only"), it does only that much |
 | `take` | Takes anything (a ticket, an error, a conversation, a planning doc), files an issue in each affected repo, reads the code to split it into one plan per repo, and starts a job session (a worker) in a worktree of each repo that runs through to merge. The job that merges last checks the whole cross-repo result |
 | `try` | Uses the result the way a user would and leaves screens and logs |
 | `harden` | Blocks a mistake the AI made with a check (lint, test, hook, permission setting) instead of prose in the instructions |
@@ -101,7 +101,7 @@ Subagents the skills launch. Only `hardener` fixes its model: choosing which che
 | `reviewer` | Does not trust the implementer's report; checks the plan against the diff. Read-only |
 | `bug-reviewer` | Reads the diff under review to its last line and looks only for correctness bugs. Read-only |
 | `tester` | Uses the result like a user and only reports. Does not fix |
-| `hardener` | Groups the mistakes of finished work and drafts check proposals. Proposes only |
+| `hardener` | Before the merge, asks which check in that repo could have caught each late-caught problem earlier, and proposes only the checks it ran and confirmed. Proposes only |
 
 ## Structure
 
@@ -109,18 +109,19 @@ Subagents the skills launch. Only `hardener` fixes its model: choosing which che
 |---|---|
 | `skills/job/job.py` | The work record. Test failure and pass are recorded only when confirmed by running the command itself. The record lives in the worktree's git folder, so it is never committed |
 | `hooks/merge_gate.py` | Right before a merge, checks that work's record and CI. Blocks if anything is missing |
-| `hooks/review_gate.py` | Right before a review is recorded, finds the `bug-reviewer` subagent transcript and checks that it really read the diff to the end |
+| `hooks/review_gate.py` | Right before a review is recorded, finds the `bug-reviewer` subagent transcript and checks that it really read the diff to the end. Right before check proposals are recorded, checks that `hardener` was launched |
+| `hooks/agent_report.py` | Saves the final report of `reviewer`, `bug-reviewer` and `tester` as written, in that work's git folder (`fade-agent-reports`). Never blocks |
 | `hooks/permission_gate.py` | In a worktree with a `job` record, refuses an approval prompt instead of waiting on it. If the blocked step is needed, the job stops with `job.py ask --stop` |
 | `hooks/destructive_gate.py` | Blocks a few irreversible commands, such as deleting the home folder or force-pushing to the default branch, and any command that deletes the worktree holding the session's current folder |
 | `hooks/stdin_gate.py` | Blocks a `cat > file` that has no file to read, no input redirect and no pipe, so it reads only standard input, and says to write with a heredoc or the Write tool. The Bash tool cannot feed that input, so the command either hangs until the timeout or leaves an empty file. Commands with parentheses, braces or backticks outside heredoc bodies, and everything after a loop or an if starts, are not judged |
 | `bin/` | The entry point that lets `job.py` be called without a path |
 | `tests/` | Tests for all of the above. Run on every PR. `python3 tests/run.py` runs each module in its own process, in parallel (`-v` for verbose output) |
 
-- `merge_gate`, `review_gate` and `permission_gate` judge only in a worktree that has a `job` record. Where `job` is not used, they do nothing.
+- `merge_gate`, `review_gate`, `permission_gate` and `agent_report` act only in a worktree that has a `job` record. Where `job` is not used, they do nothing.
 - **Two hooks apply to every session with fade installed: `destructive_gate` and `stdin_gate`.**
 - If a hook crashes, it does not block and hands over to the normal permission flow. When the merge hook cannot parse a command line that has `gh pr merge` in command position, it blocks and asks for the merge to be run on its own.
 - What each hook blocks and cannot block is in the header comment of its file. Calling `job.py` with no arguments lists its commands.
-- Mistakes pile up in `~/.claude/fade/mistakes.jsonl`. A line is added when `merge_gate`, `review_gate` or `permission_gate` blocks and for each finding fixed in review, and `hardener` groups them.
+- Mistakes pile up in `~/.claude/fade/mistakes.jsonl`. A line is added when `merge_gate`, `review_gate` or `permission_gate` blocks and for each finding fixed in review, and `hardener` reads the lines of that work.
 
 ## Install
 
