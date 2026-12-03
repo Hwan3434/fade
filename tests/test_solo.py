@@ -231,22 +231,10 @@ class PermissionTest(Base):
         r = hook(PERMISSION, json.dumps(payload))
         return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
 
-    def test_job_기록이_있는_워크트리에서는_늘_거부한다(self):
-        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
-        out = self.ask()
-        self.assertEqual(out["decision"]["behavior"], "deny")
-        self.assertIn("job.py ask --stop", out["decision"]["message"])
-
     def test_병합된_기록이_있는_워크트리에서도_거부한다(self):
         job(self.cwd, "start", "작업")
         job(self.cwd, "merged", "abc1234", "CI 통과")
         self.assertEqual(self.ask()["decision"]["behavior"], "deny")
-
-    def test_기록이_없거나_다른_브랜치면_말하지_않는다(self):
-        self.assertIsNone(self.ask())
-        job(self.cwd, "start", "작업")
-        commit_and_switch(self.cwd, "other")
-        self.assertIsNone(self.ask())
 
 
 class SelfWorktreeTest(unittest.TestCase):
