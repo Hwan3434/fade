@@ -118,7 +118,7 @@ class JobTest(unittest.TestCase):
         # FADE_TRY_REPO 가 이 레포 경로의 앞부분일 뿐이면(/tmp/abc 와 /tmp/abcdef) 그 레포가 아니다
         r = job(self.cwd, "show", env=dict(os.environ, FADE_TRY_REPO=os.path.realpath(self.cwd)[:-2]))
         self.assertNotEqual(r.returncode, 0)
-        r = job(self.cwd, "mark", "1", "key", "k", env={k: v for k, v in env.items() if k != "FADE_MISTAKES"})
+        r = job(self.cwd, "mark", "1", "처리됨", env={k: v for k, v in env.items() if k != "FADE_MISTAKES"})
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("써 보기", r.stderr)
 
@@ -635,7 +635,7 @@ class JobTest(unittest.TestCase):
         self.assertEqual(row["pr"], "https://github.com/o/r/pull/7")
         self.assertEqual(row["branch"], "feat/x")
         self.assertEqual(os.path.realpath(row["repo"]), os.path.realpath(self.cwd))
-        self.assertEqual((row["key"], row["handled"]), ("", ""))
+        self.assertEqual(row["handled"], "")
         self.assertRegex(row["time"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
         self.assertIn("멈춤", job(self.cwd, "show").stdout)  # 기록과 함께 상태도 남는다
 
@@ -644,7 +644,7 @@ class JobTest(unittest.TestCase):
         self.start()
         for source, what in (("review", "빈 목록에서 첫 원소를 읽었다"), ("ci", "3.12 에 없는 문법을 썼다"),
                              ("user", "PR 본문에 #3 을 썼다")):
-            r = job(self.cwd, "slip", source, "k", what, env=env)
+            r = job(self.cwd, "slip", source, what, env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([(m["source"], m["what"]) for m in mistakes(path)],
                          [("review", "빈 목록에서 첫 원소를 읽었다"), ("ci", "3.12 에 없는 문법을 썼다"),
@@ -653,8 +653,8 @@ class JobTest(unittest.TestCase):
     def test_slip_은_훅이_직접_쓰는_출처와_빈_내용을_받지_않는다(self):
         path, env = self.own_log()
         self.start()
-        for args in (("gate", "k", "x"), ("permission", "k", "x"), ("stop", "k", "x"), ("deploy", "k", "x"), ("review",),
-                     ("review", "k"), ("review", "k", " ")):
+        for args in (("gate", "x"), ("permission", "x"), ("stop", "x"), ("deploy", "x"), ("review",),
+                     ("review", " "), ("review", "옛-key", "x")):
             self.assertNotEqual(job(self.cwd, "slip", *args, env=env).returncode, 0, args)
         self.assertEqual(mistakes(path), [])
 
@@ -664,34 +664,32 @@ class JobTest(unittest.TestCase):
         wt = os.path.join(self.cwd, "wt")
         subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/x", wt], cwd=self.cwd, check=True)
         self.assertEqual(job(wt, "start", "작업").returncode, 0)
-        self.assertEqual(job(wt, "slip", "user", "k", "지적", env=env).returncode, 0)
+        self.assertEqual(job(wt, "slip", "user", "지적", env=env).returncode, 0)
         row = mistakes(path)[0]
         self.assertEqual(os.path.realpath(row["repo"]), os.path.realpath(self.cwd))
         self.assertEqual(row["branch"], "feat/x")
 
-    def test_mark_는_그_줄의_key_와_처리만_바꾼다(self):
+    def test_mark_는_그_줄의_처리만_바꾼다(self):
         path, env = self.own_log()
         self.start()
-        job(self.cwd, "slip", "ci", "ci-early-merge", "CI 가 끝나기 전에 병합했다", env=env)
-        job(self.cwd, "slip", "user", "branch-rule", "브랜치 이름 규칙을 어겼다", env=env)
+        job(self.cwd, "slip", "ci", "CI 가 끝나기 전에 병합했다", env=env)
+        job(self.cwd, "slip", "user", "브랜치 이름 규칙을 어겼다", env=env)
         outside = tempfile.TemporaryDirectory()  # git 레포가 아닌 곳(리드의 상위 폴더)에서도 돈다
         self.addCleanup(outside.cleanup)
-        r = job(outside.name, "mark", "2", "key", "branch-name", env=env)
+        r = job(outside.name, "mark", "2", "처리됨(사용자 settings 의 브랜치 이름 훅)", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(job(outside.name, "mark", "2", "handled", "처리됨(사용자 settings 의 브랜치 이름 훅)",
-                             env=env).returncode, 0)
         first, second = mistakes(path)
-        self.assertEqual((first["key"], first["handled"]), ("ci-early-merge", ""))
-        self.assertEqual((second["key"], second["handled"]), ("branch-name", "처리됨(사용자 settings 의 브랜치 이름 훅)"))
+        self.assertEqual((first["what"], first["handled"]), ("CI 가 끝나기 전에 병합했다", ""))
+        self.assertEqual(second["handled"], "처리됨(사용자 settings 의 브랜치 이름 훅)")
         self.assertEqual(second["what"], "브랜치 이름 규칙을 어겼다")
 
-    def test_mark_는_없는_줄과_없는_칸을_거부한다(self):
+    def test_mark_는_없는_줄과_빈_처리와_옛_모양을_거부한다(self):
         path, env = self.own_log()
         self.start()
-        job(self.cwd, "slip", "user", "k", "지적", env=env)
-        for args in (("3", "key", "x"), ("0", "key", "x"), ("일", "key", "x"), ("1", "what", "바꿈"), ("1", "key")):
+        job(self.cwd, "slip", "user", "지적", env=env)
+        for args in (("3", "x"), ("0", "x"), ("일", "x"), ("1", " "), ("1",), ("1", "handled", "x")):
             self.assertNotEqual(job(self.cwd, "mark", *args, env=env).returncode, 0, args)
-        self.assertEqual(mistakes(path)[0]["what"], "지적")
+        self.assertEqual((mistakes(path)[0]["what"], mistakes(path)[0]["handled"]), ("지적", ""))
 
 
 if __name__ == "__main__":

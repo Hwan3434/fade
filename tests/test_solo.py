@@ -57,8 +57,8 @@ class NumberTest(Base):
 
     def test_숫자_모양_글자는_거부한다(self):
         self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
-        job(self.cwd, "slip", "user", "some-key", "실수")
-        for args in (("review", "²", "요약"), ("review", "0", "요약", "--dropped=²"), ("mark", "²", "key", "x")):
+        job(self.cwd, "slip", "user", "실수")
+        for args in (("review", "²", "요약"), ("review", "0", "요약", "--dropped=²"), ("mark", "²", "x")):
             r = job(self.cwd, *args)
             self.assertNotEqual(r.returncode, 0, args)
             self.assertNotIn("Traceback", r.stderr, args)

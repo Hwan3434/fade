@@ -1,4 +1,4 @@
-"""기록이 공개 PR 에 사용자명을 올리지 않고, 실수 기록이 진짜 실수만 받고 묶이게 한다."""
+"""기록이 공개 PR 에 사용자명을 올리지 않고, 실수 기록이 진짜 실수만 받게 한다."""
 import fcntl
 import json
 import os
@@ -94,7 +94,7 @@ class TempRepoTest(Base):
 
     def test_멈춤_질문과_slip_은_임시_레포에서_기본_실수_기록에_쓰지_않는다(self):
         env = self.no_log_env()
-        r = job(self.cwd, "slip", "user", "branch-name", "브랜치 이름을 어겼다", env=env)
+        r = job(self.cwd, "slip", "user", "브랜치 이름을 어겼다", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("임시 폴더", r.stdout)
         self.assertEqual(job(self.cwd, "ask", "--stop", "멈춤", env=env).returncode, 0)
@@ -105,11 +105,11 @@ class TempRepoTest(Base):
         log = self.default_log()
         os.makedirs(os.path.dirname(log))
         row = {"time": "2999-01-01T00:00:00+0000", "repo": os.path.realpath(self.cwd), "branch": "feat/x", "pr": "",
-               "source": "ci", "what": "진짜 기록의 줄", "key": "k", "handled": ""}
+               "source": "ci", "what": "진짜 기록의 줄", "handled": ""}
         with open(log, "w", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
         self.assertEqual(job(self.cwd, "pr", "https://github.com/o/r/pull/7", env=env).returncode, 0)
-        r = job(self.cwd, "mark", "1", "handled", "x", env=env)
+        r = job(self.cwd, "mark", "1", "x", env=env)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("임시 폴더", r.stderr)
         self.assertEqual(mistakes(log), [row])
@@ -121,17 +121,17 @@ class TempRepoTest(Base):
         log = self.default_log()
         os.makedirs(os.path.dirname(log))
         with open(log, "w", encoding="utf-8") as f:
-            f.write(json.dumps({"time": "2026-01-01T00:00:00+0000", "what": "x", "key": "", "handled": ""}) + "\n")
+            f.write(json.dumps({"time": "2026-01-01T00:00:00+0000", "what": "x", "handled": ""}) + "\n")
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
-        r = subprocess.run([sys.executable, os.path.join(ROOT, "skills", "job", "job.py"), "mark", "1", "key", "k"],
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "skills", "job", "job.py"), "mark", "1", "처리됨"],
                            cwd=outside.name, env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(mistakes(log)[0]["key"], "k")
+        self.assertEqual(mistakes(log)[0]["handled"], "처리됨")
 
     def test_FADE_MISTAKES_를_정하면_임시_레포에서도_쓴다(self):
         path, env = self.own_log()
-        self.assertEqual(job(self.cwd, "slip", "user", "branch-name", "지적", env=env).returncode, 0)
+        self.assertEqual(job(self.cwd, "slip", "user", "지적", env=env).returncode, 0)
         self.assertEqual(len(mistakes(path)), 1)
 
     def test_macOS_의_tmp_링크_아래_레포도_임시_레포다(self):
@@ -142,7 +142,7 @@ class TempRepoTest(Base):
         subprocess.run(["git", "init", "-q", d.name], check=True)
         commit_and_switch(d.name, "feat/x")
         job(d.name, "start", "작업")
-        self.assertEqual(job(d.name, "slip", "user", "k", "지적", env=self.no_log_env()).returncode, 0)
+        self.assertEqual(job(d.name, "slip", "user", "지적", env=self.no_log_env()).returncode, 0)
         self.assertFalse(os.path.exists(self.default_log()))
 
     def hook(self, script, payload, env):
@@ -173,10 +173,10 @@ class TempRepoTest(Base):
             self.skipTest("이 체크아웃이 임시 폴더나 .git 안에 있어 표시 없이도 걸러진다")
         env = dict(self.no_log_env(), FADE_TRY_REPO=outside.name)
         job(outside.name, "start", "작업", env=env)
-        r = job(outside.name, "slip", "user", "k", "써 보기의 지적", env=env)
+        r = job(outside.name, "slip", "user", "써 보기의 지적", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(os.path.exists(self.default_log()))
-        r = job(outside.name, "slip", "user", "k", "표시가 없는 세션의 지적", env=self.no_log_env())
+        r = job(outside.name, "slip", "user", "표시가 없는 세션의 지적", env=self.no_log_env())
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([m["what"] for m in mistakes(self.default_log())], ["표시가 없는 세션의 지적"])
 
@@ -193,7 +193,7 @@ class TempRepoTest(Base):
 
     def test_다른_레포의_git_폴더_안_레포는_기본_실수_기록에_쓰지_않는다(self):
         inside = self.in_git_dir()
-        r = job(inside, "slip", "user", "k", "지적", env=self.no_log_env())
+        r = job(inside, "slip", "user", "지적", env=self.no_log_env())
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(".git 안", r.stdout)
         self.assertIn("임시 폴더", r.stdout)
@@ -217,16 +217,16 @@ class TempRepoTest(Base):
         log = self.default_log()
         os.makedirs(os.path.dirname(log))
         with open(log, "w", encoding="utf-8") as f:
-            f.write(json.dumps({"time": "2026-01-01T00:00:00+0000", "what": "x", "key": "", "handled": ""}) + "\n")
-        r = job(inside, "mark", "1", "key", "k", env=self.no_log_env())
+            f.write(json.dumps({"time": "2026-01-01T00:00:00+0000", "what": "x", "handled": ""}) + "\n")
+        r = job(inside, "mark", "1", "처리됨", env=self.no_log_env())
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(".git 안", r.stderr)
-        self.assertEqual(mistakes(log)[0]["key"], "")
+        self.assertEqual(mistakes(log)[0]["handled"], "")
 
     def test_FADE_MISTAKES_를_정하면_git_폴더_안_레포도_그_파일에_쓴다(self):
         inside = self.in_git_dir()
         path, env = self.own_log()
-        self.assertEqual(job(inside, "slip", "user", "k", "지적", env=env).returncode, 0)
+        self.assertEqual(job(inside, "slip", "user", "지적", env=env).returncode, 0)
         self.assertEqual([m["what"] for m in mistakes(path)], ["지적"])
 
 
@@ -246,7 +246,7 @@ class OrdinaryRepoTest(Base):
                 mock.patch.object(job_py, "main_checkout", lambda cwd: ordinary), \
                 mock.patch.object(job_py, "top_dir", lambda cwd: ordinary):
             self.assertFalse(job_py.skips_default(self.cwd))
-            self.assertEqual(job_py.add_mistake(self.cwd, {}, "user", "지적", "k"), self.default_log())
+            self.assertEqual(job_py.add_mistake(self.cwd, {}, "user", "지적"), self.default_log())
         self.assertEqual([m["what"] for m in mistakes(self.default_log())], ["지적"])
 
     def test_top_dir_이나_main_checkout_이_git_폴더_안이면_건너뛴다(self):
@@ -339,7 +339,7 @@ class SubmoduleTest(unittest.TestCase):
         with self.env(), mock.patch.object(job_py, "under_temp", lambda path: False):
             for cwd in (self.sub, self.sub_wt):
                 self.assertFalse(job_py.skips_default(cwd), cwd)
-                self.assertEqual(job_py.add_mistake(cwd, {}, "user", cwd, "k"), self.default_log())
+                self.assertEqual(job_py.add_mistake(cwd, {}, "user", cwd), self.default_log())
             job_py.fill_pr(self.sub_wt, {"pr": pr, "started": 0})  # 같은 레포, 이 브랜치(feat/x)의 줄만 채운다
         rows = mistakes(self.default_log())
         self.assertEqual([r["what"] for r in rows], [self.sub, self.sub_wt])
@@ -358,70 +358,38 @@ class SubmoduleTest(unittest.TestCase):
         with self.env(), mock.patch.object(job_py, "under_temp", lambda path: False):
             for cwd in (inner, inner_wt):
                 self.assertTrue(job_py.skips_default(cwd), cwd)
-                self.assertIsNone(job_py.add_mistake(cwd, {}, "user", "지적", "k"))
+                self.assertIsNone(job_py.add_mistake(cwd, {}, "user", "지적"))
         self.assertFalse(os.path.exists(self.default_log()))
 
     def test_임시_폴더_아래_서브모듈은_FADE_MISTAKES_를_주어야_그_파일에_쓴다(self):
         with self.env():
             for cwd in (self.sub, self.sub_wt):
                 self.assertTrue(job_py.skips_default(cwd), cwd)
-                self.assertIsNone(job_py.add_mistake(cwd, {}, "user", "지적", "k"))
+                self.assertIsNone(job_py.add_mistake(cwd, {}, "user", "지적"))
         self.assertFalse(os.path.exists(self.default_log()))
         own = os.path.join(self.root, "own", "mistakes.jsonl")
         with self.env(FADE_MISTAKES=own):
-            self.assertEqual(job_py.add_mistake(self.sub_wt, {}, "user", "지적", "k"), own)
+            self.assertEqual(job_py.add_mistake(self.sub_wt, {}, "user", "지적"), own)
         rows = mistakes(own)
         self.assertEqual(len(rows), 1)
         self.assertSamePath(rows[0]["repo"], self.sub)
 
 
-class SlipKeyTest(Base):
-    """slip 은 같은 실수끼리 묶는 이름(key)을 받는다. hardener 가 돌지 않아도 묶인다."""
-
-    def test_slip_은_key_를_받아_그_줄에_적는다(self):
+class SlipTest(Base):
+    def test_slip_은_출처와_내용을_그_줄에_적는다(self):
         path, env = self.own_log()
-        r = job(self.cwd, "slip", "review", "empty-list-index", "빈 목록에서 첫 원소를 읽었다", env=env)
+        r = job(self.cwd, "slip", "review", "빈 목록에서 첫 원소를 읽었다", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         row = mistakes(path)[0]
-        self.assertEqual((row["source"], row["key"], row["what"]), ("review", "empty-list-index", "빈 목록에서 첫 원소를 읽었다"))
-
-    def test_key_없이_부르면_받지_않고_있는_key_를_알린다(self):
-        path, env = self.own_log()
-        job(self.cwd, "slip", "ci", "py312-syntax", "3.12 에 없는 문법", env=env)
-        r = job(self.cwd, "slip", "user", "PR 본문에 번호를 썼다", env=env)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("py312-syntax", r.stderr)
-        self.assertEqual(len(mistakes(path)), 1)
-
-    def test_key_는_영문_소문자_숫자_하이픈이다(self):
-        path, env = self.own_log()
-        for key in ("Upper", "한글", "a b", "a_b", "-a", ""):
-            self.assertNotEqual(job(self.cwd, "slip", "user", key, "지적", env=env).returncode, 0, key)
-        self.assertEqual(mistakes(path), [])
-
-    def test_새_key_를_지으면_있는_key_를_보여_같은_실수인지_보게_한다(self):
-        path, env = self.own_log()
-        job(self.cwd, "slip", "review", "branch-name", "브랜치 이름", env=env)
-        r = job(self.cwd, "slip", "user", "branch-naming", "브랜치 이름을 또", env=env)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("branch-name", r.stdout)
-        self.assertIn("mark", r.stdout)
-        again = job(self.cwd, "slip", "user", "branch-name", "또", env=env).stdout
-        self.assertNotIn("새 key", again)
-
-    def test_같은_key_가_몇_번째인지_알린다(self):
-        path, env = self.own_log()
-        job(self.cwd, "slip", "user", "pr-number", "첫째", env=env)
-        out = job(self.cwd, "slip", "review", "pr-number", "둘째", env=env).stdout
-        self.assertIn("2번째", out)
-        self.assertLessEqual(len(out.splitlines()), 2)
+        self.assertEqual((row["source"], row["what"], row["handled"]), ("review", "빈 목록에서 첫 원소를 읽었다", ""))
+        self.assertNotIn("key", row)
 
     def test_실수_기록에_깨진_줄이_있어도_slip_과_pr_이_돈다(self):
         path, env = self.own_log()
         os.makedirs(os.path.dirname(path))
         with open(path, "w", encoding="utf-8") as f:
-            f.write('{"key": "old", "what": "잘린 줄\n')
-        self.assertEqual(job(self.cwd, "slip", "review", "k", "이번", env=env).returncode, 0)
+            f.write('{"source": "ci", "what": "잘린 줄\n')
+        self.assertEqual(job(self.cwd, "slip", "review", "이번", env=env).returncode, 0)
         self.assertEqual(job(self.cwd, "pr", "https://github.com/o/r/pull/7", env=env).returncode, 0)
         with open(path, encoding="utf-8") as f:
             last = json.loads(f.read().splitlines()[-1])
@@ -429,26 +397,26 @@ class SlipKeyTest(Base):
 
     def test_실수_기록에_객체가_아닌_줄이_있어도_slip_과_mark_가_죽지_않는다(self):
         path, env = self.own_log()
-        job(self.cwd, "slip", "review", "k", "앞", env=env)
+        job(self.cwd, "slip", "review", "앞", env=env)
         with open(path, "a", encoding="utf-8") as f:
             f.write("[1, 2]\n")
-        r = job(self.cwd, "slip", "review", "k2", "뒤", env=env)
+        r = job(self.cwd, "slip", "review", "뒤", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        r = job(self.cwd, "mark", "2", "key", "x", env=env)
+        r = job(self.cwd, "mark", "2", "x", env=env)
         self.assertNotEqual(r.returncode, 0)
         self.assertNotIn("Traceback", r.stderr)
 
     def test_tester_가_찾은_버그는_try_로_남긴다(self):
         path, env = self.own_log()
-        self.assertEqual(job(self.cwd, "slip", "try", "empty-input", "빈 입력에서 죽었다", env=env).returncode, 0)
+        self.assertEqual(job(self.cwd, "slip", "try", "빈 입력에서 죽었다", env=env).returncode, 0)
         self.assertEqual(mistakes(path)[0]["source"], "try")
 
     def test_slip_은_job_기록에도_남는다(self):
         # 임시 레포라 실수 기록 파일에 쓰지 않아도, 이 작업에서 slip 이 있었다는 것은 job 기록에 남는다
-        job(self.cwd, "slip", "review", "k", "지적", env=self.no_log_env())
+        job(self.cwd, "slip", "review", "지적", env=self.no_log_env())
         with open(os.path.join(git_dir(self.cwd), "fade-job.json"), encoding="utf-8") as f:
             slips = json.load(f)["slips"]
-        self.assertEqual([(s["source"], s["key"], s["what"]) for s in slips], [("review", "k", "지적")])
+        self.assertEqual([(s["source"], s["what"]) for s in slips], [("review", "지적")])
 
 
 class PrFillTest(Base):
@@ -456,26 +424,26 @@ class PrFillTest(Base):
 
     def test_pr_을_기록하면_이_작업의_빈_pr_칸을_채운다(self):
         path, env = self.own_log()
-        job(self.cwd, "slip", "review", "k", "리뷰 지적", env=env)
+        job(self.cwd, "slip", "review", "리뷰 지적", env=env)
         self.assertEqual(job(self.cwd, "pr", "https://github.com/o/r/pull/7", env=env).returncode, 0)
         self.assertEqual(mistakes(path)[0]["pr"], "https://github.com/o/r/pull/7")
 
     def test_같은_브랜치_이름의_예전_작업_줄과_다른_레포의_줄은_바꾸지_않는다(self):
         path, env = self.own_log()
         old = {"time": "2020-01-01T00:00:00+0000", "repo": os.path.realpath(self.cwd), "branch": "feat/x", "pr": "",
-               "source": "review", "what": "예전", "key": "k", "handled": ""}
+               "source": "review", "what": "예전", "handled": ""}
         other = dict(old, time="2999-01-01T00:00:00+0000", repo="/elsewhere", what="다른 레포")
         os.makedirs(os.path.dirname(path))
         with open(path, "w", encoding="utf-8") as f:
             f.write(json.dumps(old, ensure_ascii=False) + "\n" + json.dumps(other, ensure_ascii=False) + "\n")
-        job(self.cwd, "slip", "review", "k", "이번", env=env)
+        job(self.cwd, "slip", "review", "이번", env=env)
         job(self.cwd, "pr", "https://github.com/o/r/pull/7", env=env)
         self.assertEqual([(m["what"], m["pr"]) for m in mistakes(path)],
                          [("예전", ""), ("다른 레포", ""), ("이번", "https://github.com/o/r/pull/7")])
 
     def test_다른_브랜치의_줄은_바꾸지_않는다(self):
         path, env = self.own_log()
-        job(self.cwd, "slip", "review", "k", "이번", env=env)
+        job(self.cwd, "slip", "review", "이번", env=env)
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps({"time": "2999-01-01T00:00:00+0000", "repo": os.path.realpath(self.cwd),
                                 "branch": "feat/other", "pr": "", "source": "ci", "what": "다른 브랜치"}) + "\n")
@@ -497,9 +465,9 @@ class PrFillTest(Base):
 
     def test_브랜치_이름을_바꾸기_전에_찍힌_이_작업의_줄도_채운다(self):
         path, env = self.own_log()
-        job(self.cwd, "slip", "review", "k", "바꾸기 전", env=env)
+        job(self.cwd, "slip", "review", "바꾸기 전", env=env)
         subprocess.run(["git", "branch", "-m", "feat/renamed"], cwd=self.cwd, check=True)
-        job(self.cwd, "slip", "ci", "k", "바꾼 뒤", env=env)
+        job(self.cwd, "slip", "ci", "바꾼 뒤", env=env)
         job(self.cwd, "pr", "https://github.com/o/r/pull/7", env=env)
         self.assertEqual([m["pr"] for m in mistakes(path)], ["https://github.com/o/r/pull/7"] * 2)
 
@@ -512,9 +480,9 @@ class PrFillTest(Base):
                        cwd=other.name, check=True)
         subprocess.run(["git", "switch", "-q", "-C", "main"], cwd=other.name, check=True)
         job(other.name, "start", "작업", env=env)
-        job(other.name, "slip", "ci", "k", "main 에서 찍힌 다른 줄", env=env)
+        job(other.name, "slip", "ci", "main 에서 찍힌 다른 줄", env=env)
         subprocess.run(["git", "switch", "-q", "-c", "feat/z"], cwd=other.name, check=True)
-        job(other.name, "slip", "ci", "k", "이 작업", env=env)
+        job(other.name, "slip", "ci", "이 작업", env=env)
         job(other.name, "pr", "https://github.com/o/r/pull/9", env=env)
         self.assertEqual([(m["what"], m["pr"]) for m in mistakes(path)],
                          [("main 에서 찍힌 다른 줄", ""), ("이 작업", "https://github.com/o/r/pull/9")])
@@ -522,7 +490,7 @@ class PrFillTest(Base):
     def test_이미_pr_이_있는_줄은_그대로다(self):
         path, env = self.own_log()
         job(self.cwd, "pr", "https://github.com/o/r/pull/7", env=env)
-        job(self.cwd, "slip", "ci", "k", "CI", env=env)
+        job(self.cwd, "slip", "ci", "CI", env=env)
         job(self.cwd, "pr", "https://github.com/o/r/pull/8", env=env)
         self.assertEqual(mistakes(path)[0]["pr"], "https://github.com/o/r/pull/7")
 
@@ -533,12 +501,12 @@ class RewriteTest(Base):
     def test_줄_구분이_아닌_유니코드_줄바꿈_글자에서_줄을_끊지_않는다(self):
         path, env = self.own_log()
         for what in ("앞\u2028뒤", "가\u2029나\x85다"):
-            self.assertEqual(job(self.cwd, "slip", "review", "k", what, env=env).returncode, 0)
-        job(self.cwd, "slip", "ci", "k", "셋째", env=env)
+            self.assertEqual(job(self.cwd, "slip", "review", what, env=env).returncode, 0)
+        job(self.cwd, "slip", "ci", "셋째", env=env)
         self.assertEqual(job(self.cwd, "pr", "https://github.com/o/r/pull/7", env=env).returncode, 0)
         self.assertEqual([(m["what"], m["pr"]) for m in mistakes(path)],
                          [(w, "https://github.com/o/r/pull/7") for w in ("앞\u2028뒤", "가\u2029나\x85다", "셋째")])
-        r = job(self.cwd, "mark", "3", "handled", "x", env=env)
+        r = job(self.cwd, "mark", "3", "x", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([m["handled"] for m in mistakes(path)], ["", "", "x"])
 
@@ -551,7 +519,7 @@ class RewriteTest(Base):
 
     def test_실수_기록에_객체가_아닌_줄이나_글자가_아닌_time_이_있어도_PR_을_남긴다(self):
         path, env = self.own_log()
-        job(self.cwd, "slip", "review", "k", "이번", env=env)
+        job(self.cwd, "slip", "review", "이번", env=env)
         with open(path, "a", encoding="utf-8") as f:
             f.write("[1, 2]\n" + json.dumps({"time": 5, "repo": "/x", "branch": "feat/x", "pr": ""}) + "\n")
         self.pr_recorded(env)
@@ -559,7 +527,7 @@ class RewriteTest(Base):
 
     def test_실수_기록_폴더에_쓸_수_없어도_PR_을_남기고_그_사실을_알린다(self):
         path, env = self.own_log()
-        job(self.cwd, "slip", "review", "k", "이번", env=env)
+        job(self.cwd, "slip", "review", "이번", env=env)
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             self.skipTest("root 는 쓸 수 없는 폴더에도 쓴다")
         os.remove(path + ".lock")
@@ -574,7 +542,7 @@ class LockTest(Base):
 
     def test_pr_은_잠금을_기다리고_그_사이_붙은_줄을_지킨다(self):
         path, env = self.own_log()
-        job(self.cwd, "slip", "review", "k", "이번", env=env)
+        job(self.cwd, "slip", "review", "이번", env=env)
         with open(path + ".lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             p = spied_job(self, self.cwd, "pr", "https://github.com/o/r/pull/7", env=env)
@@ -583,7 +551,7 @@ class LockTest(Base):
             self.assertEqual([m["pr"] for m in mistakes(path)], [""])  # 잠금을 잡기 전에는 고쳐 쓰지 않는다
             with open(path, "a", encoding="utf-8") as f:  # 잠금을 잡은 다른 세션이 붙인 줄
                 f.write(json.dumps({"time": "2999-01-01T00:00:00+0000", "repo": "/elsewhere", "branch": "b", "pr": "",
-                                    "source": "ci", "what": "다른 세션", "key": "k", "handled": ""}) + "\n")
+                                    "source": "ci", "what": "다른 세션", "handled": ""}) + "\n")
         _, err = p.communicate(timeout=30)
         self.assertEqual(p.returncode, 0, err)
         self.assertEqual([(m["what"], m["pr"]) for m in mistakes(path)],
@@ -595,10 +563,10 @@ class AppendLockTest(Base):
 
     def test_slip_은_잠금을_기다린다(self):
         path, env = self.own_log()
-        job(self.cwd, "slip", "review", "k", "먼저", env=env)
+        job(self.cwd, "slip", "review", "먼저", env=env)
         with open(path + ".lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            p = spied_job(self, self.cwd, "slip", "ci", "k", "나중", env=env)
+            p = spied_job(self, self.cwd, "slip", "ci", "나중", env=env)
             self.assertEqual(flock_on(self, p, path + ".lock"), fcntl.LOCK_EX)  # LOCK_NB 없이 잡으려 한다
             self.assertIsNone(p.poll())
             self.assertEqual([m["what"] for m in mistakes(path)], ["먼저"])  # 잠금을 잡기 전에는 붙이지 않는다
