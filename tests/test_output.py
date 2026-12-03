@@ -73,10 +73,10 @@ class RecordOutputTest(unittest.TestCase):
 
     def test_log_는_명령이_실패하면_원인을_알_만큼_출력_끝을_찍는다(self):
         self.short("start", "작업")
-        r = job(self.cwd, "log", "기준", "seq 1 100; echo 원인=디스크가 가득 찼다; exit 3")
+        r = job(self.cwd, "log", "기준", "seq 1 100; echo 원인=$((40+2)); exit 3")
         self.assertEqual(r.returncode, 0, r.stderr)  # 실패한 명령도 증거로 기록한다
         self.assertIn("종료 코드 3", r.stdout)
-        self.assertIn("원인=디스크가 가득 찼다", r.stdout)
+        self.assertIn("원인=42", r.stdout)  # 명령 글이 아니라 출력에만 나오는 글자
         self.assertNotIn("\n1\n", r.stdout)  # 출력 전체가 아니라 끝만 찍는다
         for word in WHOLE:
             self.assertNotIn(word, r.stdout)

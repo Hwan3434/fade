@@ -79,7 +79,7 @@ class RunTest(unittest.TestCase):
     def test_전부_통과하면_0_으로_끝나고_테스트_수를_센다(self):
         self.module("test_one", PASS)
         self.module("test_two", PASS)
-        r = self.run_tests()
+        r = self.run_tests("-j", "8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("Ran 4 tests", r.stdout)
         self.assertIn("프로세스 2개", r.stdout)  # 모듈 수보다 많이 띄우지 않는다
@@ -117,10 +117,10 @@ class RunTest(unittest.TestCase):
         self.assertEqual(len(set(seen)), 3, seen)  # 실수 기록 경로도 모듈마다 다르다
 
     def test_테스트_출력_안의_Ran_줄에_속지_않고_unittest_의_마지막_줄을_센다(self):
-        # flush 로 가짜 Ran 줄을 unittest 의 진짜 Ran 줄보다 먼저 내보낸다. 버퍼에 남겨 두면 가짜 줄이 끝에 붙어,
-        # stdout 과 stderr 를 합쳐 처음 나온 Ran 줄을 읽던 옛 run.py 도 진짜 줄을 먼저 만나 통과했다.
-        self.module("test_one", 'import unittest\n\nclass T(unittest.TestCase):\n'
-                                '    def test_a(self):\n        print("Ran 99 tests in 0.1s", flush=True)\n')
+        # run.py 는 unittest 가 결과를 쓰는 stderr 에서 센다. 가짜 줄도 stderr 에, 진짜 Ran 줄보다 먼저 내보낸다
+        self.module("test_one", 'import sys\nimport unittest\n\nclass T(unittest.TestCase):\n'
+                                '    def test_a(self):\n'
+                                '        print("Ran 99 tests in 0.1s", file=sys.stderr, flush=True)\n')
         r = self.run_tests()
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertIn("Ran 1 tests in", r.stdout)
