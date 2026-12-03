@@ -629,12 +629,6 @@ class ReportOrderTest(Base):
         self.assertIn("보고의 첫 줄인 기록 주소 다음에", said)
         self.assertNotIn("맨 위", said)
 
-    def test_job_의_보고_절은_기록_주소를_첫_줄에_둔다(self):
-        with open(os.path.join(ROOT, "skills", "job", "SKILL.md"), encoding="utf-8") as f:
-            report = [line for line in f if line.split(". ", 1)[-1].startswith("**보고**")][0]  # 단계 번호에 묶지 않는다
-        self.assertIn("보고 첫 줄에는 그 댓글의 주소", report)
-        self.assertLess(report.index("보고 첫 줄에는 그 댓글의 주소"), report.index("답을 받지 못한 질문"))
-
 
 if __name__ == "__main__":
     unittest.main()

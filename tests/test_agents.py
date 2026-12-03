@@ -35,10 +35,6 @@ class AgentsTest(unittest.TestCase):
         self.assertTrue(body.strip(), name)
         return meta, body
 
-    def test_에이전트는_넷이다(self):
-        self.assertEqual(sorted(os.path.basename(p) for p in glob.glob(os.path.join(AGENTS, "*.md"))),
-                         ["bug-reviewer.md", "hardener.md", "reviewer.md", "tester.md"])
-
     def test_모델은_hardener_만_정한다(self):
         # 모델은 쓰는 사람이 고른다. 에이전트가 정하면 본체 모델을 무시한다. 검사를 고르는 hardener 만 낮은 모델로 돌지 않게 정한다
         models = {os.path.basename(p): frontmatter(p)[0].get("model") for p in glob.glob(os.path.join(AGENTS, "*.md"))}

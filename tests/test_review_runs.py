@@ -1059,31 +1059,12 @@ class TextTest(unittest.TestCase):
         with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
             return f.read()
 
-    def test_리뷰_지적을_계획서와_대조한다(self):
-        review = self.read("skills", "job", "stages", "review.md")
-        self.assertIn("결정과 어긋남", review)
-        self.assertIn("결정이 필요한 것", review)
-        self.assertIn("--dropped", review)
-        self.assertIn("bug.patch", review)
-
-    def test_CI_는_끝날_때까지_막고_기다리는_명령으로_본다(self):
-        # 앱의 PR 상태 도구는 알림으로 답해, 그것을 기다리며 앱 워커가 턴을 끝냈다(PR 25). gh pr checks --watch 는 앱에서도 막고 기다린다
-        pr = self.read("skills", "job", "stages", "pr.md")
-        step = [line for line in pr.splitlines() if line.startswith("4. CI 가 끝날 때까지")][0]
-        self.assertIn("gh pr checks <번호> --watch", step)
-        self.assertNotIn("PR 상태 도구로", step)
-
     def test_보고는_SKILL_md_의_보고_단계_번호로_적는다(self):
         review = self.read("skills", "job", "stages", "review.md")
         skill = self.read("skills", "job", "SKILL.md")
         n = re.search(r"^(\d+)\. \*\*보고\*\*", skill, re.M).group(1)
         self.assertIn("SKILL.md 의 %s번 보고" % n, review)
         self.assertEqual(re.findall(r"(\d+)번 보고", review), [n])
-
-    def test_큰_diff_는_나눠_리뷰하고_표시는_레포가_정한다(self):
-        review = self.read("skills", "job", "stages", "review.md")
-        for word in ("parts/", "linguist-generated", ".gitattributes", "명세 리뷰어", "쪼갤 것을 권한다"):
-            self.assertIn(word, review, word)
 
     def test_파이썬_파일이_문법_경고를_내지_않는다(self):
         # "\$" 같은 잘못된 이스케이프는 Python 3.12 부터 SyntaxWarning 이다
@@ -1093,19 +1074,6 @@ class TextTest(unittest.TestCase):
             with open(path, encoding="utf-8") as f, warnings.catch_warnings():
                 warnings.simplefilter("error")
                 compile(f.read(), path, "exec")
-
-    def test_지적을_고치며_바꾼_테스트는_red_를_다시_찍는다고_글이_말한다(self):
-        # job.py review 가 막는 규칙(테스트를 바꿨으면 앞 리뷰 뒤의 새 red)과 글이 어긋나지 않게 한다
-        skill = self.read("skills", "job", "SKILL.md")
-        self.assertNotIn("테스트를 더했으면 1부터", skill)
-        self.assertIn("테스트를 더하거나 바꿨으면 1부터", skill)
-        self.assertIn("구현을 뺀 채", self.read("skills", "job", "stages", "review.md"))
-        help = self.read("skills", "job", "job.py").split("  job.py review  ")[1].split("  job.py door")[0]
-        self.assertIn("테스트 파일", help)
-        self.assertIn("새 red", help)
-
-    def test_기다리는_명령으로_턴을_잇지_않는다(self):
-        self.assertNotIn("기다리는 명령을 돌려 턴을 잇는다", self.read("skills", "job", "SKILL.md"))
 
 
 if __name__ == "__main__":

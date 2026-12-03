@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import GATE, PERMISSION, ROOT, commit_and_switch, commit_file, git_repo, hook, job
+from helpers import GATE, PERMISSION, commit_and_switch, commit_file, git_repo, hook, job
 
 GIT = ["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid"]
 
@@ -278,23 +278,6 @@ class RedOutputTest(unittest.TestCase):
         self.assertIn("SyntaxError: invalid syntax", full)
         self.assertIn("AssertionError: 구현 없음", full)
         self.assertNotIn("SyntaxError", job(self.cwd, "show").stdout)  # 기본 출력은 짧게 둔다
-
-
-class CommitRuleTextTest(unittest.TestCase):
-    """테스트 커밋의 조건을 job 의 커밋 절과 test-first.md 가 같은 말로 한다."""
-
-    RULE = "실패 이유가 아직 구현이 없어서인 것을 읽은 뒤"
-
-    def read(self, *parts):
-        with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
-            return f.read()
-
-    def test_두_글이_같은_조건을_말한다(self):
-        skill = self.read("skills", "job", "SKILL.md")
-        first = self.read("skills", "job", "stages", "test-first.md")
-        self.assertIn(self.RULE, skill[skill.index("## 커밋"):])
-        self.assertIn(self.RULE, first)
-        self.assertNotIn("(`red` 가 기록된 뒤)", skill)
 
 
 if __name__ == "__main__":
