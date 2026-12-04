@@ -38,7 +38,7 @@ Claude Code 전용 플러그인이다. job 하나가 테스트 먼저부터 병�
 ## 한눈에 보기
 
 ```mermaid
-flowchart LR
+flowchart TD
     person([사람])
     subgraph prose["글: 스킬 · 줄여 간다"]
         lead["리드 · take"]
@@ -57,7 +57,7 @@ flowchart LR
     hook -->|통과| merged
 ```
 
-왼쪽 묶음은 글로 된 스킬이라 모델이 좋아질수록 줄이고, 오른쪽 묶음은 `job.py` 기록과 훅이라 남는다. 훅은 기록이 모자라거나 CI 가 실패했거나 답을 받지 못한 질문이 남으면 병합을 막는다.
+위 묶음은 글로 된 스킬이라 모델이 좋아질수록 줄이고, 아래 묶음은 `job.py` 기록과 훅이라 남는다. 훅은 기록이 모자라거나 CI 가 실패했거나 답을 받지 못한 질문이 남으면 병합을 막는다.
 
 같은 구조를 풀어 쓴 설명 페이지가 [docs/overview.html](docs/overview.html) 에 있다. GitHub 에서는 소스가 보이니 내려받아 브라우저로 연다.
 

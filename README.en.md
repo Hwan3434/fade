@@ -38,7 +38,7 @@ The goal is to delete prose as models get smarter until no lines are left, hence
 ## Overview
 
 ```mermaid
-flowchart LR
+flowchart TD
     person([Person])
     subgraph prose["Prose: skills · trimmed over time"]
         lead["Lead · take"]
@@ -57,7 +57,7 @@ flowchart LR
     hook -->|passes| merged
 ```
 
-The left group is prose in skills, so it shrinks as models improve. The right group is the `job.py` record and the hooks, so it stays. The hooks block the merge when the record is incomplete, CI failed, or a question is still unanswered.
+The upper group is prose in skills, so it shrinks as models improve. The lower group is the `job.py` record and the hooks, so it stays. The hooks block the merge when the record is incomplete, CI failed, or a question is still unanswered.
 
 An explainer page that spells out the same structure is at [docs/overview.html](docs/overview.html). GitHub shows its source, so download it and open it in a browser.
 
