@@ -460,7 +460,7 @@ a:hover { text-decoration-color: var(--ink); }
   <section aria-labelledby="s-hooks">
     <div class="sec-head">
       <h2 id="s-hooks">훅이 막는 것</h2>
-      <p>넷은 job 기록이 있는 워크트리에서만 움직이고, 둘은 fade 를 깐 모든 세션에 걸려요.</p>
+      <p>다섯은 job 기록이 있는 워크트리에서만 움직이고, 둘은 fade 를 깐 모든 세션에 걸려요.</p>
     </div>
     <div class="hooks">
       <div class="hook-group">
@@ -469,6 +469,7 @@ a:hover { text-decoration-color: var(--ink); }
           <div class="row"><div class="row-head"><span class="name">merge_gate</span><span class="when">병합 명령 직전</span></div><p>기록이 다 있는지, CI 가 통과했는지, PR 의 최신 커밋이 로컬과 같은지 봐요.</p></div>
           <div class="row"><div class="row-head"><span class="name">review_gate</span><span class="when"><code>job.py review</code> 직전</span></div><p>bug-reviewer 가 diff 를 끝 줄까지 실제로 읽었는지 세션 기록에서 확인해요. 리뷰어의 자기 보고는 믿지 않아요. <code>job.py proposed</code> 직전에는 hardener 를 띄웠는지 봐요.</p></div>
           <div class="row"><div class="row-head"><span class="name">permission_gate</span><span class="when">승인 창이 뜰 때</span></div><p>기다리지 않고 거부해요. 꼭 필요한 일이면 워커가 질문을 남기고 멈춰요.</p></div>
+          <div class="row"><div class="row-head"><span class="name">stash_gate</span><span class="when">Bash 명령마다</span></div><p>stash 를 새로 만드는 명령을 막아요. stash 목록은 모든 워크트리가 함께 써서, 남으면 어느 세션 것인지 가릴 수 없어요.</p></div>
           <div class="row"><div class="row-head"><span class="name">agent_report</span><span class="when">에이전트가 끝날 때</span></div><p>reviewer, bug-reviewer, tester 의 보고 글을 그대로 남겨요. 막지 않아요.</p></div>
         </div>
       </div>
