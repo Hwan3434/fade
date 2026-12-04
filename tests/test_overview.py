@@ -54,6 +54,13 @@ class OverviewSectionTest(unittest.TestCase):
             self.assertLessEqual(len(prose), 3, name)
             self.assertFalse([l for l in prose if re.match(r"\s*([-*]|\d+\.)\s", l)], name)
 
+    def test_그림은_가로_한_줄로_흐르고_설명도_좌우로_가리킨다(self):
+        # 세로 그림은 GitHub 에서 화면 하나를 넘게 차지했다. 가로 한 줄이면 높이가 화면의 몇 분의 일로 준다
+        for name, _, title in SECTIONS:
+            text = body(read(name), title)
+            self.assertRegex(MERMAID.findall(text)[0], r"\A\s*flowchart LR\n", name)
+            self.assertNotRegex(MERMAID.sub("", text), r"위 묶음|아래 묶음|upper group|lower group", name)
+
     def test_그림은_글과_구조를_묶음으로_가른다(self):
         for name, _, title in SECTIONS:
             graph = MERMAID.findall(body(read(name), title))[0]
