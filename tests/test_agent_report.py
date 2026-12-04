@@ -62,6 +62,12 @@ class AgentReportTest(unittest.TestCase):
         self.handback()
         self.assertEqual(self.saved(), {"01-reviewer-a1b2c3.md": REPORT})
 
+    def test_보고에_든_토큰은_가리고_나머지는_글자_그대로_남긴다(self):
+        job(self.cwd, "start", "작업")
+        seen = "\n응답 헤더: Authorization: Bearer %s\ntoken=%s"
+        self.handback(text=REPORT + seen % ("abcDEF0123456789ghij", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln"))
+        self.assertEqual(self.saved(), {"01-reviewer-a1b2c3.md": REPORT + seen % ("[토큰 가림]", "[토큰 가림]")})
+
     def test_Agent_완료는_text_조각을_이어_남긴다(self):
         job(self.cwd, "start", "작업")
         texts = ("시나리오 1: 통과", "시나리오 2: 실패\n기대값 3, 실제값 4")

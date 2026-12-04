@@ -89,6 +89,97 @@ class MaskTest(Base):
         self.assertIn("-Users-abc-x /Users/abc/y ~", out)
 
 
+JWT_REST = "hbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWRlLXRlc3QifQ.c2lnbmF0dXJl"
+JWT = "eyJ" + JWT_REST  # 가짜 토큰. 머리는 {"alg":"HS256"}, 몸은 {"sub":"fade-test"}, 서명 자리는 글자 signature 다
+OPAQUE = "abcDEF0123456789ghij"  # Bearer 뒤에 오는, JWT 꼴이 아닌 가짜 값
+HIDDEN = "[토큰 가림]"
+
+
+class RedactTest(Base):
+    """job.py 가 쓰는 파일과 내보내는 기록에 토큰(JWT, Bearer 뒤의 값)이 원문으로 남지 않는다."""
+
+    def read(self, *parts):
+        with open(os.path.join(git_dir(self.cwd), *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_토큰_꼴만_가리고_비슷한_글은_그대로_둔다(self):
+        same = ("Bearer token is missing", "bearer authentication", "Bearer $TOKEN", "Bearer <token>", "Bearer 뒤의 값",
+                "monkeyJumpingAroundHere", "eyJabc", "eyJ 로 시작하는 꼴",
+                "끝이 Bearer\n/Users/someone/workspace/project")  # 줄이 바뀌면 Bearer 의 값이 아니다
+        cases = [(JWT, HIDDEN),
+                 ("token=%s 끝" % JWT, "token=%s 끝" % HIDDEN),
+                 ('"access_token": "%s"' % JWT, '"access_token": "%s"' % HIDDEN),
+                 ("eyJhbGciOiJIUzI1NiJ9", HIDDEN),  # 점 없이 머리만 있는 꼴
+                 ("Authorization: Bearer %s" % OPAQUE, "Authorization: Bearer " + HIDDEN),
+                 ("authorization: bearer %s" % OPAQUE, "authorization: bearer " + HIDDEN),
+                 ("Bearer %s" % JWT, "Bearer " + HIDDEN),
+                 ("-H 'Authorization: Bearer %s' -H 'X: y'" % OPAQUE, "-H 'Authorization: Bearer %s' -H 'X: y'" % HIDDEN)]
+        for text, want in cases + [(s, s) for s in same]:
+            with self.subTest(text=text):
+                self.assertEqual(job_py.redact(text), want)
+                self.assertEqual(job_py.redact(want), want)  # 한 번 가린 글은 다시 가려도 그대로다
+
+    def test_log_는_명령_출력의_토큰을_가려_파일에_쓴다(self):
+        # 토큰은 출력에만 나온다. 명령 글에는 둘로 갈라 적어, 가려진 것이 명령 글이 아니라 출력임을 본다
+        r = job(self.cwd, "log", "기준", "printf 'token=eyJ%s\\nAuthorization: Bearer abcDEF%s\\n일반 문장: Bearer token is "
+                "missing\\n' " + JWT_REST + " 0123456789ghij; exit 3")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        log = self.read("fade-job-logs", "01.log")
+        for text in (log, r.stdout):  # 실패한 log 는 출력의 끝을 세션에도 찍는다
+            self.assertIn("token=%s\nAuthorization: Bearer %s\n일반 문장: Bearer token is missing" % (HIDDEN, HIDDEN), text)
+            self.assertNotIn(JWT, text)
+            self.assertNotIn(OPAQUE, text)
+
+    def test_red_와_green_이_기록에_남기는_출력_끝에도_토큰이_없다(self):
+        r = job(self.cwd, "red", "printf 'token=eyJ%s\\n' " + JWT_REST + "; test -f done.txt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("token=" + HIDDEN, r.stdout)  # red 는 실패 출력의 끝을 세션에 찍는다
+        self.assertNotIn(JWT, r.stdout)
+        open(os.path.join(self.cwd, "done.txt"), "w").close()
+        self.assertEqual(job(self.cwd, "green").returncode, 0)
+        raw = self.read("fade-job.json")
+        self.assertNotIn(JWT, raw)
+        state = json.loads(raw)
+        self.assertEqual(state["red"]["tail"], "token=" + HIDDEN)
+        self.assertEqual(state["green"]["tail"], "token=" + HIDDEN)
+
+    def test_명령에_적은_토큰은_로그_파일과_내보내는_기록에서_가린다(self):
+        self.assertEqual(job(self.cwd, "log", "기준", "echo Authorization: Bearer %s >/dev/null" % OPAQUE).returncode, 0)
+        log = self.read("fade-job-logs", "01.log")
+        self.assertIn("$ echo Authorization: Bearer %s >/dev/null" % HIDDEN, log)
+        self.assertNotIn(OPAQUE, log)
+        for options in ((), ("--full",)):
+            out = job(self.cwd, "show", *options).stdout
+            self.assertNotIn(OPAQUE, out)
+        self.assertIn("명령 `echo Authorization: Bearer %s >/dev/null`" % HIDDEN, out)
+
+    def test_show_는_써_보기_로그와_적은_글의_토큰을_가려_내보내고_그_파일은_고치지_않는다(self):
+        # 써 보기 폴더의 파일은 tester 가 쓴다. job.py 는 경로만 받고, 내보낼 때만 가린다
+        path = try_file(self.cwd, "out.log")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("token=%s\n" % JWT)
+        self.assertEqual(job(self.cwd, "tried", "헤더 Authorization: Bearer %s 로 불러 봄" % OPAQUE, path).returncode, 0)
+        full = job(self.cwd, "show", "--full").stdout
+        self.assertIn("token=" + HIDDEN, full)
+        self.assertIn("Bearer %s 로 불러 봄" % HIDDEN, full)
+        said = job(self.cwd, "show", "--save").stdout.strip()
+        with open(said.split(": ", 1)[1], encoding="utf-8") as f:
+            saved = f.read()
+        self.assertIn("token=" + HIDDEN, saved)
+        for text in (full, saved, job(self.cwd, "show").stdout):
+            self.assertNotIn(JWT, text)
+            self.assertNotIn(OPAQUE, text)
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "token=%s\n" % JWT)
+
+    def test_실수_기록에_남기는_글의_토큰도_가린다(self):
+        path, env = self.own_log()
+        asked = "curl -H 'Authorization: Bearer %s' 가 401 을 낸다"
+        self.assertEqual(job(self.cwd, "ask", asked % OPAQUE, "--stop", env=env).returncode, 0)
+        [row] = mistakes(path)
+        self.assertEqual(row["what"], asked % HIDDEN)
+
+
 class TempRepoTest(Base):
     """OS 임시 폴더의 레포(테스트, 써 보기)는 FADE_MISTAKES 를 정하지 않으면 진짜 실수 기록에 쓰지 않는다."""
 

@@ -106,10 +106,10 @@ Subagents the skills launch. Only `hardener` fixes its model: choosing which che
 
 | File | What it guards |
 |---|---|
-| `skills/job/job.py` | The work record. Test failure and pass are recorded only when confirmed by running the command itself. The record lives in the worktree's git folder, so it is never committed |
+| `skills/job/job.py` | The work record. Test failure and pass are recorded only when confirmed by running the command itself. The record lives in the worktree's git folder, so it is never committed. In the output of commands it runs and in the record it prints (`show`), anything shaped like a token (a JWT, the value after `Bearer`) is masked |
 | `hooks/merge_gate.py` | Right before a merge, checks that work's record and CI. Blocks if anything is missing |
 | `hooks/review_gate.py` | Right before a review is recorded, finds the `bug-reviewer` subagent transcript and checks that it really read the diff to the end. Right before check proposals are recorded, checks that `hardener` was launched |
-| `hooks/agent_report.py` | Saves the final report of `reviewer`, `bug-reviewer` and `tester` as written, in that work's git folder (`fade-agent-reports`). Never blocks |
+| `hooks/agent_report.py` | Saves the final report of `reviewer`, `bug-reviewer` and `tester` in that work's git folder (`fade-agent-reports`), as written except that anything shaped like a token is masked. Never blocks |
 | `hooks/permission_gate.py` | In a worktree with a `job` record, refuses an approval prompt instead of waiting on it. If the blocked step is needed, the job stops with `job.py ask --stop` |
 | `hooks/stash_gate.py` | In a worktree with a running `job`, blocks commands that create a new stash (`git stash`, `git stash push`, `git stash save`). The stash list is shared by every worktree of the repository, so a leftover entry cannot be traced to a session. Viewing and restoring, a finished job (recorded as merged, or PR-only with its PR opened), and commands a person types in their own terminal are not blocked |
 | `hooks/destructive_gate.py` | Blocks a few irreversible commands, such as deleting the home folder or force-pushing to the default branch, and any command that deletes the worktree holding the session's current folder |
