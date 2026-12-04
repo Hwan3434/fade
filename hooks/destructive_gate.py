@@ -156,8 +156,7 @@ def problem(command, cwd, home):
             own = own or [own_worktree(cwd)]
             real = os.path.realpath(path)
             if own[0] and (real == own[0] or own[0].startswith(real.rstrip("/") + "/")):
-                found = ("세션의 현재 폴더가 든 워크트리(%s)의 삭제. 지우면 세션이 깨지고 그 안의 job 기록이 사라진다. "
-                         "정리는 사람이 필요할 때 다른 폴더에서 한다" % own[0])
+                found = "세션의 현재 폴더가 든 워크트리(%s)의 삭제. 지우면 세션이 깨지고 그 안의 job 기록이 사라진다" % own[0]
                 break
         if found:
             pass
