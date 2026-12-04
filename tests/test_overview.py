@@ -54,9 +54,9 @@ class OverviewSectionTest(unittest.TestCase):
             self.assertLessEqual(len(prose), 3, name)
             self.assertFalse([l for l in prose if re.match(r"\s*([-*]|\d+\.)\s", l)], name)
 
-    def test_그림은_세로로_흐르고_워커는_겹친_상자_하나다(self):
+    def test_그림은_세로로_흐르고_워커는_상자_하나다(self):
         # 가로 한 줄은 GitHub 본문 폭에 맞춰 줄어 글자를 읽을 수 없었다. 세로로 두되 워커를 둘로 그리면
-        # 화살표가 여덟 개로 엉켜 길어진다. 워커는 겹친 상자([[...]]) 하나에 레포마다 하나라고 적는다
+        # 화살표가 여덟 개로 엉켜 길어진다. 워커는 양옆에 세로줄을 더한 상자([[...]]) 하나에 레포마다 하나라고 적는다
         for name, _, title in SECTIONS:
             text = body(read(name), title)
             graph = MERMAID.findall(text)[0]
