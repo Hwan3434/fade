@@ -40,22 +40,21 @@ The goal is to delete prose as models get smarter until no lines are left, hence
 ```mermaid
 flowchart TD
     person([Person])
-    subgraph prose["Prose: skills. Trimmed as models improve"]
-        lead["Lead session · take<br/>intake, split, launch, collect"]
-        workerA["Worker session · job<br/>repo A"]
-        workerB["Worker session · job<br/>repo B"]
+    subgraph prose["Prose: skills · trimmed over time"]
+        lead["Lead · take"]
+        workers[["Worker · job<br/>one per repo"]]
     end
-    subgraph structure["Structure: stays"]
-        record[("job record<br/>only what a command was run to confirm")]
-        hook{{"Hooks<br/>check the record and CI"}}
+    subgraph structure["Structure · stays"]
+        record[("job record")]
+        hook{{"Hooks"}}
     end
-    merged([Merged into the base branch])
-    person -->|hands off work| lead
-    lead -->|launches one per repo| workerA & workerB
-    workerA & workerB -.->|reports| lead
-    workerA & workerB -->|job.py at every step| record
-    record -->|read right before merge| hook
-    hook -->|if it passes| merged
+    merged([Merged into base])
+    person -->|hands off| lead
+    lead -->|launches| workers
+    workers -.->|reports| lead
+    workers -->|job.py at every step| record
+    record -->|before merge| hook
+    hook -->|passes| merged
 ```
 
 The upper group is prose in skills, so it shrinks as models improve. The lower group is the `job.py` record and the hooks, so it stays. The hooks block the merge when the record is incomplete, CI failed, or a question is still unanswered.
