@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fade 의 리뷰어와 테스터가 끝나며 낸 보고 글을 job 의 git 폴더에 그대로 남긴다.
+"""fade 의 리뷰어와 테스터가 끝나며 낸 보고 글을 job 의 git 폴더에 남긴다. 토큰으로 보이는 꼴만 가리고 나머지는 그대로다.
 
 남기는 것은 fade:reviewer, fade:bug-reviewer, fade:tester 의 마지막 보고다. 뒤의 에이전트가 리뷰어와 테스터가
 실제로 한 말을 읽게 하려는 것이다. 보고는 두 길로 온다. 에이전트가 SubagentHandback 으로 넘긴 글(tool_input.message),
@@ -55,7 +55,7 @@ def main():
     os.makedirs(folder, exist_ok=True)
     name = "%02d-%s-%s.md" % (len(saved) + 1, agent.split(":", 1)[1], agent_id)
     with open(os.path.join(folder, name), "w", encoding="utf-8", newline="") as f:
-        f.write(text)
+        f.write(job.redact(text))
 
 
 if __name__ == "__main__":

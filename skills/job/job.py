@@ -14,6 +14,9 @@
 FADE_MISTAKES 를 정하지 않았으면 기본 실수 기록에도 쓰지 않는다.
 ask --stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 줄씩 붙는다. 레포가 OS 임시 폴더 아래나 다른 레포의 .git 안에
 있으면(테스트, 써 보기) FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 이 작업에서 붙인 줄의 빈 pr 칸을 채운다.
+돌린 명령의 출력(red, green, log), 로그 파일, show 가 내는 글, 실수 기록에 남기는 글에서는 토큰으로 보이는 꼴(eyJ 로 시작하는
+JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 파일에 적어 넣는 글(명령, 완료 기준, 써 본 것, 질문)과
+fade-try/ 의 파일은 고치지 않고, show 로 내보낼 때만 가린다. 이 두 꼴이 아닌 값(다른 이름의 헤더, --token 뒤의 값)은 가리지 못한다.
 
   job.py start   <제목> [--pr-only]       작업을 시작한다. PR 까지만이면 --pr-only
                                          origin/<base>..HEAD 에 이 작업이 아닌 PR 의 커밋이 있으면(다른 작업 브랜치 위에 땄다)
@@ -284,7 +287,7 @@ def run(cwd, command):
     r = subprocess.run(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if held:
         hold(cwd)
-    return r.returncode, r.stdout
+    return r.returncode, redact(r.stdout)  # 기록 파일, 로그 파일, 세션에 찍는 출력 끝이 모두 여기서 받은 글이다
 
 
 def unquoted_pipe(command):
@@ -617,6 +620,17 @@ def mask(text):
     return re.sub(re.escape(dashed) + r"(?![A-Za-z0-9])", "-~", text)
 
 
+# 토큰으로 보는 꼴 둘: Bearer 뒤에 같은 줄로 붙은 16자 이상의 값, 그리고 eyJ 로 시작하는 JWT(점으로 이은 세 조각까지).
+# Bearer 는 문장(Bearer token is missing)을 치지 않게 길이를 보고, JWT 는 낱말 가운데의 eyJ 를 치지 않게 앞 글자를 본다
+TOKEN = re.compile(r"(\b(?i:bearer)[ \t]+)[A-Za-z0-9._~+/=-]{16,}|(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]*){0,2}")
+HIDDEN = "[토큰 가림]"  # 꺾쇠로 싼 표시는 GitHub 댓글의 코드 블록 밖에서 태그로 읽혀 사라진다
+
+
+def redact(text):
+    """fade 가 파일에 쓰거나 내보내는 글에서 토큰을 가린다. 훅(agent_report)도 이 함수로 가린다."""
+    return TOKEN.sub(lambda m: (m.group(1) or "") + HIDDEN, text)
+
+
 def main_checkout(cwd):
     """워크트리는 작업이 끝나면 사라지니, 실수 기록에는 메인 체크아웃 경로를 레포로 남긴다.
     서브모듈의 git 폴더(<바깥>/.git/modules/<이름>)는 core.worktree 가 서브모듈의 작업 폴더를 가리킨다(git 폴더 기준
@@ -656,7 +670,7 @@ def add_mistake(cwd, state, source, what):
     if skips_default(cwd):
         return None
     row = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "repo": repo, "branch": branch(cwd),
-           "pr": state.get("pr") or "", "source": source, "what": what, "handled": ""}
+           "pr": state.get("pr") or "", "source": source, "what": redact(what), "handled": ""}
     path = mistakes_path()
     with mistakes_lock(path), open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -970,7 +984,7 @@ def show(state, cwd, full=False):
         lines.append("- 검사 제안: %d개 — %s" % (state["proposed"]["count"], state["proposed"]["note"]))
     if state["merged"]:
         lines.append("- 병합: " + state["merged"]["commit"] + (" · " + state["merged"]["ci"] if state["merged"]["ci"] else ""))
-    return mask("\n".join(lines))
+    return redact(mask("\n".join(lines)))  # 기록에 적힌 명령 글과 fade-try/ 의 로그는 여기서 처음 가려진다
 
 
 # hooks: 워커를 띄우기 전에 그 작업이 대상 레포의 확인 요구(PreToolUse 훅의 ask·deny, permissions.ask·deny)에 걸리는가.
@@ -1524,7 +1538,7 @@ def main(argv):
         os.makedirs(logs, exist_ok=True)
         path = os.path.join(logs, "%02d.log" % (len([f for f in os.listdir(logs) if f.endswith(".log")]) + 1))
         with open(path, "w", encoding="utf-8") as f:
-            f.write("$ %s\n%s\n(종료 코드 %d)\n" % (args[1], out.rstrip("\n"), code))
+            f.write("$ %s\n%s\n(종료 코드 %d)\n" % (redact(args[1]), out.rstrip("\n"), code))
         record = {"criterion": args[0], "files": [path], "cmd": args[1], "code": code, "paths": paths, **where(cwd)}
         put(state["evidence"], record, ("criterion", "cmd"))
         said = "증거를 기록했다: 「%s」 ← %s → 종료 코드 %d (%s, 로그 %s)" % (brief(args[0]), name_of(record), code,
