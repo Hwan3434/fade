@@ -63,6 +63,18 @@ class StashGateTest(unittest.TestCase):
         self.assertEqual(job(self.wt, "merged", "abc1234", "CI 통과").returncode, 0)
         self.assertIsNone(self.gate("git stash", self.wt))
 
+    def test_PR_까지만인_작업은_PR_을_올릴_때까지만_막는다(self):
+        wt = os.path.join(self.main, ".claude", "worktrees", "y")
+        subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/y", wt], cwd=self.main, check=True)
+        self.assertEqual(job(wt, "start", "작업", "--pr-only").returncode, 0)
+        self.assertEqual(self.gate("git stash", wt)["permissionDecision"], "deny")
+        self.assertEqual(job(wt, "pr", "https://github.com/o/r/pull/7").returncode, 0)
+        self.assertIsNone(self.gate("git stash", wt))
+
+    def test_병합까지인_작업은_PR_을_올린_뒤에도_막는다(self):
+        self.assertEqual(job(self.wt, "pr", "https://github.com/o/r/pull/7").returncode, 0)
+        self.assertEqual(self.gate("git stash", self.wt)["permissionDecision"], "deny")
+
     def test_stash_라는_글자만_든_명령은_막지_않는다(self):
         for command in ("echo git stash", "git commit -m 'stash 대신 커밋'", "grep -rn stash .", "git log --grep=stash",
                         "git checkout stash"):
