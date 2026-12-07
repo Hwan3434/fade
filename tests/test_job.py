@@ -312,7 +312,7 @@ class JobTest(unittest.TestCase):
             r = job(self.cwd, "start", "--base=main", *args)
             self.assertNotEqual(r.returncode, 0, args)
             self.assertIn("모르는 옵션: --unatended", r.stderr)
-            self.assertIn("job.py start <제목> [--pr-only]", r.stderr)
+            self.assertIn("job.py start <제목> --base=<브랜치> [--pr-only]", r.stderr)
             self.assertIn("작업 기록이 없다", job(self.cwd, "show").stderr)  # 시작되지 않았다
 
     def test_start_는_대문자나_밑줄이_든_모르는_옵션도_제목으로_삼지_않는다(self):
@@ -345,7 +345,7 @@ class JobTest(unittest.TestCase):
         for args in ((), ("--pr-only",), ("제목", "하나 더"), ("",)):
             r = job(self.cwd, "start", "--base=main", *args)
             self.assertNotEqual(r.returncode, 0, args)
-            self.assertIn("job.py start <제목> [--pr-only]", r.stderr)
+            self.assertIn("job.py start <제목> --base=<브랜치> [--pr-only]", r.stderr)
             self.assertIn("작업 기록이 없다", job(self.cwd, "show").stderr)
 
     def test_show_와_review_도_모르는_옵션을_받지_않는다(self):
