@@ -14,14 +14,13 @@ class OutsideWorktreeTest(unittest.TestCase):
         self.repo = git_repo()
         self.addCleanup(self.repo.cleanup)
         self.main = os.path.realpath(self.repo.name)
-        subprocess.run(["git", "checkout", "-q", "-b", "main"], cwd=self.main, check=True)
         commit_file(self.main, "a.txt", "a\n", "처음")
         self.other = tempfile.TemporaryDirectory()  # 레포 밖, 환경이 워크트리를 두는 다른 폴더
         self.addCleanup(self.other.cleanup)
         self.wt = os.path.join(os.path.realpath(self.other.name), "workspaces", "repo", "x")
         subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/x", self.wt], cwd=self.main, check=True)
         self.addCleanup(subprocess.run, ["git", "worktree", "remove", "--force", self.wt], cwd=self.main)
-        job(self.wt, "start", "작업")
+        job(self.wt, "start", "--base=main", "작업")
         self.bin = tempfile.TemporaryDirectory()
         self.addCleanup(self.bin.cleanup)
 

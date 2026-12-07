@@ -13,13 +13,12 @@ class StashGateTest(unittest.TestCase):
         self.repo = git_repo()
         self.addCleanup(self.repo.cleanup)
         self.main = os.path.realpath(self.repo.name)
-        subprocess.run(["git", "checkout", "-q", "-b", "main"], cwd=self.main, check=True)
         commit_file(self.main, "a.txt", "a\n", "처음")
         self.wt = os.path.join(self.main, ".claude", "worktrees", "x")
         subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/x", self.wt], cwd=self.main, check=True)
         self.sub = os.path.join(self.wt, "src")
         os.makedirs(self.sub)
-        self.assertEqual(job(self.wt, "start", "작업").returncode, 0)
+        self.assertEqual(job(self.wt, "start", "--base=main", "작업").returncode, 0)
 
     def gate(self, command, cwd, tool="Bash", crash=False):
         payload = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": cwd, "tool_input": {"command": command}}
@@ -66,7 +65,7 @@ class StashGateTest(unittest.TestCase):
     def test_PR_까지만인_작업은_PR_을_올릴_때까지만_막는다(self):
         wt = os.path.join(self.main, ".claude", "worktrees", "y")
         subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/y", wt], cwd=self.main, check=True)
-        self.assertEqual(job(wt, "start", "작업", "--pr-only").returncode, 0)
+        self.assertEqual(job(wt, "start", "--base=main", "작업", "--pr-only").returncode, 0)
         self.assertEqual(self.gate("git stash", wt)["permissionDecision"], "deny")
         self.assertEqual(job(wt, "pr", "https://github.com/o/r/pull/7").returncode, 0)
         self.assertIsNone(self.gate("git stash", wt))

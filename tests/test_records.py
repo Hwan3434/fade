@@ -36,7 +36,7 @@ class Base(unittest.TestCase):
         cls.addClassCleanup(origin.cleanup)
         cls.origin = origin.name
         commit_and_switch(cls.origin, "feat/x")
-        must(job(cls.origin, "start", "작업"))
+        must(job(cls.origin, "start", "--base=main", "작업"))
 
     def setUp(self):
         self.repo = copied(self.origin)
@@ -232,9 +232,9 @@ class TempRepoTest(Base):
             self.skipTest("/tmp 가 없다")
         d = tempfile.TemporaryDirectory(dir="/tmp")  # macOS 에서 /tmp 는 /private/tmp 를 가리키는 링크다
         self.addCleanup(d.cleanup)
-        subprocess.run(["git", "init", "-q", d.name], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", d.name], check=True)
         commit_and_switch(d.name, "feat/x")
-        job(d.name, "start", "작업")
+        job(d.name, "start", "--base=main", "작업")
         self.assertEqual(job(d.name, "slip", "user", "지적", env=self.no_log_env()).returncode, 0)
         self.assertFalse(os.path.exists(self.default_log()))
 
@@ -260,12 +260,12 @@ class TempRepoTest(Base):
         # 임시 폴더도 다른 레포의 .git 안도 아닌 자리는 이 체크아웃의 작업 폴더뿐이다. 그 자리여야 표시만으로 걸러진다
         outside = tempfile.TemporaryDirectory(dir=ROOT, prefix=".fade-test-")
         self.addCleanup(outside.cleanup)
-        subprocess.run(["git", "init", "-q", outside.name], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", outside.name], check=True)
         commit_and_switch(outside.name, "feat/x")
         if job_py.throwaway(outside.name):
             self.skipTest("이 체크아웃이 임시 폴더나 .git 안에 있어 표시 없이도 걸러진다")
         env = dict(self.no_log_env(), FADE_TRY_REPO=outside.name)
-        job(outside.name, "start", "작업", env=env)
+        job(outside.name, "start", "--base=main", "작업", env=env)
         r = job(outside.name, "slip", "user", "써 보기의 지적", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(os.path.exists(self.default_log()))
@@ -279,9 +279,9 @@ class TempRepoTest(Base):
                                 capture_output=True, text=True).stdout.strip()
         inside = tempfile.TemporaryDirectory(dir=common)
         self.addCleanup(inside.cleanup)
-        subprocess.run(["git", "init", "-q", inside.name], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", inside.name], check=True)
         commit_and_switch(inside.name, "feat/x")
-        job(inside.name, "start", "작업")
+        job(inside.name, "start", "--base=main", "작업")
         return inside.name
 
     def test_다른_레포의_git_폴더_안_레포는_기본_실수_기록에_쓰지_않는다(self):
@@ -572,7 +572,7 @@ class PrFillTest(Base):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--allow-empty", "-m", "x"],
                        cwd=other.name, check=True)
         subprocess.run(["git", "switch", "-q", "-C", "main"], cwd=other.name, check=True)
-        job(other.name, "start", "작업", env=env)
+        job(other.name, "start", "--base=main", "작업", env=env)
         job(other.name, "slip", "ci", "main 에서 찍힌 다른 줄", env=env)
         subprocess.run(["git", "switch", "-q", "-c", "feat/z"], cwd=other.name, check=True)
         job(other.name, "slip", "ci", "이 작업", env=env)

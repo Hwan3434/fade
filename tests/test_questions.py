@@ -13,7 +13,7 @@ class QuestionTest(unittest.TestCase):
         self.addCleanup(self.repo.cleanup)
         self.cwd = self.repo.name
         commit_and_switch(self.cwd, "feat/x")
-        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        self.assertEqual(job(self.cwd, "start", "--base=main", "작업").returncode, 0)
 
     def show(self, *extra):
         r = job(self.cwd, "show", *extra)

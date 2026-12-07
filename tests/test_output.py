@@ -36,7 +36,7 @@ class RecordOutputTest(unittest.TestCase):
         return r.stdout
 
     def test_기록_명령은_무엇을_기록했는지_두_줄_이하로만_찍는다(self):
-        self.assertIn("job 의 출력을 줄인다", self.short("start", "job 의 출력을 줄인다"))
+        self.assertIn("job 의 출력을 줄인다", self.short("start", "--base=main", "job 의 출력을 줄인다"))
         self.short("scope", "pr")
         self.short("scope", "merge")
         self.assertIn("test -f done.txt", self.short("red", "test -f done.txt"))
@@ -58,18 +58,18 @@ class RecordOutputTest(unittest.TestCase):
         self.assertIn("abc1234", self.short("merged", "abc1234", "base CI 통과"))
 
     def test_start_는_범위를_한_줄에_알린다(self):
-        out = self.short("start", "제목", "--pr-only")
+        out = self.short("start", "--base=main", "제목", "--pr-only")
         self.assertIn("PR 까지", out)
 
     def test_log_는_성공하면_명령_출력을_찍지_않고_종료_코드와_로그_경로만_알린다(self):
-        self.short("start", "작업")
+        self.short("start", "--base=main", "작업")
         out = self.short("log", "기준", "for i in $(seq 1 60); do echo 줄=$i; done")
         self.assertNotIn("줄=60", out)  # 명령 글이 아니라 출력에만 나오는 글자
         self.assertIn("종료 코드 0", out)
         self.assertIn("01.log", out)
 
     def test_log_는_명령이_실패하면_원인을_알_만큼_출력_끝을_찍는다(self):
-        self.short("start", "작업")
+        self.short("start", "--base=main", "작업")
         r = job(self.cwd, "log", "기준", "seq 1 100; echo 원인=$((40+2)); exit 3")
         self.assertEqual(r.returncode, 0, r.stderr)  # 실패한 명령도 증거로 기록한다
         self.assertIn("종료 코드 3", r.stdout)
@@ -79,17 +79,17 @@ class RecordOutputTest(unittest.TestCase):
             self.assertNotIn(word, r.stdout)
 
     def test_log_가_실패했는데_출력이_없으면_그렇다고_알린다(self):
-        self.short("start", "작업")
+        self.short("start", "--base=main", "작업")
         self.assertIn("아무것도 찍지 않았다", self.short("log", "기준", "exit 2"))
 
     def test_log_가_실패하면_stderr_뒤에_찍힌_stdout_의_원인도_보인다(self):
-        self.short("start", "작업")
+        self.short("start", "--base=main", "작업")
         r = job(self.cwd, "log", "기준", "for i in $(seq 1 50); do echo 경고$i >&2; done; echo 원인=끝줄; exit 1")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-1], "원인=끝줄")  # 터미널에 찍힌 순서 그대로 끝을 보인다
 
     def test_답_없는_질문이_있으면_기록_명령_뒤에_그_사실을_한_줄_남긴다(self):
-        self.short("start", "작업")
+        self.short("start", "--base=main", "작업")
         r = job(self.cwd, "ask", "A 와 B 중 무엇으로 할까")
         self.assertEqual(r.returncode, 0, r.stderr)
         job(self.cwd, "ask", "배포도 할까")
@@ -114,7 +114,7 @@ class ShowCheckTest(unittest.TestCase):
 
     def test_show_는_빠진_것을_찍지_않고_check_만_찍는다(self):
         commit_and_switch(self.cwd, "feat/x")
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         show = job(self.cwd, "show").stdout + job(self.cwd, "show", "--full").stdout
         self.assertNotIn("병합 전에 빠진 것", show)
         self.assertNotIn("증거: 완료 기준에 붙인 로그나 스크린샷이 없다", show)
@@ -125,7 +125,7 @@ class ShowCheckTest(unittest.TestCase):
     def test_show_save_는_전문을_워크트리가_지워져도_남는_파일에_쓰고_절대_경로를_찍는다(self):
         wt = os.path.join(self.cwd, "wt")
         subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/x", wt], cwd=self.cwd, check=True)
-        job(wt, "start", "작업")
+        job(wt, "start", "--base=main", "작업")
         job(wt, "log", "기준", "echo 실제=3")
         full = job(wt, "show", "--full").stdout
         r = job(wt, "show", "--save")
@@ -160,7 +160,7 @@ class BinTest(unittest.TestCase):
         repo = git_repo()
         self.addCleanup(repo.cleanup)
         commit_and_switch(repo.name, "feat/x")
-        r = self.run_bin(repo.name, "job.py", "start", "경로 없이 시작")
+        r = self.run_bin(repo.name, "job.py", "start", "--base=main", "경로 없이 시작")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("- 작업: 경로 없이 시작", job(repo.name, "show").stdout)
         r = self.run_bin(repo.name, "job.py", "show", "--bogus")

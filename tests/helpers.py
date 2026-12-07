@@ -25,6 +25,18 @@ READMES = ("README.md", "README.en.md")
 _MISTAKES_DIR = tempfile.TemporaryDirectory()
 os.environ["FADE_MISTAKES"] = os.path.join(_MISTAKES_DIR.name, "mistakes.jsonl")
 
+# git init 의 첫 브랜치 이름은 사용자 설정(init.defaultBranch)마다 다르다. CI 러너처럼 설정이 없을 때의 git 기본값(master)으로
+# 모든 하위 프로세스를 맞춰, main 을 쓰는 테스트가 개발자의 전역 설정에 기대어 통과하지 않게 한다.
+os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="master")
+
+# job.py pr 과 병합 훅은 gh 로 GitHub 에 묻는다. fake_gh 를 두지 않은 테스트가 진짜 GitHub 과 네트워크, gh 로그인에 기대지
+# 않게, 늘 실패하는 gh 를 PATH 맨 앞에 둔다. fake_gh 를 쓰는 테스트는 그 폴더를 다시 앞에 둔다.
+_NO_GH = tempfile.TemporaryDirectory()
+with open(os.path.join(_NO_GH.name, "gh"), "w", encoding="utf-8") as _f:
+    _f.write("#!/bin/sh\necho '테스트의 기본 gh: 진짜 GitHub 에 묻지 않는다' >&2\nexit 1\n")
+os.chmod(os.path.join(_NO_GH.name, "gh"), 0o755)
+os.environ["PATH"] = _NO_GH.name + os.pathsep + os.environ["PATH"]
+
 
 def mistakes(path=None):
     """실수 기록의 줄들. 파일이 없으면 빈 목록."""
@@ -36,8 +48,11 @@ def mistakes(path=None):
 
 
 def git_repo():
+    """main 에 빈 커밋 하나가 있는 레포. job.py start 는 --base 의 브랜치가 있어야 시작하니 테스트의 base 인 main 을 둔다."""
     d = tempfile.TemporaryDirectory()
-    subprocess.run(["git", "init", "-q", d.name], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", d.name], check=True)
+    subprocess.run(["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid",
+                    "commit", "-q", "--allow-empty", "-m", "처음"], cwd=d.name, check=True)
     return d
 
 
@@ -89,13 +104,14 @@ def hook(path, payload, env=None, crash=False):
     return r
 
 
-def fake_gh(dirpath, exit_code=0, output="", error="", head=None, head_exit=0, api=None, branch=None):
+def fake_gh(dirpath, exit_code=0, output="", error="", head=None, head_exit=0, api=None, branch=None, base=None):
     """PATH 앞에 둘 가짜 gh. 아래 꼴의 명령에만 답하고, 그 밖의 것은 stderr 에 `가짜 gh: 모르는 명령` 을 내고
     종료 코드 64 로 끝난다. 받은 인자는 dirpath 의 calls.txt 에 한 줄씩 남긴다.
 
     `gh pr checks [PR] [--repo 저장소]` 는 exit_code, output, error 로 답한다.
     `gh pr view [PR] [--repo 저장소] --json <칸> -q .<칸>` 은 칸이 headRefOid 면 head 를 내고 head_exit 로 끝나며,
     headRefName 이면 branch 를 낸다. 그 값이 None 이면 PR 을 못 찾은 오류로 끝난다.
+    baseRefName 은 base 가 있을 때만 그 값을 내고, None 이면 모르는 명령으로 끝난다.
     `gh api <경로>` 는 api 가 있을 때만 받는다. api 는 경로(셸 case 패턴)에서 (종료 코드, stdout, stderr) 로 가는 dict 이고
     앞에 적은 것이 먼저 맞는다.
     """
@@ -122,12 +138,13 @@ if [ "$1" = pr ] && [ $# -ge 2 ]; then
     "checks ") printf '%%s' %(output)s; printf '%%s' %(error)s >&2; exit %(exit_code)d;;
     "view --json headRefOid -q .headRefOid") %(oid)s;;
     "view --json headRefName -q .headRefName") %(name)s;;
-  esac
+%(base)s  esac
 fi
 printf '가짜 gh: 모르는 명령: %%s\\n' "$all" >&2
 exit 64
 """ % {"calls": shlex.quote(os.path.join(dirpath, "calls.txt")), "cases": cases, "output": shlex.quote(output),
-       "error": shlex.quote(error), "exit_code": exit_code, "oid": view(head, head_exit), "name": view(branch, 0)}
+       "error": shlex.quote(error), "exit_code": exit_code, "oid": view(head, head_exit), "name": view(branch, 0),
+       "base": "" if base is None else '    "view --json baseRefName -q .baseRefName") %s;;\n' % view(base, 0)}
     path = os.path.join(dirpath, "gh")
     with open(path, "w", encoding="utf-8") as f:
         f.write(script)

@@ -20,7 +20,7 @@ class ProposedTest(unittest.TestCase):
         self.addCleanup(self.repo.cleanup)
         self.cwd = self.repo.name
         commit_and_switch(self.cwd, "feat/x")
-        must(job(self.cwd, "start", "작업"))
+        must(job(self.cwd, "start", "--base=main", "작업"))
 
     def check(self):
         return job(self.cwd, "check").stdout
@@ -193,7 +193,7 @@ class ProposedGateTest(unittest.TestCase):
         self.t = Transcript(self.logs.name)
         self.t.call(HARDENER)  # 작업을 시작하기 전의 호출은 이 작업의 것이 아니다
         time.sleep(0.01)
-        must(job(self.cwd, "start", "작업"))
+        must(job(self.cwd, "start", "--base=main", "작업"))
         time.sleep(0.01)
 
     def raw(self, command='job.py proposed 0 "없음"', transcript=True):
