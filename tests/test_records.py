@@ -22,10 +22,8 @@ def git_dir(cwd):
 
 
 def try_file(cwd, name="out.txt"):
-    """tester 가 남기는 자리(git 폴더 안 fade-try/)의 파일."""
-    folder = os.path.join(git_dir(cwd), "fade-try")
-    os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, name)
+    """tester 가 남기는 자리(`job.py folder try`)의 파일."""
+    path = os.path.join(job(cwd, "folder", "try").stdout.strip(), name)
     open(path, "w").close()
     return path
 
@@ -102,6 +100,10 @@ class RedactTest(Base):
         with open(os.path.join(git_dir(self.cwd), *parts), encoding="utf-8") as f:
             return f.read()
 
+    def log(self):
+        with open(os.path.join(job(self.cwd, "folder").stdout.strip(), "logs", "01.log"), encoding="utf-8") as f:
+            return f.read()
+
     def test_토큰_꼴만_가리고_비슷한_글은_그대로_둔다(self):
         same = ("Bearer token is missing", "bearer authentication", "Bearer $TOKEN", "Bearer <token>", "Bearer 뒤의 값",
                 "monkeyJumpingAroundHere", "eyJabc", "eyJ 로 시작하는 꼴",
@@ -124,7 +126,7 @@ class RedactTest(Base):
         r = job(self.cwd, "log", "기준", "printf 'token=eyJ%s\\nAuthorization: Bearer abcDEF%s\\n일반 문장: Bearer token is "
                 "missing\\n' " + JWT_REST + " 0123456789ghij; exit 3")
         self.assertEqual(r.returncode, 0, r.stderr)
-        log = self.read("fade-job-logs", "01.log")
+        log = self.log()
         for text in (log, r.stdout):  # 실패한 log 는 출력의 끝을 세션에도 찍는다
             self.assertIn("token=%s\nAuthorization: Bearer %s\n일반 문장: Bearer token is missing" % (HIDDEN, HIDDEN), text)
             self.assertNotIn(JWT, text)
@@ -145,7 +147,7 @@ class RedactTest(Base):
 
     def test_명령에_적은_토큰은_로그_파일과_내보내는_기록에서_가린다(self):
         self.assertEqual(job(self.cwd, "log", "기준", "echo Authorization: Bearer %s >/dev/null" % OPAQUE).returncode, 0)
-        log = self.read("fade-job-logs", "01.log")
+        log = self.log()
         self.assertIn("$ echo Authorization: Bearer %s >/dev/null" % HIDDEN, log)
         self.assertNotIn(OPAQUE, log)
         for options in ((), ("--full",)):
@@ -677,9 +679,9 @@ class TempFileTest(Base):
         for args in (("tried", "써 봄", path), ("evidence", "기준", path)):
             r = job(self.cwd, *args)
             self.assertNotEqual(r.returncode, 0, args)
-            self.assertIn("fade-try", r.stderr)
+            self.assertIn(job(self.cwd, "folder", "try").stdout.strip(), r.stderr)
 
-    def test_git_폴더_안_fade_try_의_파일은_받는다(self):
+    def test_써_보기_폴더의_파일은_받는다(self):
         self.assertEqual(job(self.cwd, "tried", "써 봄", try_file(self.cwd)).returncode, 0)
         self.assertEqual(job(self.cwd, "evidence", "기준", try_file(self.cwd, "b.txt")).returncode, 0)
 

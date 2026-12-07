@@ -11,7 +11,7 @@ model: opus
 
 ## 읽는 것
 
-- 부르는 쪽이 준 작업: 워크트리 경로, PR 주소, 기록 파일(`job.py show --save` 가 쓴 기록 전문)의 경로, 리뷰어와 테스터의 보고 폴더(`fade-agent-reports`. 없을 수 있다).
+- 부르는 쪽이 준 작업: 워크트리 경로, PR 주소, 기록 파일(`job.py show --save` 가 쓴 기록 전문)의 경로, 리뷰어와 테스터의 보고 폴더(`job.py folder reports` 가 찍는 경로. 비어 있을 수 있다).
 - 보고 폴더의 파일은 리뷰어와 테스터가 낸 보고 글 그대로다. 이름은 `<순번>-<에이전트>-<id>.md` 이고, 순번은 보고가 도착한 차례다.
 - 그 PR 의 리뷰 댓글(`gh pr view <PR> --comments`, `gh api repos/<owner>/<repo>/pulls/<번호>/comments`)과 CI 실패 로그(`gh pr checks <PR>` 에서 실패한 run 의 `gh run view <run> --log-failed`).
 - 그 레포의 열린 검사 제안 이슈: `gh issue list --repo <owner>/<repo> --state open --search '"검사 제안" in:title' --json number,title,body,url --limit 200`(`<owner>/<repo>` 는 PR 주소의 것). 제안과 판단 보류 하나가 이슈 하나다.
