@@ -183,10 +183,32 @@ class JobFolderTest(unittest.TestCase):
         self.assertEqual(self.folder(self.main), before)
         for path in self.recorded(self.main):
             self.assertTrue(inside(path, before), path)
+        reports = self.folder(self.main, "reports")
+        self.assertTrue(inside(reports, before), reports)
+        self.assertEqual(len(os.listdir(reports)), 1)
         r = job(self.main, "show", "--save")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(inside(r.stdout.strip().split(": ", 1)[1], before))
-        self.assertEqual(job(self.main, "check").returncode, 1)  # 빠진 것은 있지만 죽지 않는다
+        r = job(self.main, "check")  # 빠진 것은 있지만 죽지 않는다. 죽어도 종료 코드는 1 이라 출력으로 가른다
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertTrue(r.stdout.startswith("- "), r.stdout)
+
+    def test_원본_경로가_없는_옛_증거도_같은_파일로_다시_붙이면_바뀐다(self):
+        git(self.main, "switch", "-q", "-c", "feat/x")
+        must(job(self.main, "start", "작업"))
+        shot = os.path.join(self.main, "shot.png")
+        open(shot, "w").close()
+        path = os.path.join(self.main, ".git", "fade-job.json")
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+        state["evidence"] = [{"criterion": "기준", "files": [shot], "paths": [], "head": "0" * 40, "dirty": False}]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        must(job(self.main, "evidence", "기준", shot))
+        [record] = self.state(self.main)["evidence"]
+        self.assertTrue(inside(record["files"][0], self.folder(self.main)), record)
+        self.assertEqual(record["sources"], [os.path.realpath(shot)])
 
     def test_작업_기록이_없어도_폴더를_찍는다(self):
         work = self.folder(self.main)

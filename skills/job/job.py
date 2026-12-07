@@ -202,7 +202,10 @@ def upgraded(state):
     state.setdefault("questions", [])
     state.setdefault("proposed", None)
     # 작업 id 가 없는 옛 기록은 시작 시각으로만 정한다. save 가 바꾸는 칸(branch)에 기대면 도중에 폴더가 바뀐다
-    state.setdefault("id", job_id(state.get("started") or 0))
+    state.setdefault("id", job_id(state["started"]))
+    for e in state.get("evidence", []):  # 원본 경로(sources)가 없는 옛 증거는 적힌 파일이 원본이다. 다시 붙이면 바뀌게 한다
+        if "cmd" not in e:
+            e.setdefault("sources", [os.path.realpath(f) for f in e["files"]])
     if state.get("stopped"):
         ask_question(state, state["stopped"], stop=True)
     state.pop("stopped", None)
@@ -585,7 +588,10 @@ def brief(text):
 
 def name_of(record):
     """낡은 증거나 써 보기를 가리킬 짧은 이름."""
-    return "`%s`" % brief(record.get("what") or record.get("cmd") or ", ".join(os.path.basename(f) for f in record["files"]))
+    if record.get("what") or record.get("cmd"):
+        return "`%s`" % brief(record.get("what") or record["cmd"])
+    # 복사본 이름의 해시 대신 원본 이름을 보인다
+    return "`%s`" % brief(", ".join(os.path.basename(f) for f in record.get("sources") or record["files"]))
 
 
 def put(records, new, same):
@@ -1428,9 +1434,11 @@ def need_files(cwd, state, paths):
             kept.append(real)
             continue
         with open(real, "rb") as f:
-            digest = hashlib.sha1(f.read()).hexdigest()[:12]
-        copy = os.path.join(work_folder(cwd, state, "evidence"), "%s-%s" % (digest, os.path.basename(real)))
-        shutil.copyfile(real, copy)
+            data = f.read()  # 한 번 읽은 내용으로 이름을 정하고 그대로 쓴다. 사이에 원본이 바뀌어도 이름과 내용이 맞는다
+        copy = os.path.join(work_folder(cwd, state, "evidence"),
+                            "%s-%s" % (hashlib.sha1(data).hexdigest()[:12], os.path.basename(real)))
+        with open(copy, "wb") as f:
+            f.write(data)
         kept.append(copy)
     return kept, sources
 
