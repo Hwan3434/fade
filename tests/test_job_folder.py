@@ -56,7 +56,7 @@ class JobFolderTest(unittest.TestCase):
     def test_워크트리를_지워도_증거_로그_보고_저장한_기록이_남는다(self):
         wt = os.path.join(self.main, "wt")
         git(self.main, "worktree", "add", "-q", "-b", "feat/x", wt)
-        must(job(wt, "start", "작업"))
+        must(job(wt, "start", "--base=main", "작업"))
         shot = os.path.join(self.folder(wt, "try"), "shot.png")  # tester 가 남기는 자리
         open(shot, "w").close()
         snapshot = os.path.join(wt, "snap.txt")  # 워크트리 안의 파일(테스트 스냅샷 같은 것)
@@ -84,7 +84,7 @@ class JobFolderTest(unittest.TestCase):
 
     def test_브랜치_이름을_바꿔도_같은_폴더를_쓴다(self):
         git(self.main, "switch", "-q", "-c", "feat/x")
-        must(job(self.main, "start", "작업"))
+        must(job(self.main, "start", "--base=main", "작업"))
         before = self.folder(self.main)
         must(job(self.main, "log", "기준 1", "echo 1"))
         git(self.main, "branch", "-m", "feat/y")
@@ -98,7 +98,7 @@ class JobFolderTest(unittest.TestCase):
 
     def test_메인_체크아웃의_job_도_공통_git_폴더의_작업_폴더에_남긴다(self):
         git(self.main, "switch", "-q", "-c", "feat/x")
-        must(job(self.main, "start", "작업"))
+        must(job(self.main, "start", "--base=main", "작업"))
         work = self.folder(self.main)
         self.assertTrue(inside(work, self.jobs), work)
         shot = os.path.join(self.folder(self.main, "try"), "shot.png")
@@ -111,7 +111,7 @@ class JobFolderTest(unittest.TestCase):
 
     def test_같은_파일을_다시_붙이면_앞의_복사본을_바꾸고_이름이_같은_다른_파일은_따로_둔다(self):
         git(self.main, "switch", "-q", "-c", "feat/x")
-        must(job(self.main, "start", "작업"))
+        must(job(self.main, "start", "--base=main", "작업"))
         a, b = os.path.join(self.main, "a", "x.txt"), os.path.join(self.main, "b", "x.txt")
         for path, text in ((a, "a1"), (b, "b1")):
             os.makedirs(os.path.dirname(path))
@@ -134,7 +134,7 @@ class JobFolderTest(unittest.TestCase):
 
     def test_같은_경로의_파일을_다른_기준이나_써_보기에_붙여도_앞_기준의_복사본은_그대로다(self):
         git(self.main, "switch", "-q", "-c", "feat/x")
-        must(job(self.main, "start", "작업"))
+        must(job(self.main, "start", "--base=main", "작업"))
         shot = os.path.join(self.main, "out", "shot.png")
         os.makedirs(os.path.dirname(shot))
         for criterion, text in (("기준 1", "화면 1"), ("기준 2", "화면 2")):
@@ -153,7 +153,7 @@ class JobFolderTest(unittest.TestCase):
 
     def test_레포_밖_임시_폴더의_파일은_받지_않고_옮길_폴더의_절대_경로를_알린다(self):
         git(self.main, "switch", "-q", "-c", "feat/x")
-        must(job(self.main, "start", "작업"))
+        must(job(self.main, "start", "--base=main", "작업"))
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         path = os.path.join(d.name, "shot.png")
@@ -167,7 +167,7 @@ class JobFolderTest(unittest.TestCase):
 
     def test_작업_id_가_없는_옛_기록에서도_명령이_죽지_않고_폴더가_바뀌지_않는다(self):
         git(self.main, "switch", "-q", "-c", "feat/x")
-        must(job(self.main, "start", "작업"))
+        must(job(self.main, "start", "--base=main", "작업"))
         path = os.path.join(self.main, ".git", "fade-job.json")
         with open(path, encoding="utf-8") as f:
             state = json.load(f)
@@ -196,7 +196,7 @@ class JobFolderTest(unittest.TestCase):
 
     def test_원본_경로가_없는_옛_증거도_같은_파일로_다시_붙이면_바뀐다(self):
         git(self.main, "switch", "-q", "-c", "feat/x")
-        must(job(self.main, "start", "작업"))
+        must(job(self.main, "start", "--base=main", "작업"))
         shot = os.path.join(self.main, "shot.png")
         open(shot, "w").close()
         path = os.path.join(self.main, ".git", "fade-job.json")

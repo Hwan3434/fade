@@ -19,7 +19,7 @@ class PermissionGateTest(unittest.TestCase):
         return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
 
     def test_job_에서는_승인_창_대신_거부한다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         out = self.ask()
         self.assertEqual(out["hookEventName"], "PermissionRequest")
         self.assertEqual(out["decision"]["behavior"], "deny")
@@ -30,14 +30,14 @@ class PermissionGateTest(unittest.TestCase):
         self.assertIsNone(self.ask())
 
     def test_다른_브랜치에서는_말하지_않는다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         commit_and_switch(self.cwd, "other")
         before = len(mistakes())
         self.assertIsNone(self.ask())
         self.assertEqual(len(mistakes()), before)
 
     def test_거부하면_실수_기록에_남긴다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         before = len(mistakes())
         self.ask("git push --force origin feat/x")
         rows = mistakes()[before:]
@@ -46,7 +46,7 @@ class PermissionGateTest(unittest.TestCase):
         self.assertIn("git push --force origin feat/x", rows[0]["what"])
 
     def test_실수_기록을_쓸_수_없어도_거부한다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         blocker = os.path.join(self.cwd, "file")
         open(blocker, "w").close()
         out = self.ask(env=dict(os.environ, FADE_MISTAKES=os.path.join(blocker, "mistakes.jsonl")), crash=True)
