@@ -41,7 +41,8 @@ JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 
                                          스크린샷, 로그 같은 증거 파일을 기준에 붙인다. 이 레포 밖의 OS 임시 폴더에 있는
                                          파일은 지워질 수 있어 받지 않는다(tried 도 같다). `job.py folder try` 가 찍는 폴더에 둔다.
                                          작업 폴더 밖의 파일(워크트리 안의 스냅샷 등)은 작업 폴더의 evidence/ 로 복사해 복사본을
-                                         가리킨다. 복사본 이름은 원본 경로마다 하나라, 같은 파일로 다시 붙이면 앞의 복사본을 바꾼다
+                                         가리킨다. 복사본 이름은 내용마다 달라 앞 기준의 복사본을 덮지 않고, 같은 원본 경로로
+                                         다시 붙이면 그 기준의 앞 증거를 바꾼다
   job.py log     <완료 기준> <명령> [--paths <경로>...]
                                          명령을 돌려 출력 전체를 파일로 남기고 증거로 붙인다. 출력은 종료 코드가 0 이 아닐 때만
                                          끝 40줄을 찍는다. 전체는 로그 파일에 있다. log 와 red 는 파이프(|, |&)가 든 명령
@@ -1407,9 +1408,9 @@ def answered_question(state, options):
 
 
 def need_files(cwd, state, paths):
-    """기록할 파일들의 경로. 작업 폴더 밖의 파일은 워크트리와 함께 사라질 수 있어 작업 폴더의 evidence/ 로 복사하고
-    복사본을 돌려준다. 복사본 이름은 원본 경로의 해시와 파일 이름이라, 같은 파일로 다시 붙이면 앞의 복사본을 바꾸고
-    이름이 같은 다른 파일과는 겹치지 않는다."""
+    """(기록할 파일들의 경로, 원본의 실제 경로들). 작업 폴더 밖의 파일은 워크트리와 함께 사라질 수 있어 작업 폴더의
+    evidence/ 로 복사하고 복사본을 돌려준다. 복사본 이름은 내용의 해시와 파일 이름이라, 같은 경로에 새로 찍은 파일을
+    다른 기준에 붙여도 앞 기준의 복사본을 덮지 않는다. 같은 증거인지는 원본 경로로 가른다(evidence 의 put)."""
     if not paths:
         sys.exit("파일이 하나도 없다. 화면이면 스크린샷, 명령이면 출력 파일의 경로를 준다")
     work = os.path.realpath(work_folder(cwd, state))
@@ -1421,17 +1422,17 @@ def need_files(cwd, state, paths):
         # 세션 임시 폴더는 지워질 수 있고 경로에 사용자 이름이 든다. 레포 자신이 임시 폴더에 있으면(테스트) 그 안은 받는다
         if under_temp(real) and not any(real.startswith(m + os.sep) for m in mine):
             sys.exit("레포 밖 임시 폴더의 파일이다(지워질 수 있다): %s\n이 폴더로 옮겨 붙인다: %s" % (p, try_folder(cwd, state)))
-    kept = []
-    for p in paths:
-        real = os.path.realpath(p)
+    kept, sources = [], [os.path.realpath(p) for p in paths]
+    for real in sources:
         if real.startswith(work + os.sep):
             kept.append(real)
             continue
-        copy = os.path.join(work_folder(cwd, state, "evidence"),
-                            "%s-%s" % (hashlib.sha1(real.encode("utf-8")).hexdigest()[:8], os.path.basename(real)))
+        with open(real, "rb") as f:
+            digest = hashlib.sha1(f.read()).hexdigest()[:12]
+        copy = os.path.join(work_folder(cwd, state, "evidence"), "%s-%s" % (digest, os.path.basename(real)))
         shutil.copyfile(real, copy)
         kept.append(copy)
-    return kept
+    return kept, sources
 
 
 NOT_WRITTEN = "임시 폴더나 다른 레포의 .git 안에 있는 레포라 실수 기록에 쓰지 않았다(FADE_MISTAKES 를 정하면 쓴다)"
@@ -1558,8 +1559,10 @@ def main(argv):
         state["no_test"] = args[0]
         said = "테스트 없음을 기록했다: " + brief(args[0])
     elif cmd == "evidence":
-        record = {"criterion": args[0], "files": need_files(cwd, state, args[1:]), "paths": repo_paths(cwd, paths), **where(cwd)}
-        put(state["evidence"], record, ("criterion", "files"))
+        paths = repo_paths(cwd, paths)  # 거부될 명령이 파일부터 복사하지 않게 경로 검사를 먼저 한다
+        files, sources = need_files(cwd, state, args[1:])
+        record = {"criterion": args[0], "files": files, "sources": sources, "paths": paths, **where(cwd)}
+        put(state["evidence"], record, ("criterion", "sources"))
         said = "증거를 기록했다: 「%s」 ← 파일 %d개 (%s)" % (brief(args[0]), len(record["files"]), taken(record))
     elif cmd == "drop":
         if len(args) != ("--tried" not in options):
@@ -1593,8 +1596,9 @@ def main(argv):
                      if out.strip() else "\n종료 코드가 0 이 아니고, 명령이 아무것도 찍지 않았다")
     elif cmd == "tried":
         asked = answered_question(state, options)
-        files = need_files(cwd, state, args[1:]) if args[1:] or not asked else []
-        record = {"what": args[0], "files": files, "paths": repo_paths(cwd, paths), **where(cwd)}
+        paths = repo_paths(cwd, paths)
+        files = need_files(cwd, state, args[1:])[0] if args[1:] or not asked else []
+        record = {"what": args[0], "files": files, "paths": paths, **where(cwd)}
         if asked:
             record["from"] = asked
         put(state["tried"], record, ("what",))
