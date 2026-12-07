@@ -105,7 +105,7 @@ class GateTest(unittest.TestCase):
         commit_file(cls.origin, "a.py", "a = 1\n", "처음")
         commit_and_switch(cls.origin, "feat/x")
         commit_file(cls.origin, "a.py", "a = 2\n", "구현")
-        must(job(cls.origin, "start", "작업"))
+        must(job(cls.origin, "start", "--base=main", "작업"))
         time.sleep(0.01)
         must(job(cls.origin, "review-files", "main"))
 
@@ -640,7 +640,7 @@ class GateTest(unittest.TestCase):
         self.addCleanup(d.cleanup)
         subprocess.run(["git", "init", "-q", d.name], check=True)
         commit_and_switch(d.name, "feat/x")
-        job(d.name, "start", "작업")
+        job(d.name, "start", "--base=main", "작업")
         self.passed_with_note({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": d.name,
                                "transcript_path": self.t.path, "tool_input": {"command": "job.py review 0 \"x\""}},
                               "임시 폴더")
@@ -658,7 +658,7 @@ class DropTest(unittest.TestCase):
         cls.origin = origin.name
         subprocess.run(["git", "init", "-q", cls.origin], check=True)
         commit_and_switch(cls.origin, "feat/x")
-        must(job(cls.origin, "start", "작업"))
+        must(job(cls.origin, "start", "--base=main", "작업"))
         must(job(cls.origin, "review", "2", "막는 지적 둘"))
 
     def setUp(self):
@@ -735,7 +735,7 @@ class TestChangeTest(unittest.TestCase):
         cls.origin = origin.name
         subprocess.run(["git", "init", "-q", cls.origin], check=True)
         commit_and_switch(cls.origin, "feat/x")
-        must(job(cls.origin, "start", "작업"))
+        must(job(cls.origin, "start", "--base=main", "작업"))
         with open(os.path.join(cls.origin, "t.py"), "w", encoding="utf-8") as f:
             f.write("테스트 1\n")
         must(job(cls.origin, "red", "false"))
@@ -809,7 +809,7 @@ class TestChangeTest(unittest.TestCase):
         self.addCleanup(d.cleanup)
         subprocess.run(["git", "init", "-q", d.name], check=True)
         commit_and_switch(d.name, "feat/x")
-        must(job(d.name, "start", "작업"))
+        must(job(d.name, "start", "--base=main", "작업"))
         with open(os.path.join(d.name, "t.py"), "w", encoding="utf-8") as f:
             f.write("테스트 1\n")
         must(job(d.name, "red", "false"))
@@ -850,7 +850,7 @@ class ReviewFilesTest(unittest.TestCase):
         subprocess.run(["git", "init", "-q", "-b", "main", cls.origin], check=True)
         commit_file(cls.origin, "a.py", "a = 1\n", "처음")
         commit_and_switch(cls.origin, "feat/x")
-        must(job(cls.origin, "start", "작업"))
+        must(job(cls.origin, "start", "--base=main", "작업"))
 
     def setUp(self):
         d = copied(self.origin)

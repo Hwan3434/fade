@@ -22,19 +22,6 @@ def git(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
 
 
-def remote(test, cwd, default, branches):
-    """cwd 의 브랜치들(branches)을 담고 기본 브랜치(HEAD)가 default 인 로컬 bare 원격을 만들어 그 경로를 돌려준다.
-    경로가 github.com/o/r.git 으로 끝나야 job.py 가 GitHub 레포로 읽고 gh 에 PR 을 묻는다."""
-    d = tempfile.TemporaryDirectory()
-    test.addCleanup(d.cleanup)
-    path = os.path.join(d.name, "github.com", "o", "r.git")
-    subprocess.run(["git", "init", "-q", "--bare", path], check=True)
-    for b in branches:
-        git(cwd, "push", "-q", path, "refs/remotes/origin/%s:refs/heads/%s" % (b, b))
-    git(path, "symbolic-ref", "HEAD", "refs/heads/" + default)
-    return path
-
-
 def pulls(ref, number, state="open", merged_at=None):
     """`gh api repos/o/r/commits/<sha>/pulls` 의 답(그 커밋이 든 PR 목록). 병합된 PR 은 state 가 closed 이고
     merged_at 에 시각이 있다. GitHub 이 내지 않는 상태로는 만들지 않는다."""
@@ -98,7 +85,7 @@ class Base(unittest.TestCase):
 class StartTest(Base):
     def test_다른_PR_의_커밋이_섞이면_start_가_거부하고_다시_따라고_알린다(self):
         a = self.stack()
-        r = job(self.cwd, "start", "B", env=self.env({a: pulls("feat/a", 1)}))
+        r = job(self.cwd, "start", "--base=main", "B", env=self.env({a: pulls("feat/a", 1)}))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(STACKED, r.stderr)
         self.assertIn(a[:7], r.stderr)
@@ -110,22 +97,22 @@ class StartTest(Base):
     def test_거부된_뒤_안내대로_멈춤_질문을_남기면_멈춘_기록이_남아_병합을_막는다(self):
         a = self.stack()
         env = self.env({a: pulls("feat/a", 1)})
-        job(self.cwd, "start", "B", env=env)
+        job(self.cwd, "start", "--base=main", "B", env=env)
         r = job(self.cwd, "ask", "--stop", "다른 PR 위에 딴 브랜치라 시작하지 못했다", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("멈춤", job(self.cwd, "show", env=env).stdout.split("\n")[0])
         check = job(self.cwd, "check", env=env)
         self.assertEqual(check.returncode, 1)
         self.assertIn("답을 받지 못한 질문 1: 다른 PR 위에 딴 브랜치라", check.stdout)
-        self.assertIn(STACKED, check.stdout)
+        self.assertIn("base: 기록에 없다", check.stdout)  # 시작하지 못한 기록에는 base 가 없다
 
     def test_멈춘_뒤_base_위로_다시_따면_같은_브랜치에서_다시_시작한다(self):
         a = self.stack()
         env = self.env({a: pulls("feat/a", 1)})
-        job(self.cwd, "start", "B", env=env)
+        job(self.cwd, "start", "--base=main", "B", env=env)
         job(self.cwd, "ask", "--stop", "다른 PR 위에 딴 브랜치라 시작하지 못했다", env=env)
         git(self.cwd, "reset", "-q", "--hard", "origin/main")
-        r = job(self.cwd, "start", "B", env=env)
+        r = job(self.cwd, "start", "--base=main", "B", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("멈춤", job(self.cwd, "show", env=env).stdout.split("\n")[0])
 
@@ -136,19 +123,19 @@ class StartTest(Base):
                 for b in ("feat/a", "feat/b"):
                     subprocess.run(["git", "branch", "-q", "-D", b], cwd=self.cwd, capture_output=True)
                 a = self.stack()
-                r = job(self.cwd, "start", "B", env=self.env({a: pulls("feat/a", 1, "closed", merged_at)}))
+                r = job(self.cwd, "start", "--base=main", "B", env=self.env({a: pulls("feat/a", 1, "closed", merged_at)}))
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn(STACKED, r.stderr)
 
     def test_이_작업의_커밋만_있으면_start_가_알림_없이_시작한다(self):
         b = self.own()
-        r = job(self.cwd, "start", "B", env=self.env({b: (0, "[]", "")}))
+        r = job(self.cwd, "start", "--base=main", "B", env=self.env({b: (0, "[]", "")}))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stderr, "")
 
     def test_push_하지_않은_커밋의_422_는_PR_없음이다(self):
         b = self.own()
-        r = job(self.cwd, "start", "B", env=self.env({b: (1, "", "gh: No commit found for SHA: %s (HTTP 422)" % b)}))
+        r = job(self.cwd, "start", "--base=main", "B", env=self.env({b: (1, "", "gh: No commit found for SHA: %s (HTTP 422)" % b)}))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stderr, "")
 
@@ -156,7 +143,7 @@ class StartTest(Base):
 class CheckTest(Base):
     def test_시작한_뒤_다른_PR_의_커밋이_섞이면_check_가_실패한다(self):
         git(self.cwd, "switch", "-q", "-c", "feat/b")
-        job(self.cwd, "start", "B", env=self.env({}))
+        job(self.cwd, "start", "--base=main", "B", env=self.env({}))
         git(self.cwd, "switch", "-q", "-c", "feat/a", "origin/main")
         commit_file(self.cwd, "a.txt", "a\n", "A 작업")
         a = git(self.cwd, "rev-parse", "HEAD")
@@ -172,7 +159,7 @@ class CheckTest(Base):
     def test_이_작업의_커밋만_있으면_check_가_통과한다(self):
         b = self.own()
         env = self.env({b: (0, "[]", "")})
-        job(self.cwd, "start", "B", env=env)
+        job(self.cwd, "start", "--base=main", "B", env=env)
         self.fill(env)
         r = job(self.cwd, "check", env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -181,7 +168,7 @@ class CheckTest(Base):
     def test_이미_열린_이_작업의_PR_은_섞인_것으로_치지_않는다(self):
         b = self.own()
         env = self.env({b: pulls("feat/b", 2)})
-        self.assertEqual(job(self.cwd, "start", "B", env=env).returncode, 0)
+        self.assertEqual(job(self.cwd, "start", "--base=main", "B", env=env).returncode, 0)
         self.fill(env)
         self.assertEqual(job(self.cwd, "check", env=env).returncode, 0)
 
@@ -191,7 +178,7 @@ class CheckTest(Base):
         env = self.env({b: (0, json.dumps([
             {"head": {"ref": "feat/b"}, "base": {"ref": "main"}, "html_url": "https://github.com/o/r/pull/2"},
             {"head": {"ref": "feat/c"}, "base": {"ref": "feat/b"}, "html_url": "https://github.com/o/r/pull/3"}]), "")})
-        self.assertEqual(job(self.cwd, "start", "B", env=env).returncode, 0)
+        self.assertEqual(job(self.cwd, "start", "--base=main", "B", env=env).returncode, 0)
         self.fill(env)
         r = job(self.cwd, "check", env=env)
         self.assertEqual(r.returncode, 0, r.stdout)
@@ -204,7 +191,7 @@ class CheckTest(Base):
         a = git(self.cwd, "rev-parse", "HEAD")
         git(self.cwd, "switch", "-q", "main")
         git(self.cwd, "merge", "-q", "--ff-only", "feat/a")
-        r = job(self.cwd, "start", "B", env=self.env({a: pulls("feat/a", 1)}))
+        r = job(self.cwd, "start", "--base=main", "B", env=self.env({a: pulls("feat/a", 1)}))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(STACKED, r.stderr)
 
@@ -212,13 +199,13 @@ class CheckTest(Base):
         a = self.stack()
         commit_file(self.cwd, "a2.txt", "a\n", "A 작업 2")
         a2 = git(self.cwd, "rev-parse", "HEAD")
-        r = job(self.cwd, "start", "B", env=self.env({a: pulls("feat/a", 1), a2: pulls("feat/a", 1)}))
+        r = job(self.cwd, "start", "--base=main", "B", env=self.env({a: pulls("feat/a", 1), a2: pulls("feat/a", 1)}))
         self.assertEqual(r.stderr.count("https://github.com/o/r/pull/1"), 1, r.stderr)
         self.assertIn("커밋 2개", r.stderr)
 
     def test_head_ref_가_달라도_기록한_PR_주소와_같으면_이_작업의_PR_이다(self):
         b = self.own()
-        job(self.cwd, "start", "B", env=self.env({}))
+        job(self.cwd, "start", "--base=main", "B", env=self.env({}))
         job(self.cwd, "pr", "https://github.com/o/r/pull/2", env=self.env({}))
         env = self.env({b: pulls("old-name", 2)})
         self.fill(env)
@@ -226,7 +213,7 @@ class CheckTest(Base):
 
     def test_이름을_바꾸기_전_브랜치의_PR_도_이_작업의_PR_이다(self):
         b = self.own("feat/old")
-        job(self.cwd, "start", "B", env=self.env({}))
+        job(self.cwd, "start", "--base=main", "B", env=self.env({}))
         git(self.cwd, "branch", "-m", "feat/b")
         env = self.env({b: pulls("feat/old", 2)})
         self.fill(env)  # 기록할 때 앞 이름이 branches 에 남는다
@@ -237,7 +224,7 @@ class UnknownTest(Base):
     """판정하지 못하면 알림 한 줄만 남기고 막지 않는다."""
 
     def passes_with_notice(self, env):
-        r = job(self.cwd, "start", "B", env=env)
+        r = job(self.cwd, "start", "--base=main", "B", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(UNKNOWN, r.stderr)
         self.fill(env)
@@ -271,109 +258,182 @@ class UnknownTest(Base):
         self.own()
         self.passes_with_notice(self.env({}))
 
-    def test_origin_의_base_브랜치가_하나도_없으면_판정_못_함이다(self):
-        git(self.cwd, "update-ref", "-d", "refs/remotes/origin/main")
+    def test_시작한_뒤_origin_의_base_브랜치가_사라지면_판정_못_함이다(self):
         self.own()
-        self.passes_with_notice(self.env({}))
-
-
-class BaseRefTest(Base):
-    def test_origin_HEAD_가_가리키는_브랜치를_base_로_본다(self):
-        git(self.cwd, "update-ref", "refs/remotes/origin/develop", "HEAD")
-        git(self.cwd, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+        env = self.env({})
+        self.assertEqual(job(self.cwd, "start", "--base=main", "B", env=env).returncode, 0)
         git(self.cwd, "update-ref", "-d", "refs/remotes/origin/main")
-        # start 가 원격의 기본 브랜치를 물으니 진짜 github.com 대신 기본 브랜치가 develop 인 로컬 원격을 둔다
-        git(self.cwd, "remote", "set-url", "origin", remote(self, self.cwd, "develop", ["develop"]))
-        a = self.stack()
-        r = job(self.cwd, "start", "B", env=self.env({a: pulls("feat/a", 1)}))
-        self.assertIn("origin/develop 에서 브랜치를 다시 따라", r.stderr)
-        self.assertEqual(git(self.cwd, "symbolic-ref", "refs/remotes/origin/HEAD"), "refs/remotes/origin/develop")
-
-    def test_origin_main_이_없으면_origin_master_를_base_로_본다(self):
-        git(self.cwd, "update-ref", "refs/remotes/origin/master", "HEAD")
-        git(self.cwd, "update-ref", "-d", "refs/remotes/origin/main")
-        a = self.stack()
-        r = job(self.cwd, "start", "B", env=self.env({a: pulls("feat/a", 1)}))
-        self.assertIn("origin/master 에서 브랜치를 다시 따라", r.stderr)
+        self.fill(env)
+        r = job(self.cwd, "check", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(UNKNOWN, r.stderr)
+        self.assertIn("origin/main", r.stderr)
 
 
-class OriginHeadSyncTest(Base):
-    """원격(GitHub)의 기본 브랜치가 바뀌어도 클론의 로컬 origin/HEAD 는 예전 브랜치를 가리킨 채 남는다.
-    start 는 base 를 정하기 전에 원격의 기본 브랜치를 물어 로컬 origin/HEAD 를 맞춘다."""
+class BaseOptionTest(Base):
+    """base 는 작업마다 start 의 --base 로 받는다. 워커는 짐작하지 않는다."""
+
+    def test_base_없이_start_하면_시작하지_않고_ask_stop_으로_물으라고_알린다(self):
+        self.own()
+        for args in (("B",), ("B", "--base="), ("B", "--base")):
+            with self.subTest(args=args):
+                r = job(self.cwd, "start", *args, env=self.env({}))
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("--base=<브랜치>", r.stderr)
+                self.assertIn("짐작하지", r.stderr)
+                self.assertIn("job.py ask --stop", r.stderr)
+                self.assertIn("작업 기록이 없다", job(self.cwd, "show").stderr)
+
+    def test_base_를_기록하고_show_에_낸다(self):
+        self.own()
+        self.assertEqual(job(self.cwd, "start", "B", "--base=main", env=self.env({})).returncode, 0)
+        self.assertIn("- base: main", job(self.cwd, "show").stdout)
+
+    def test_원격에_없는_base_를_주면_무엇이_없는지_알리고_멈춘다(self):
+        self.own()
+        git(self.cwd, "branch", "-q", "develop", "main")  # 로컬에만 있는 브랜치는 원격이 있는 레포의 base 가 아니다
+        r = job(self.cwd, "start", "B", "--base=develop", env=self.env({}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("origin/develop 이 없다", r.stderr)
+        self.assertIn("git fetch origin develop", r.stderr)
+        self.assertIn("작업 기록이 없다", job(self.cwd, "show").stderr)
+
+    def test_원격이_없는_레포는_로컬_브랜치로_확인한다(self):
+        git(self.cwd, "remote", "remove", "origin")
+        self.own()
+        r = job(self.cwd, "start", "B", "--base=develop", env=self.env({}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("로컬 브랜치 develop 이 없다", r.stderr)
+        r = job(self.cwd, "start", "B", "--base=main", env=self.env({}))
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_base_가_없는_옛_기록은_병합을_막고_start_로_base_만_적는다(self):
+        self.own()
+        env = self.env({})
+        job(self.cwd, "start", "B", "--base=main", env=env)
+        path = os.path.join(git(self.cwd, "rev-parse", "--absolute-git-dir"), "fade-job.json")
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+        del state["base"]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        self.fill(env)
+        r = job(self.cwd, "check", env=env)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("base: 기록에 없다", r.stdout)
+        self.assertNotIn(UNKNOWN, r.stderr)  # base 를 모르면 쌓기를 GitHub 기본 브랜치로 짐작해 보지 않는다
+        r = job(self.cwd, "start", "B", "--base=main", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("base 만 적었다", r.stdout)
+        self.assertEqual(job(self.cwd, "check", env=env).returncode, 0)
+        self.assertIn("- 리뷰(", job(self.cwd, "show").stdout)  # 다른 기록은 그대로다
+
+
+class DevelopTest(Base):
+    """GitHub 기본 브랜치는 main 이고 PR 은 develop 으로 보내는 레포. develop 에는 main 에 없는, 이미 병합된 PR 13 의 커밋이
+    있다. 로컬 origin/HEAD 는 GitHub 기본 브랜치인 main 을 가리킨다."""
 
     def setUp(self):
         super().setUp()
-        # develop 에는 main 에 없는, 이미 병합된 PR #13 의 커밋이 있다
         git(self.cwd, "switch", "-q", "-c", "develop")
         commit_file(self.cwd, "merged.txt", "m\n", "병합된 PR 13")
         self.merged = git(self.cwd, "rev-parse", "HEAD")
         git(self.cwd, "update-ref", "refs/remotes/origin/develop", "HEAD")
+        git(self.cwd, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
         self.api = {self.merged: pulls("feat/merged", 13, state="closed", merged_at="2026-12-01T00:00:00Z")}
 
-    def head_ref(self):
-        r = subprocess.run(["git", "symbolic-ref", "-q", "refs/remotes/origin/HEAD"], cwd=self.cwd,
-                           capture_output=True, text=True)
-        return r.stdout.strip() or None
+    def branch(self, name, start, text):
+        git(self.cwd, "switch", "-q", "-c", name, start)
+        commit_file(self.cwd, name.replace("/", "_") + ".txt", text, name)
+        return git(self.cwd, "rev-parse", "HEAD")
 
-    def stale(self, url):
-        """로컬 origin/HEAD 는 main 을 가리키고, 작업 브랜치는 develop 에서 딴다."""
-        git(self.cwd, "remote", "set-url", "origin", url)
-        git(self.cwd, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-        git(self.cwd, "switch", "-q", "-c", "feat/b", "develop")
-        commit_file(self.cwd, "b.txt", "b\n", "B 작업")
-
-    def test_낡은_origin_HEAD_를_원격_기본_브랜치로_맞추고_base_를_develop_으로_잡는다(self):
-        self.stale(remote(self, self.cwd, "develop", ["main", "develop"]))
-        r = job(self.cwd, "start", "B", env=self.env(self.api))
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn(STACKED, r.stderr)
-        self.assertIn("origin/main", r.stderr)  # 무엇을 무엇으로 맞췄는지 알린다
-        self.assertIn("origin/develop", r.stderr)
-        self.assertEqual(self.head_ref(), "refs/remotes/origin/develop")
-
-    def test_원격을_못_읽으면_로컬_값으로_진행하고_막히지_않는다(self):
-        gone = tempfile.TemporaryDirectory()
-        self.addCleanup(gone.cleanup)
-        self.stale(os.path.join(gone.name, "github.com", "o", "r.git"))  # 없는 경로: 원격 접근이 실패한다
-        git(self.cwd, "switch", "-q", "-C", "feat/b", "main")  # 로컬 값(main) 기준으로도 쌓이지 않은 브랜치
-        commit_file(self.cwd, "b.txt", "b\n", "B 작업")
-        r = job(self.cwd, "start", "B", env=self.env(self.api))
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn(STACKED, r.stderr)
-        self.assertEqual(self.head_ref(), "refs/remotes/origin/main")
-
-    def test_원격을_못_읽으면_로컬_base_로_쌓기를_판정한다(self):
-        gone = tempfile.TemporaryDirectory()
-        self.addCleanup(gone.cleanup)
-        self.stale(os.path.join(gone.name, "github.com", "o", "r.git"))
-        r = job(self.cwd, "start", "B", env=self.env(self.api))
-        self.assertIn("origin/main 에서 브랜치를 다시 따라", r.stderr)  # 죽지 않고 지금처럼 로컬 값으로 판정한다
-        self.assertEqual(self.head_ref(), "refs/remotes/origin/main")
-
-    def test_원격의_기본_브랜치가_로컬에_없으면_바꾸지_않는다(self):
-        self.stale(remote(self, self.cwd, "develop", ["main", "develop"]))
-        git(self.cwd, "update-ref", "-d", "refs/remotes/origin/develop")  # fetch 하지 않아 원격 브랜치가 없다
-        git(self.cwd, "switch", "-q", "-C", "feat/b", "main")
-        r = job(self.cwd, "start", "B", env=self.env(self.api))
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.head_ref(), "refs/remotes/origin/main")
-        self.assertEqual(git(self.cwd, "rev-parse", "--abbrev-ref", "refs/remotes/origin/HEAD"), "origin/main")
-
-    def test_이미_맞으면_그대로_두고_알리지_않는다(self):
-        self.stale(remote(self, self.cwd, "main", ["main", "develop"]))
-        git(self.cwd, "switch", "-q", "-C", "feat/b", "main")
-        r = job(self.cwd, "start", "B", env=self.env(self.api))
+    def test_develop_에서_딴_브랜치는_base_develop_으로_시작하고_병합된_PR_을_쌓기로_보지_않는다(self):
+        b = self.branch("feat/b", "develop", "b\n")
+        env = self.env(dict(self.api, **{b: (0, "[]", "")}))
+        r = job(self.cwd, "start", "B", "--base=develop", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stderr, "")
-        self.assertEqual(self.head_ref(), "refs/remotes/origin/main")
+        self.assertEqual(git(self.cwd, "symbolic-ref", "refs/remotes/origin/HEAD"), "refs/remotes/origin/main")
+        self.fill(env)
+        r = job(self.cwd, "check", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_origin_HEAD_가_없으면_원격에_묻지_않고_만들지도_않는다(self):
-        git(self.cwd, "remote", "set-url", "origin", remote(self, self.cwd, "develop", ["main", "develop"]))
-        git(self.cwd, "switch", "-q", "-c", "feat/b", "main")
-        commit_file(self.cwd, "b.txt", "b\n", "B 작업")
-        r = job(self.cwd, "start", "B", env=self.env(self.api))
+    def test_main_으로_가는_작업과_develop_으로_가는_작업이_각자_기록의_base_로_판정된다(self):
+        hotfix = self.branch("hotfix/x", "main", "h\n")
+        wt = tempfile.TemporaryDirectory()
+        self.addCleanup(wt.cleanup)
+        feature = os.path.join(wt.name, "feature")
+        git(self.cwd, "worktree", "add", "-q", "-b", "feat/b", feature, "develop")
+        commit_file(feature, "b.txt", "b\n", "B 작업")
+        b = git(feature, "rev-parse", "HEAD")
+        env = self.env(dict(self.api, **{hotfix: (0, "[]", ""), b: (0, "[]", "")}))
+        self.assertEqual(job(self.cwd, "start", "핫픽스", "--base=main", env=env).returncode, 0)
+        # develop 으로 가는 작업을 main 기준으로 보면 develop 의 병합된 PR 13 이 쌓기로 보인다
+        r = job(feature, "start", "기능", "--base=main", env=env)
+        self.assertIn(STACKED, r.stderr)
+        self.assertIn("pull/13", r.stderr)
+        r = job(feature, "start", "기능", "--base=develop", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIsNone(self.head_ref())
+        for cwd in (self.cwd, feature):
+            self.cwd = cwd
+            self.fill(env)
+            r = job(cwd, "check", env=env)
+            self.assertEqual(r.returncode, 0, (cwd, r.stdout + r.stderr))
+
+    def test_기록의_base_기준으로_다른_PR_의_커밋이_끼어_있으면_start_와_check_가_막는다(self):
+        a = self.branch("feat/a", "develop", "a\n")
+        git(self.cwd, "switch", "-q", "-c", "feat/b")
+        env = self.env(dict(self.api, **{a: pulls("feat/a", 1)}))
+        r = job(self.cwd, "start", "B", "--base=develop", env=env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(STACKED, r.stderr)
+        self.assertIn("origin/develop 에서 브랜치를 다시 따라", r.stderr)
+        self.assertNotIn("pull/13", r.stderr)
+        git(self.cwd, "reset", "-q", "--hard", "origin/develop")
+        self.assertEqual(job(self.cwd, "start", "B", "--base=develop", env=env).returncode, 0)
+        git(self.cwd, "merge", "-q", "--ff-only", "feat/a")
+        self.fill(env)
+        r = job(self.cwd, "check", env=env)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(STACKED, r.stdout)
+        self.assertIn("origin/develop", r.stdout)
+
+
+class PrBaseTest(Base):
+    """job.py pr 은 PR 의 대상 브랜치(base.ref)를 기록의 base 와 대조한다. gh pr create 는 --base 를 빼면 GitHub 기본
+    브랜치로 PR 을 연다."""
+
+    URL = "https://github.com/o/r/pull/2"
+
+    def setUp(self):
+        super().setUp()
+        git(self.cwd, "update-ref", "refs/remotes/origin/develop", "HEAD")
+        git(self.cwd, "switch", "-q", "-c", "feat/b", "main")
+        self.assertEqual(job(self.cwd, "start", "B", "--base=develop", env=self.env({})).returncode, 0)
+
+    def pr(self, base):
+        fake_gh(self.bin.name, base=base, api={"repos/o/r/commits/*/pulls": (0, "[]", "")})
+        return job(self.cwd, "pr", self.URL, env=dict(os.environ, PATH=self.bin.name + os.pathsep + os.environ["PATH"]))
+
+    def test_PR_의_대상_브랜치가_기록의_base_와_다르면_기록하지_않고_gh_pr_edit_를_안내한다(self):
+        r = self.pr("main")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("gh pr edit %s --base develop" % self.URL, r.stderr)
+        self.assertIn("main", r.stderr)
+        self.assertNotIn("- PR:", job(self.cwd, "show").stdout)
+
+    def test_PR_의_대상_브랜치가_기록의_base_와_같으면_기록한다(self):
+        r = self.pr("develop")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr, "")
+        self.assertIn("- PR: " + self.URL, job(self.cwd, "show").stdout)
+
+    def test_PR_의_대상_브랜치를_읽지_못하면_알림_한_줄만_내고_기록한다(self):
+        r = self.pr(None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(r.stderr.strip().split("\n")), 1, r.stderr)
+        self.assertIn("대조하지 못했다", r.stderr)
+        self.assertIn("- PR: " + self.URL, job(self.cwd, "show").stdout)
 
 
 if __name__ == "__main__":

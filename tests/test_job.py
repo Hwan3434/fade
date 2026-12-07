@@ -16,7 +16,7 @@ class JobTest(unittest.TestCase):
         self.cwd = self.repo.name
 
     def start(self, *extra):
-        r = job(self.cwd, "start", "작업", *extra)
+        r = job(self.cwd, "start", "--base=main", "작업", *extra)
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def shot(self, name="shot.png"):
@@ -90,9 +90,9 @@ class JobTest(unittest.TestCase):
                                 capture_output=True, text=True).stdout.strip()
         repo = tempfile.TemporaryDirectory(dir=common)
         self.addCleanup(repo.cleanup)
-        subprocess.run(["git", "init", "-q", repo.name], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", repo.name], check=True)
         commit_and_switch(repo.name, "feat/x")
-        self.assertEqual(job(repo.name, "start", "작업").returncode, 0)
+        self.assertEqual(job(repo.name, "start", "--base=main", "작업").returncode, 0)
         script = tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False)
         script.write("exit 0\n")
         script.close()
@@ -106,7 +106,7 @@ class JobTest(unittest.TestCase):
             self.assertIn("임시 폴더", r.stderr, command)
         # 명령 자리가 아닌 임시 폴더의 데이터 파일(비교할 기대값)은 받는다
         self.assertNotIn("임시 폴더", job(repo.name, "log", "기준", "diff -u %s %s || true" % (script.name, script.name)).stderr)
-        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        self.assertEqual(job(self.cwd, "start", "--base=main", "작업").returncode, 0)
         self.assertEqual(job(self.cwd, "log", "기준", "sh " + script.name).returncode, 0)  # 임시 폴더 아래 레포
 
     def test_써_보기_레포의_하위_폴더는_되고_이름_앞부분만_같은_옆_폴더는_안_된다(self):
@@ -150,15 +150,15 @@ class JobTest(unittest.TestCase):
 
     def test_같은_작업을_두_번_시작하지_않는다(self):
         self.start()
-        r = job(self.cwd, "start", "또")
+        r = job(self.cwd, "start", "--base=main", "또")
         self.assertNotEqual(r.returncode, 0)
 
     def test_병합이_끝났거나_브랜치가_바뀌면_새_작업을_시작한다(self):
         self.start()
         job(self.cwd, "merged", "abc1234")
-        self.assertEqual(job(self.cwd, "start", "다음 작업").returncode, 0)
+        self.assertEqual(job(self.cwd, "start", "--base=main", "다음 작업").returncode, 0)
         commit_and_switch(self.cwd, "other")
-        self.assertEqual(job(self.cwd, "start", "다른 브랜치 작업").returncode, 0)
+        self.assertEqual(job(self.cwd, "start", "--base=main", "다른 브랜치 작업").returncode, 0)
 
     def test_red_는_실패하는_명령만_기록한다(self):
         self.start()
@@ -289,7 +289,7 @@ class JobTest(unittest.TestCase):
 
     def started(self, *args):
         """start 를 돌려 (작업 줄의 제목, PR 까지인가)를 돌려준다."""
-        r = job(self.cwd, "start", *args)
+        r = job(self.cwd, "start", "--base=main", *args)
         self.assertEqual(r.returncode, 0, r.stderr)
         out = job(self.cwd, "show").stdout
         return ([line[len("- 작업: "):] for line in out.splitlines() if line.startswith("- 작업: ")][0],
@@ -309,7 +309,7 @@ class JobTest(unittest.TestCase):
 
     def test_start_는_모르는_옵션을_제목으로_삼지_않고_사용법을_낸다(self):
         for args in (("--unatended", "제목"), ("제목", "--unatended"), ("--unatended",)):
-            r = job(self.cwd, "start", *args)
+            r = job(self.cwd, "start", "--base=main", *args)
             self.assertNotEqual(r.returncode, 0, args)
             self.assertIn("모르는 옵션: --unatended", r.stderr)
             self.assertIn("job.py start <제목> [--pr-only]", r.stderr)
@@ -317,7 +317,7 @@ class JobTest(unittest.TestCase):
 
     def test_start_는_대문자나_밑줄이_든_모르는_옵션도_제목으로_삼지_않는다(self):
         for option in ("--Pr-only", "--pr_only", "--pr-only=1"):
-            r = job(self.cwd, "start", option)
+            r = job(self.cwd, "start", "--base=main", option)
             self.assertNotEqual(r.returncode, 0, option)
             self.assertIn("모르는 옵션: " + option, r.stderr)
             self.assertIn("작업 기록이 없다", job(self.cwd, "show").stderr)
@@ -343,7 +343,7 @@ class JobTest(unittest.TestCase):
 
     def test_start_는_제목이_없거나_둘이면_사용법을_낸다(self):
         for args in ((), ("--pr-only",), ("제목", "하나 더"), ("",)):
-            r = job(self.cwd, "start", *args)
+            r = job(self.cwd, "start", "--base=main", *args)
             self.assertNotEqual(r.returncode, 0, args)
             self.assertIn("job.py start <제목> [--pr-only]", r.stderr)
             self.assertIn("작업 기록이 없다", job(self.cwd, "show").stderr)
@@ -381,7 +381,7 @@ class JobTest(unittest.TestCase):
             self.assertEqual(len(f.read().splitlines()), 1)  # green 과 log 가 명령을 돌리지 않았다
 
     def test_대시_두_개_뒤의_인자는_옵션이_아니라_값이다(self):
-        r = job(self.cwd, "start", "--", "--pr-only")
+        r = job(self.cwd, "start", "--base=main", "--", "--pr-only")
         self.assertEqual(r.returncode, 0, r.stderr)
         out = job(self.cwd, "show").stdout
         self.assertIn("- 작업: --pr-only", out)
@@ -663,7 +663,7 @@ class JobTest(unittest.TestCase):
         commit_and_switch(self.cwd, "base")
         wt = os.path.join(self.cwd, "wt")
         subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/x", wt], cwd=self.cwd, check=True)
-        self.assertEqual(job(wt, "start", "작업").returncode, 0)
+        self.assertEqual(job(wt, "start", "--base=main", "작업").returncode, 0)
         self.assertEqual(job(wt, "slip", "user", "지적", env=env).returncode, 0)
         row = mistakes(path)[0]
         self.assertEqual(os.path.realpath(row["repo"]), os.path.realpath(self.cwd))

@@ -25,7 +25,7 @@ class Base(unittest.TestCase):
         commit_and_switch(cls.origin, "feat/x")
         commit_file(cls.origin, "src/a.py", "a = 1\n")
         commit_file(cls.origin, "src/b.py", "b = 1\n")
-        must(job(cls.origin, "start", "작업"))
+        must(job(cls.origin, "start", "--base=main", "작업"))
 
     def setUp(self):
         self.repo = copied(self.origin)

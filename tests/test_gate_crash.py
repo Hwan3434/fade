@@ -167,7 +167,7 @@ class PrBranchFirstTest(Repo):
         self.complete()  # 세션 폴더(feat/x)의 작업은 기록을 다 채웠다
         other = os.path.join(self.main, ".claude", "worktrees", "y")
         subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/y", other], cwd=self.main, check=True)
-        job(other, "start", "다른 작업")
+        job(other, "start", "--base=main", "다른 작업")
         out = self.gate("gh pr merge 4 --squash", self.wt, branch="feat/y")
         self.assertIsNotNone(out)
         self.assertEqual(out["permissionDecision"], "deny")
@@ -182,7 +182,7 @@ class KoreanNameTest(unittest.TestCase):
         cwd = repo.name
         commit_and_switch(cwd, "feat/x")
         commit_file(cwd, "계산.py", "x = 0\n")
-        job(cwd, "start", "작업")
+        job(cwd, "start", "--base=main", "작업")
         with open(os.path.join(cwd, "계산.py"), "w") as f:
             f.write("x = 0\nassert x == 1\n")  # 테스트와 구현이 한 파일이다
         self.assertEqual(job(cwd, "red", "python3 계산.py").returncode, 0)
