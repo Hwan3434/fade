@@ -549,8 +549,10 @@ def brief(text):
 
 
 def name_of(record):
-    """낡은 증거나 써 보기, 요약의 증거를 가리킬 짧은 이름. 명령이면 명령, 파일이면 파일 이름이다."""
-    return "`%s`" % brief(record.get("what") or record.get("cmd") or ", ".join(os.path.basename(f) for f in record["files"]))
+    """낡은 증거나 써 보기, 요약의 증거를 가리킬 짧은 이름. 명령이면 명령, 파일이면 파일 이름이다.
+    줄이기 전에 가린다. 줄인 뒤에는 잘린 토큰과 홈 경로가 가림 꼴에 맞지 않아 앞부분이 PR 댓글에 남는다."""
+    name = record.get("what") or record.get("cmd") or ", ".join(os.path.basename(f) for f in record["files"])
+    return "`%s`" % brief(redact(mask(name)))
 
 
 def report_path(cwd):
