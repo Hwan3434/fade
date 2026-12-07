@@ -106,11 +106,15 @@ JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 
                                          초안으로 가는 패치를 작업 폴더의 patches/<질문 번호>.patch 에 쓰고(워크트리에는 쓰지
                                          않는다), 바뀌는 파일, 패치 경로, 사람이 돌릴 명령(! git -C <워크트리> apply <패치>)을 담은
                                          멈추는 질문을 남긴다. 실수 기록에는 남기지 않는다. 바뀌는 것이 없거나 지금 워크트리에
-                                         적용되지 않는 패치면 남기지 않는다
+                                         적용되지 않는 패치면 남기지 않는다. 답이 없는 앞 패치 질문이 지금 내용과 맞지 않고(base
+                                         병합 등이 패치의 바뀐 줄이나 문맥을 바꿔 적용도 되돌림도 판정되지 않는다) 새 패치가 그와
+                                         같은 파일을 바꾸면, 앞 질문을 「새 질문 <번호>번으로 바뀜」으로 닫는다
   job.py answered <번호> <답> [--declined]
                                          받은 답을 적는다. 누가 적었는지는 보지 않는다. 답을 적은 세션이 답대로 이어 간다
                                          패치를 넘긴 질문은 그 패치가 워크트리에 그대로 적용돼 있을 때(되돌리는 패치가 걸릴 때)만
-                                         받는다. 사람이 적용하지 않기로 했으면 --declined 를 붙인다
+                                         받는다. 사람이 적용하지 않기로 했으면 --declined 를 붙인다. 받지 않을 때는 지금 상태
+                                         (일부 적용, 적용 안 됨, 패치가 지금 내용과 안 맞음)를 파일마다 갈라 그 상태에서 통하는
+                                         명령이나 다시 묻는 길을 알린다
   job.py hooks   <레포> <경로>...         작업을 띄우기 전에 확인 요구에 걸리는 경로를 본다
                                          그 레포의 .claude/settings.json, .claude/settings.local.json,
                                          사용자 ~/.claude/settings.json 의 PreToolUse 훅과
@@ -1740,6 +1744,74 @@ def patch_applied(cwd, patch, reverse=True):
                           capture_output=True).returncode == 0
 
 
+def include(path):
+    """git apply --include 는 글로브 패턴을 받는다. 경로의 글로브 문자가 다른 파일을 잡거나 아무것도 못 잡지 않게 풀어 쓴다."""
+    return "--include=" + re.sub(r"([\\*?\[])", r"\\\1", path)
+
+
+def patch_split(cwd, patch):
+    """패치가 바꾸는 파일을 (적용된 것, 남은 것, 패치 전도 뒤도 아닌 것)으로 가른다. 패치를 읽지 못하면 None.
+    적용 판정 자체는 patch_applied 가 패치 전체로 한다. 이것은 판정이 서지 않을 때 지금 상태에 맞는 길을 고르는 데만 쓴다."""
+    top = top_dir(cwd)
+    r = subprocess.run(["git", "apply", "--numstat", "-z", patch], cwd=top, capture_output=True, text=True)
+    files = [line.split("\t", 2)[2] for line in r.stdout.split("\0") if line.count("\t") >= 2]
+    if r.returncode != 0 or not files:
+        return None
+    done, left, off = [], [], []
+    for f in files:
+        check = lambda *a: subprocess.run(["git", "apply", "--check", *a, include(f), patch], cwd=top,
+                                          capture_output=True).returncode == 0
+        (done if check("--reverse") else left if check() else off).append(f)
+    return done, left, off
+
+
+def patch_refusal(cwd, q, declined):
+    """패치 질문의 답을 받지 않을 때 지금 상태(일부 적용, 다 적용, 적용 안 됨, 지금 내용과 안 맞음)에서 통하는 길을 알린다."""
+    patch, top = q["patch"], shlex.quote(top_dir(cwd))
+    split = patch_split(cwd, patch)
+    if split is None:
+        return "패치를 읽지 못했다: %s\n답을 적지 않았다. 패치 파일이 그 자리에 있는지 본다" % patch
+    done, left, off = split
+    apply = lambda reverse, files=(): "`git -C %s apply %s%s%s`" % (
+        top, "-R " if reverse else "", "".join(shlex.quote(include(f)) + " " for f in files), shlex.quote(patch))
+    if off:
+        return ("패치가 지금 워크트리 내용과 맞지 않는다: %s\n패치 전도 패치 뒤도 아닌 파일: %s\n답을 적지 않았다. base 병합이나 "
+                "다른 고침이 패치의 바뀐 줄이나 그 문맥을 바꿔, 이 패치로는 적용했는지도 적용하지 않았는지도 판정할 수 없다. "
+                "워커가 지금 워크트리 내용에서 초안을 다시 따서 `job.py ask --stop \"<요약>\" --patch <레포 경로> <초안 파일>...` "
+                "로 다시 묻는다. 그 새 질문이 이 패치와 같은 파일을 바꾸면 이 질문(%d번)은 「새 질문으로 바뀜」으로 닫힌다"
+                % (patch, ", ".join(off), q["id"]))
+    if declined:
+        if left:  # 일부 적용: 적용된 파일만 되돌린다. 패치째 되돌리면 남은 파일에서 걸려 아무것도 되돌리지 못한다
+            return ("패치가 일부만 적용돼 있다: %s\n적용된 파일: %s, 남은 파일: %s\n답을 적지 않았다. 적용하지 않기로 했으면 사람이 "
+                    "적용된 파일만 되돌리는 %s 를 돌린 뒤 적는다" % (patch, ", ".join(done), ", ".join(left), apply(True, done)))
+        return ("패치가 워크트리에 적용돼 있다: %s\n답을 적지 않았다. 적용하지 않기로 했으면 사람이 %s 로 되돌린 뒤 적는다. "
+                "적용한 것이 맞으면 --declined 없이 적는다" % (patch, apply(True)))
+    if done:  # 일부 적용: 남은 파일만 적용한다. 패치째 다시 적용하면 적용된 파일에서 걸려 실패한다
+        return ("패치가 일부만 적용됐다: %s\n적용된 파일: %s, 남은 파일: %s\n답을 적지 않았다. 이어 가지 않는다. 사람이 남은 파일만 "
+                "적용하는 %s 를 돌린 뒤 다시 적는다. 적용하지 않기로 했으면 --declined 를 붙여 적는다(적용된 파일을 되돌리는 명령을 "
+                "그때 알린다)" % (patch, ", ".join(done), ", ".join(left), apply(False, left)))
+    return ("패치가 워크트리에 적용되지 않았다: %s\n답을 적지 않았다. 이어 가지 않는다. 사람이 %s 를 돌린 뒤 다시 적는다. "
+            "적용하지 않기로 했으면 --declined 를 붙여 적는다" % (patch, apply(False)))
+
+
+def replace_patch_questions(cwd, state, new):
+    """새 패치 질문이 같은 파일을 바꾸면, 지금 내용과 맞지 않아 답할 길이 없는 앞 패치 질문을 「새 질문으로 바뀜」으로 닫는다.
+    아무 새 패치로나 닫으면 답 없이 닫는 길이 되니, 앞 패치의 어느 파일이 패치 전도 뒤도 아니고(정방향, 역방향 판정이 둘 다
+    서지 않는다) 새 패치가 그 앞 패치와 같은 파일을 하나 이상 바꿀 때만 닫는다. 닫은 질문 번호들을 돌려준다."""
+    changed = set(patch_split(cwd, new["patch"])[1])  # 막 만든 패치라 모든 파일이 「남은 것」이다
+    closed = []
+    for q in state["questions"]:
+        if q["id"] >= new["id"] or not q.get("patch") or q["answer"] is not None or q.get("closed"):
+            continue
+        split = patch_split(cwd, q["patch"])
+        if split is None or not split[2] or not changed & set(split[0] + split[1] + split[2]):
+            continue
+        q["closed"] = "새 질문 %d번으로 바뀜(패치가 지금 내용과 맞지 않았다%s)" % (
+            new["id"], "; 이 패치에서 이미 적용돼 있던 파일: " + ", ".join(split[0]) if split[0] else "")
+        closed.append(q["id"])
+    return closed
+
+
 def need_files(cwd, state, paths):
     """(기록할 파일들의 경로, 원본의 실제 경로들). 작업 폴더 밖의 파일은 워크트리와 함께 사라질 수 있어 작업 폴더의
     evidence/ 로 복사하고 복사본을 돌려준다. 복사본 이름은 내용의 해시와 파일 이름이라, 같은 경로에 새로 찍은 파일을
@@ -2069,6 +2141,10 @@ def main(argv):
             q["patch"] = patch
             said = ("질문 %d번을 남기고 멈췄다. 패치: %s\n사람이 적용한 뒤 job.py answered %d \"<답>\" 으로 적는다. 적용하지 않기로 "
                     "했으면 --declined 를 붙인다. 예정된 멈춤이라 실수 기록에는 남기지 않았다" % (q["id"], patch, q["id"]))
+            replaced = replace_patch_questions(cwd, state, q)
+            if replaced:
+                said += "\n지금 내용과 맞지 않던 앞 패치 질문 %s번을 「새 질문 %d번으로 바뀜」으로 닫았다" % (
+                    ", ".join(map(str, replaced)), q["id"])
         else:
             q = ask_question(state, args[0], stop=stop)
             said = "질문 %d번을 남겼다. 답을 받기 전까지 병합을 막는다. 답을 받으면 job.py answered %d \"<답>\" 으로 적는다" % (
@@ -2091,16 +2167,12 @@ def main(argv):
                 sys.exit("--declined 는 패치를 넘긴 질문(ask --patch)에만 붙인다")
             # 일부라도 적용된 채 「적용하지 않음」으로 적으면 보호 경로의 변경이 커밋에 섞인다. 패치가 걸리는(패치 전 그대로인) 때만 받는다
             if not patch_applied(cwd, q["patch"], reverse=False):
-                sys.exit("패치 전 상태가 아니다(일부라도 적용됐거나 패치를 읽지 못했다): %s\n적용하지 않기로 했으면 사람이 보호 경로를 "
-                         "패치 전으로 되돌린 뒤(통째로 적용했으면 `git -C %s apply -R %s`) 적는다"
-                         % (q["patch"], shlex.quote(top_dir(cwd)), shlex.quote(q["patch"])))
+                sys.exit(patch_refusal(cwd, q, declined=True))
             q.pop("applied", None)
             q["declined"] = True
         elif q.get("patch"):
             if not patch_applied(cwd, q["patch"]):
-                sys.exit("패치가 워크트리에 적용되지 않았다: %s\n답을 적지 않았다. 이어 가지 않는다. 사람이 `git -C %s apply %s` 를 "
-                         "돌린 뒤 다시 적는다. 적용하지 않기로 했으면 --declined 를 붙여 적는다"
-                         % (q["patch"], shlex.quote(top_dir(cwd)), shlex.quote(q["patch"])))
+                sys.exit(patch_refusal(cwd, q, declined=False))
             q.pop("declined", None)
             q["applied"] = head(cwd)
         q["answer"] = args[1]
