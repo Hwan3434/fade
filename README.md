@@ -112,7 +112,7 @@ flowchart TD
 | `hooks/agent_report.py` | `reviewer`, `bug-reviewer`, `tester` 가 끝나며 낸 보고 글을 그 작업의 작업 폴더(`job.py folder reports`. 워크트리가 지워져도 남는다)에 남긴다. 토큰으로 보이는 꼴만 가리고 나머지는 그대로다. 막지 않는다 |
 | `hooks/permission_gate.py` | `job` 기록이 있는 워크트리에서 승인 창이 뜨면 기다리지 않고 거부한다. 막힌 일이 꼭 필요하면 `job.py ask --stop` 으로 멈춘다. rebase 를 거부할 때는 base 를 merge 해 충돌을 푸는 길을 덧붙인다 |
 | `hooks/stash_gate.py` | `job` 이 도는 워크트리에서 stash 를 새로 만드는 명령(`git stash`, `git stash push`, `git stash save`)을 막는다. stash 목록은 레포의 모든 워크트리가 함께 써서, 남으면 어느 세션 것인지 가릴 수 없다. 보기와 꺼내기, 끝난 작업(병합을 기록했거나, PR 까지만인데 PR 을 올린 것), 사람이 터미널에서 직접 치는 명령은 막지 않는다 |
-| `hooks/ask_gate.py` | 설정의 `permissions.ask` 에 있는 Bash 규칙을 git 전역 옵션(`-c`, `-C`, `--no-pager` 등)을 떼고 옵션 순서와 상관없이 다시 견줘, `git -c user.name=x rebase` 나 `git reset -q --hard` 처럼 글자 앞부분 비교를 비켜 간 명령에도 확인(ask)을 낸다. 규칙은 Claude Code 가 읽는 자리의 설정 파일에서 읽고 따로 적지 않는다. deny 규칙은 다시 견주지 않는다. `job` 기록이 있는 워크트리에서는 ask 대신 거부하고, rebase 거부에는 base 를 merge 하는 길을 덧붙인다 |
+| `hooks/ask_gate.py` | 설정의 `permissions.ask` 에 있는 Bash 규칙을 git 전역 옵션(`-c`, `-C`, `--no-pager` 등)을 떼고 옵션 순서와 상관없이 다시 견줘, `git -c user.name=x rebase` 나 `git reset -q --hard` 처럼 글자 앞부분 비교를 비켜 간 명령에도 확인(ask)을 낸다. 규칙은 Claude Code 가 읽는 자리의 사용자 설정과 프로젝트 설정(공유, local)에서 읽고 따로 적지 않는다. 관리자 설정은 읽지 않는다. deny 규칙은 다시 견주지 않는다. `job` 기록이 있는 워크트리에서는 ask 대신 거부하고, rebase 거부에는 base 를 merge 하는 길을 덧붙인다 |
 | `hooks/destructive_gate.py` | 홈 폴더 삭제, 기본 브랜치 force push 같은 되돌릴 수 없는 명령 몇 가지와, 세션의 현재 폴더가 든 워크트리를 지우는 명령을 막는다 |
 | `hooks/stdin_gate.py` | 읽을 파일도 입력 리다이렉트도 파이프도 없어 표준 입력만 읽는 `cat > 파일` 을 막고, heredoc 이나 Write 도구로 쓰라고 알린다. Bash 도구에서는 그 입력을 줄 수 없어 시간 초과까지 멈추거나 빈 파일만 남는다. heredoc 본문 밖에 괄호, 중괄호, 백틱이 든 명령과, 반복문이나 if 가 시작된 뒤는 판정하지 않는다 |
 | `bin/` | `job.py` 를 경로 없이 부르게 하는 입구 |

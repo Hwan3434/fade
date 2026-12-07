@@ -166,7 +166,10 @@ class AskGateTest(unittest.TestCase):
         r = hook(ASK, "{깨진", env=self.env, crash=True)
         self.assertEqual((r.returncode, r.stdout.strip()), (0, ""))
         self.assertIn("fade ask_gate:", r.stderr)
-        self.assertIsNone(self.gate('git rebase "x', crash=True))  # 닫히지 않은 따옴표
+        payload["tool_name"], payload["tool_input"] = "Bash", {"command": 'git rebase "x'}  # 닫히지 않은 따옴표
+        r = hook(ASK, json.dumps(payload), env=self.env, crash=True)
+        self.assertEqual(r.stdout.strip(), "")
+        self.assertIn("No closing quotation", r.stderr)
 
 
 class AskGateJobTest(unittest.TestCase):
@@ -230,7 +233,7 @@ class PermissionGateRebaseTest(unittest.TestCase):
         self.repo = git_repo()
         self.addCleanup(self.repo.cleanup)
         self.cwd = self.repo.name
-        job(self.cwd, "start", "--base=main", "작업")
+        self.assertEqual(job(self.cwd, "start", "--base=main", "작업").returncode, 0)
 
     def message(self, command):
         payload = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "cwd": self.cwd,

@@ -6,13 +6,17 @@ Claude Code 는 Bash 규칙을 명령 글자의 앞부분으로 견준다. 그�
 Claude Code 가 읽는 자리의 설정 파일에서 ask 규칙을 읽는다: 사용자 설정(`CLAUDE_CONFIG_DIR` 가 있으면 그 아래, 없으면
 `~/.claude`), 세션을 띄운 폴더(`CLAUDE_PROJECT_DIR`)의 `.claude/settings.json` 과 `.claude/settings.local.json`, git 레포면
 메인 체크아웃 맨 위의 `.claude/settings.local.json`. cd 나 git -C 로 가리킨 다른 레포의 설정은 보지 않는다.
-깨진 설정 파일은 그 파일만 건너뛴다.
+깨진 설정 파일은 그 파일만 건너뛴다. 관리자 설정(managed-settings)은 읽지 않는다.
 
 견주는 법: git 규칙은 규칙과 명령 모두 하위 명령 앞의 전역 옵션(-c 값, -C 폴더, --no-pager 등)을 뗀다. 남은 낱말 가운데
 옵션은 순서 없이 모두 있어야 하고(-fq 처럼 붙인 짧은 옵션은 풀어 본다), 나머지 낱말은 앞에서부터 맞아야 한다(`*` 는 아무
 낱말이나 여러 낱말). 규칙 끝의 `:*` 와 ` *` 는 「뒤는 무엇이든」이고, `*` 가 없는 규칙은 낱말이 모두 같을 때만 건다.
 git 이 아닌 규칙은 감싸는 명령과 환경 변수 지정을 뗀 명령의 앞부분으로 견준다. 명령 해석은 병합 훅과 같다(인용된 글자,
 heredoc 본문, 주석은 명령으로 치지 않는다).
+
+못 잡는 것: 하위 명령 옵션의 값(`push -o ci.skip origin main`)이 규칙의 위치 낱말 사이에 끼는 꼴, 가운데 `*` 가 있고
+끝이 닫힌 규칙에 옵션이 더 붙은 꼴, 따옴표에 든 명령(`sh -c 'git rebase x'`), git 별칭. 붙여 쓴 짧은 옵션의 값(`-ofoo`)은
+글자마다 옵션으로 풀어 본다.
 
 deny 규칙은 다시 견주지 않는다. 사용자가 `git push:*` 를 거부하고 `git -c credential.helper=… push` 만 쓰게 하는 설정에서
 그 push 를 막게 된다. allow 는 내지 않는다.
