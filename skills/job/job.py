@@ -96,7 +96,10 @@ fade-try/ 의 파일은 고치지 않고, show 로 내보낼 때만 가린다. �
   job.py pr      <PR 주소>
   job.py proposed <제안 수> <요약이나 남긴 이슈 주소>
                                          병합 앞에서 `fade:hardener` 가 낸 검사 제안의 수와 요약을 남긴다. 제안이 없으면 0 과
-                                         그 이유를 적는다. 기록이 없으면 병합을 막는다. fade 플러그인 자신의 레포(레포 루트의
+                                         그 이유를 적는다. 이슈와 댓글 주소(…/issues/<번호>, …#issuecomment-<번호>)는 몇 개든
+                                         공백으로 잇는다. 제안이 1개 이상이면 주소마다 올린 글을 gh 로 읽어(댓글 주소는 그 댓글만) OS 임시 폴더
+                                         경로(/tmp, /private/tmp, /var/folders, 이 기계의 임시 폴더 아래)가 있거나 읽지 못하면
+                                         기록하지 않는다. 기록이 없으면 병합을 막는다. fade 플러그인 자신의 레포(레포 루트의
                                          .claude-plugin/plugin.json 의 name 이 fade)에서는 병합 조건이 아니다. fade 훅
                                          (review_gate)은 이 작업을 시작한 뒤 `fade:hardener` 를 띄웠는지 세션 기록에서 본다
   job.py check                           병합 조건을 본다. 빠진 것을 모두 찍고, 있으면 종료 코드 1. 병합 조건에 더해,
@@ -589,6 +592,46 @@ def under_temp(path):
     real = os.path.realpath(path)
     roots = {os.path.realpath(r) for r in (tempfile.gettempdir(), "/tmp", "/var/folders") if os.path.isdir(r)}
     return any(real == r or real.startswith(r + os.sep) for r in roots)
+
+
+ISSUE_URL = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+)/([\w.-]+)/issues/(\d+)(?:#issuecomment-(\d+))?")
+
+
+def temp_paths(text):
+    """글에 든 OS 임시 폴더 경로. 레포 밖 파일은 세션이 끝나면 지워지니 이슈에 남겨도 읽을 수 없다.
+    글자 그대로 찾는다(이슈는 다른 기계에서도 읽으니 이 기계에 그 폴더가 있는지는 보지 않는다).
+    `repo/tmp`, `https://host/tmp`, `~/tmp` 처럼 앞에 경로 글자가 붙은 것과 `/tmpl` 은 아니다. 한글 조사(`/tmp에`)나
+    쌍점(`초안:/tmp`)이 붙은 것은 경로다. 경로는 ASCII 경로 글자까지이고 끝의 구두점은 넣지 않는다."""
+    temp = tempfile.gettempdir()
+    roots = {"/tmp", "/private/tmp", "/var/folders", "/private/var/folders", temp, os.path.realpath(temp)}
+    alts = "|".join(re.escape(r.rstrip("/")) for r in sorted(roots, key=len, reverse=True))
+    found = re.findall(r"(?<![A-Za-z0-9_.~/])(?:%s)(?![A-Za-z0-9_-]|\.[A-Za-z0-9_])[A-Za-z0-9_./~+@=,:-]*" % alts, text)
+    return [p.rstrip(".,;:!?") for p in found]
+
+
+def posted_temp_paths(note):
+    """proposed 의 글에 든 이슈와 댓글 주소마다 올린 글을 gh 로 읽어 (주소, 임시 경로들)을 낸다. 댓글 주소는 그 댓글만
+    읽는다: 「다시 일어남」 댓글을 단 옛 이슈 본문은 이번에 올린 것이 아니다. 읽지 못하면 그 까닭으로 끝낸다."""
+    found = []
+    for m in ISSUE_URL.finditer(note):
+        owner, name, number, comment = m.groups()
+        path = "repos/%s/%s/issues/%s" % (owner, name, "comments/" + comment if comment else number)
+        try:
+            r = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            sys.exit("%s 를 읽지 못했다: gh 를 부르지 못했다(%s)" % (m.group(0), type(e).__name__))
+        body = None
+        if r.returncode == 0:
+            try:
+                body = json.loads(r.stdout).get("body") or ""  # 빈 본문은 null 로 온다
+            except (ValueError, AttributeError):
+                pass
+        if body is None:
+            sys.exit("%s 를 읽지 못했다: %s" % (m.group(0), (r.stderr.strip() or r.stdout.strip() or "gh api 실패")))
+        paths = temp_paths(body)
+        if paths:
+            found.append((m.group(0), paths))
+    return found
 
 
 @contextlib.contextmanager
@@ -1674,6 +1717,11 @@ def main(argv):
     elif cmd == "proposed":
         if len(args) != 2 or not args[0].isascii() or not args[0].isdigit() or not args[1].strip():
             sys.exit("제안 수는 0 이상의 정수고 요약은 비지 않는다\n" + usage("proposed"))
+        bad = posted_temp_paths(args[1]) if int(args[0]) else []  # 0개면 올린 글이 없다. 이유에 든 주소는 참고다
+        if bad:
+            sys.exit("올린 글에 OS 임시 폴더 경로가 있어 기록하지 않았다. 그 폴더는 세션이 끝나면 지워진다. 경로 대신 초안과 "
+                     "재현 입력의 내용을 붙이고(길면 접기 블록), 초안 안의 것까지 임시 폴더 경로는 모두 `<임시 폴더>` 로 "
+                     "바꾸고 무엇을 가리키는지 말로 적어 이슈를 고친 뒤 다시 기록한다\n" + "\n".join("- %s: %s" % (url, ", ".join(paths)) for url, paths in bad))
         state["proposed"] = {"count": int(args[0]), "note": args[1], "at": time.time(), **where(cwd)}
         said = "검사 제안을 기록했다: %d개" % int(args[0])
     elif cmd == "pr":
