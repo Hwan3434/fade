@@ -93,6 +93,15 @@ def job(cwd, *args, env=None):
     return subprocess.run([sys.executable, JOB, *args], cwd=cwd, capture_output=True, text=True, env=env)
 
 
+def saved(cwd, env=None):
+    """`show --save` 가 파일에 쓴 기록 전문. 전문은 이 파일로만 나온다."""
+    r = job(cwd, "show", "--save", env=env)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    with open(r.stdout.strip().split(": ", 1)[1], encoding="utf-8") as f:
+        return f.read()
+
+
 def hook(path, payload, env=None, crash=False):
     """훅을 부른다. 훅은 죽어도 종료 코드 0 으로 끝나 막지도 허용하지도 않고 stderr 에 `fade <훅 이름>:` 만 남기니,
     그 글이 있으면 테스트를 실패시킨다. 일부러 죽이는 테스트만 crash=True 로 연다."""

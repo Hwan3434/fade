@@ -80,39 +80,16 @@ class ShortCallTextTest(unittest.TestCase):
         self.assertEqual(found, [])
 
 
-BODY_WORD = re.compile(r"본문|PR (body|description)", re.I)
+class FullRecordTextTest(unittest.TestCase):
+    """PR 에는 사람이 읽는 요약만 간다. 기록 전문을 PR 본문에 붙였더니 13만 자가 되어 GitHub 한도에 걸렸고,
+    PR 댓글에 붙였더니 77만 자가 되어 댓글이 실패했다. 전문을 내던 `show --full` 은 지웠다."""
 
-
-def sentences(text):
-    """글을 문장으로 나눈다. 줄바꿈과 문장 끝 마침표(., 。)에서 끊는다."""
-    return [s for s in re.split(r"(?<=\.)\s+|(?<=。)|\n", text) if s.strip()]
-
-
-def pastes_full_into_body(text):
-    """PR 본문을 말하는 문장이 기록 전문(`show --full`)도 말하면 그 문장들. 전문을 본문에 붙이게 하는 글이다."""
-    return [s for s in sentences(text) if BODY_WORD.search(s) and "--full" in s]
-
-
-class PrBodyTextTest(unittest.TestCase):
-    """PR 본문은 사람이 읽는 요약이다. 기록 전문을 붙였더니 본문이 13만 자가 되어 GitHub 한도(65,536자)에 걸렸다."""
-
-    def test_어느_글도_PR_본문에_기록_전문을_붙이게_하지_않는다(self):
+    def test_어느_글도_지운_show_full_을_부르지_않는다(self):
         found = []
-        for rel in plugin_files() + list(READMES):
-            found += ["%s: %s" % (rel, s) for s in pastes_full_into_body(read(rel))]
+        for rel in plugin_files() + list(READMES) + ["docs/overview.html"]:
+            found += ["%s:%d: %s" % (rel, i, line.strip()) for i, line in enumerate(read(rel).splitlines(), 1)
+                      if re.search(r"show\b[^\n]*--full|--full\b[^\n]*show", line)]
         self.assertEqual(found, [])
-
-    def test_검사가_전문을_본문에_붙이는_옛_문장을_잡는다(self):
-        for old in ("2. 커밋하고 push 하고, 브랜치에 PR 이 없으면 연다. 본문 맨 앞에 결과를 쓰고, 그 아래에 "
-                    "`job.py show --full` 의 출력을 붙인다(로그 파일은 이 맥에만 있어서 내용째 붙인다).",
-                    "- 기록을 볼 때는 `job.py show` 를 쓴다. `job.py show --full` 은 PR 본문과 PR 댓글에 붙일 때만 돌린다.",
-                    "--full 이면 명령 전문도 붙인다. PR 본문에는 --full 을 붙인다.",
-                    "Paste the `job.py show --full` output into the PR body.",
-                    "Put `job.py show --full` in the PR description."):
-            self.assertTrue(pastes_full_into_body(old), old)
-        for new in ("본문은 사람이 읽는 요약이다. 기록 전문은 보고 단계에서 PR 댓글로 단다.",
-                    "PR 이 있으면 `job.py show --full | gh pr comment <PR 번호> --body-file -` 로 단다."):
-            self.assertFalse(pastes_full_into_body(new), new)
 
 
 class TakeConditionsTest(unittest.TestCase):

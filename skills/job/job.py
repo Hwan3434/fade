@@ -116,10 +116,10 @@ JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 
                                          start 와 같이 다른 PR 의 커밋이 섞였는지 본다(병합 훅은 이것을 보지 않는다).
                                          이 작업의 PR 은 head 브랜치가 지금 브랜치나 앞 이름이거나 주소가 기록한 PR 인 것이다
   job.py merged  <병합 커밋> [<base CI 결과>]
-  job.py show [--full] [--save]          기록. 첫 줄은 상태다. 기본은 완료 기준마다 한 줄(이름, 종료 코드, 커밋)이다.
-                                         --full 이면 명령 전문, 파일 경로, 로그 내용도 붙인다. PR 의 기록 댓글에는 --full 을 단다.
-                                         --save 는 --full 의 출력을 찍지 않고 작업 폴더의 report.md(워크트리가 지워져도 남는다)에
-                                         쓰고 그 절대 경로만 찍는다. PR 이 없거나 기록 댓글이 실패한 작업의 보고가 가리킨다
+  job.py show [--save]                   기록의 요약. 첫 줄은 상태다. 완료 기준마다 한 줄(이름, 무엇으로 확인했는지, 종료 코드,
+                                         커밋)이고 명령 출력과 파일 경로는 내지 않는다. PR 의 기록 댓글에는 이것만 단다.
+                                         --save 는 명령 전문, 파일 경로, 로그 내용까지 붙인 기록 전문을 찍지 않고 작업 폴더의
+                                         report.md(워크트리가 지워져도 남는다)에 쓰고 그 절대 경로만 찍는다. 보고가 이 파일을 가리킨다
   job.py folder  [try|reports]           작업 폴더의 절대 경로를 찍는다(없으면 만든다). try 면 써 보기의 화면과 출력 파일을 둘
                                          try/<짧은 HEAD>/, reports 면 리뷰어와 테스터의 보고가 남는 agent-reports/ 다.
                                          작업 기록이 없으면 fade-jobs/no-job/ 이다. 기록은 바꾸지 않는다
@@ -141,8 +141,9 @@ import tempfile
 import time
 
 TAIL = 40
+SHOWN = 3  # show 요약이 기준마다 이름을 보이는 증거 수. 나머지는 「외 N개」로 줄여 증거가 수십 개여도 한 줄이 짧다
 # 명령마다 받는 옵션. 여기 없는 명령은 옵션을 받지 않는다. --paths 는 뒤에 경로들을 받는다
-OPTIONS = {"start": ("--pr-only", "--base"), "review": ("--minor", "--spec", "--dropped"), "show": ("--full", "--save"),
+OPTIONS = {"start": ("--pr-only", "--base"), "review": ("--minor", "--spec", "--dropped"), "show": ("--save",),
            "evidence": ("--paths",), "log": ("--paths",), "tried": ("--paths", "--from"), "drop": ("--tried",),
            "ask": ("--stop",)}
 VALUED = ("--dropped", "--from", "--base")  # --이름=값 꼴로 값을 받는 옵션. 나머지 옵션에 = 이 붙으면 모르는 옵션이다
@@ -583,11 +584,11 @@ def brief(text):
 
 
 def name_of(record):
-    """낡은 증거나 써 보기를 가리킬 짧은 이름."""
-    if record.get("what") or record.get("cmd"):
-        return "`%s`" % brief(record.get("what") or record["cmd"])
-    # 복사본 이름의 해시 대신 원본 이름을 보인다
-    return "`%s`" % brief(", ".join(os.path.basename(f) for f in record.get("sources") or record["files"]))
+    """낡은 증거나 써 보기, 요약의 증거를 가리킬 짧은 이름. 명령이면 명령, 파일이면 파일 이름(복사본 이름의 해시 대신
+    원본 이름)이다. 줄이기 전에 가린다. 줄인 뒤에는 잘린 토큰과 홈 경로가 가림 꼴에 맞지 않아 앞부분이 PR 댓글에 남는다."""
+    name = (record.get("what") or record.get("cmd")
+            or ", ".join(os.path.basename(f) for f in record.get("sources") or record["files"]))
+    return "`%s`" % brief(redact(mask(name)))
 
 
 def put(records, new, same):
@@ -989,7 +990,7 @@ def commits(records):
 
 
 def detail(record):
-    """--full 에서 증거나 써 보기 하나에 붙이는 괄호들."""
+    """기록 전문에서 증거나 써 보기 하나에 붙이는 괄호들."""
     return ((" (명령 `%s`, 종료 코드 %d)" % (record["cmd"], record["code"]) if record.get("cmd") else "")
             + (" (커밋 %s)" % at(record) if record.get("head") else "")
             + (" (기대는 경로 %s)" % ", ".join(record["paths"]) if record.get("paths") else ""))
@@ -1029,8 +1030,11 @@ def show(state, cwd, full=False):
             lines += file_lines(e["files"])
         for c in [] if full else dict.fromkeys(e["criterion"] for e in state["evidence"]):
             group = [e for e in state["evidence"] if e["criterion"] == c]
-            codes = ", ".join(str(e["code"]) for e in group if e.get("cmd"))
-            lines.append("  - %s (증거 %d개%s, 커밋 %s)" % (c, len(group), ", 종료 코드 " + codes if codes else "", commits(group)))
+            codes = ", ".join(dict.fromkeys(str(e["code"]) for e in group if e.get("cmd")))
+            failed_first = sorted(group, key=lambda e: not (e.get("cmd") and e["code"]))  # 실패가 「외 N개」에 숨지 않게
+            names = ", ".join(name_of(e) for e in failed_first[:SHOWN]) + (" 외 %d개" % (len(group) - SHOWN) if len(group) > SHOWN else "")
+            lines.append("  - %s — %s (증거 %d개%s, 커밋 %s)" % (c, names, len(group), ", 종료 코드 " + codes if codes else "",
+                                                          commits(group)))
     if state["tried"]:
         lines.append("- 직접 써 보기:")
         for t in state["tried"]:
@@ -1571,7 +1575,7 @@ def main(argv):
                 f.write(show(state, cwd, full=True) + "\n")
             print("기록 전문을 썼다: " + path)
         else:
-            print(show(state, cwd, full="--full" in options))
+            print(show(state, cwd))
         return
     # 기록 명령은 무엇을 기록했는지(said)만 찍는다. 기록 전체는 show, 빠진 것은 check 가 낸다
     if cmd == "scope":

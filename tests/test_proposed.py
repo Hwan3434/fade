@@ -7,7 +7,7 @@ import tempfile
 import time
 import unittest
 
-from helpers import ROOT, commit_and_switch, commit_file, fake_gh, gh_calls, git_repo, hook, job, must
+from helpers import ROOT, commit_and_switch, commit_file, fake_gh, gh_calls, git_repo, hook, job, must, saved
 from test_review_runs import REVIEW_GATE, Transcript
 
 HARDENER = "fade:hardener"
@@ -158,9 +158,7 @@ class ProposedTest(unittest.TestCase):
         del state["proposed"]
         with open(path, "w", encoding="utf-8") as f:
             json.dump(state, f)
-        r = job(self.cwd, "show", "--full")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("검사 제안", r.stdout)
+        self.assertNotIn("검사 제안", saved(self.cwd))
         self.assertIn(MISSING, self.check())
 
     def test_fade_플러그인_레포에서는_검사_제안을_요구하지_않는다(self):

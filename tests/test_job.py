@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from helpers import JOB, ROOT, commit_and_switch, git_repo, job, mistakes
+from helpers import JOB, ROOT, commit_and_switch, git_repo, job, mistakes, saved
 
 
 class JobTest(unittest.TestCase):
@@ -47,7 +47,7 @@ class JobTest(unittest.TestCase):
         inner = '"%s" "%s" evidence "%s" "%s"' % (sys.executable, JOB, "도는 동안 남긴 증거", self.shot())
         self.assertEqual(job(self.cwd, "log", "기준", inner).returncode, 0)
         self.assertEqual(job(self.cwd, "red", inner.replace("도는 동안", "red 가 도는 동안") + " && false").returncode, 0)
-        criteria = [l.split(" (")[0] for l in job(self.cwd, "show").stdout.splitlines() if l.startswith("  - ")]
+        criteria = [l.split(" — ")[0] for l in job(self.cwd, "show").stdout.splitlines() if l.startswith("  - ")]
         self.assertEqual(sorted(criteria), sorted(["  - 기준", "  - 도는 동안 남긴 증거", "  - red 가 도는 동안 남긴 증거"]))
 
     def test_여럿을_함께_돌려도_기록이_사라지지_않는다(self):
@@ -186,7 +186,7 @@ class JobTest(unittest.TestCase):
         self.start()
         r = job(self.cwd, "log", "기준 1", "echo 기대=3 실제=$((1+2))")
         self.assertEqual(r.returncode, 0, r.stderr)
-        show = job(self.cwd, "show", "--full").stdout
+        show = saved(self.cwd)
         self.assertIn("기준 1", show)
         [log] = [line.strip()[2:] for line in show.splitlines() if line.strip().endswith(".log")]
         with open(log, encoding="utf-8") as f:
@@ -353,7 +353,7 @@ class JobTest(unittest.TestCase):
         r = job(self.cwd, "show", "--ful")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("모르는 옵션: --ful", r.stderr)
-        self.assertEqual(job(self.cwd, "show", "--full").returncode, 0)
+        self.assertEqual(job(self.cwd, "show", "--save").returncode, 0)
         r = job(self.cwd, "review", "0", "--mino")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("모르는 옵션: --mino", r.stderr)
@@ -473,7 +473,7 @@ class JobTest(unittest.TestCase):
         self.start()
         job(self.cwd, "evidence", "기준 A", self.shot())
         job(self.cwd, "log", "기준 B", "seq 1 60")
-        path = [line.strip()[2:] for line in job(self.cwd, "show", "--full").stdout.splitlines()
+        path = [line.strip()[2:] for line in saved(self.cwd).splitlines()
                 if line.strip().endswith(".log")][0]
         self.assertTrue(path.endswith("01.log"), path)
         text = open(path, encoding="utf-8").read()
@@ -486,11 +486,10 @@ class JobTest(unittest.TestCase):
         open(shot, "w").close()
         job(self.cwd, "evidence", "기준", shot)
         home = os.path.realpath(self.cwd)
-        r = subprocess.run([sys.executable, JOB, "show", "--full"], cwd=self.cwd, capture_output=True, text=True,
-                           env=dict(os.environ, HOME=home))
-        self.assertIn("~/.git/fade-jobs/", r.stdout)
-        self.assertIn("/s.png", r.stdout)
-        self.assertNotIn(home, r.stdout)
+        out = saved(self.cwd, env=dict(os.environ, HOME=home))
+        self.assertIn("~/.git/fade-jobs/", out)
+        self.assertIn("/s.png", out)
+        self.assertNotIn(home, out)
 
     def test_증거마다_찍은_커밋을_적는다(self):
         self.start()
@@ -501,14 +500,14 @@ class JobTest(unittest.TestCase):
                                         text=True).stdout.strip())
             job(self.cwd, "evidence", criterion, self.shot(criterion + ".png"))
         out = job(self.cwd, "show").stdout.splitlines()
-        self.assertIn("  - 기준 A (증거 1개, 커밋 %s)" % heads[0][:7], out)
-        self.assertIn("  - 기준 B (증거 1개, 커밋 %s)" % heads[1][:7], out)
+        self.assertIn("  - 기준 A — `기준 A.png` (증거 1개, 커밋 %s)" % heads[0][:7], out)
+        self.assertIn("  - 기준 B — `기준 B.png` (증거 1개, 커밋 %s)" % heads[1][:7], out)
 
-    def test_show_full_은_로그_내용을_붙인다(self):
+    def test_show_save_는_로그_내용을_붙인다(self):
         self.start()
         job(self.cwd, "log", "기준", "echo 실제=$((1+2))")
         self.assertNotIn("실제=3", job(self.cwd, "show").stdout)
-        self.assertIn("실제=3", job(self.cwd, "show", "--full").stdout)
+        self.assertIn("실제=3", saved(self.cwd))
 
     def test_show_는_PR_기록_댓글에_달_기록을_낸다(self):
         self.start()

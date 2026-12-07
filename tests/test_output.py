@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from helpers import ROOT, commit_and_switch, git_repo, job
+from helpers import ROOT, commit_and_switch, git_repo, job, saved
 
 BIN = os.path.join(ROOT, "bin")
 WHOLE = ("## 작업 기록", "병합 전에 빠진 것", "상태:")  # show 의 머리, 빠진 것 목록, 상태 줄
@@ -115,7 +115,7 @@ class ShowCheckTest(unittest.TestCase):
     def test_show_는_빠진_것을_찍지_않고_check_만_찍는다(self):
         commit_and_switch(self.cwd, "feat/x")
         job(self.cwd, "start", "--base=main", "작업")
-        show = job(self.cwd, "show").stdout + job(self.cwd, "show", "--full").stdout
+        show = job(self.cwd, "show").stdout + saved(self.cwd)
         self.assertNotIn("병합 전에 빠진 것", show)
         self.assertNotIn("증거: 완료 기준에 붙인 로그나 스크린샷이 없다", show)
         check = job(self.cwd, "check")
@@ -126,15 +126,17 @@ class ShowCheckTest(unittest.TestCase):
         wt = os.path.join(self.cwd, "wt")
         subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/x", wt], cwd=self.cwd, check=True)
         job(wt, "start", "--base=main", "작업")
-        job(wt, "log", "기준", "echo 실제=3")
-        full = job(wt, "show", "--full").stdout
+        job(wt, "log", "기준", "echo 실제=$((1+2))")
         r = job(wt, "show", "--save")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(r.stdout.splitlines()), 1, r.stdout)
         path = r.stdout.strip().split()[-1]
         self.assertTrue(os.path.isabs(path), path)
         with open(path, encoding="utf-8") as f:
-            self.assertEqual(f.read(), full)
+            full = f.read()
+        self.assertEqual(full.splitlines()[0], "상태: 진행 중")
+        self.assertIn("실제=3", full)  # 명령 글이 아니라 로그에만 나오는 글자
+        self.assertIn("01.log", full)
         subprocess.run(["git", "worktree", "remove", "--force", wt], cwd=self.cwd, check=True)
         self.assertTrue(os.path.isfile(path), path)
         common = os.path.realpath(os.path.join(self.cwd, ".git"))

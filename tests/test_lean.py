@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import ROOT, commit_and_switch, commit_file, copied, git_repo, job, must
+from helpers import ROOT, commit_and_switch, commit_file, copied, git_repo, job, must, saved
 
 GIT = ["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid"]
 
@@ -200,7 +200,7 @@ class EvidencePathsTest(Base):
     def test_절대_경로로_적어도_레포_기준으로_남는다(self):
         r = job(self.cwd, "log", "기준 1", "echo 1", "--paths", os.path.join(self.cwd, "src", "a.py"))
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("기대는 경로 src/a.py", job(self.cwd, "show", "--full").stdout)
+        self.assertIn("기대는 경로 src/a.py", saved(self.cwd))
 
     def test_레포_밖_경로는_거부한다(self):
         self.assertNotEqual(job(self.cwd, "log", "기준 1", "echo 1", "--paths", self.out.name).returncode, 0)
@@ -271,7 +271,7 @@ class TriedPathsTest(Base):
         job(self.cwd, "tried", "새 방식", self.shot())
         out = self.check()
         self.assertNotIn("직접 써 보기", out)
-        self.assertNotIn("옛 방식", job(self.cwd, "show", "--full").stdout)
+        self.assertNotIn("옛 방식", saved(self.cwd))
 
 
 class ReviewBase(Base):
@@ -419,30 +419,77 @@ class ShowTest(Base):
         job(self.cwd, "evidence", "기준 2", self.shot("화면.png"))
         job(self.cwd, "tried", "명령으로 써 봄", self.shot("try.png"), "--paths", "src/a.py")
 
-    def test_기본_출력은_기준마다_한_줄이고_명령과_파일_경로가_없다(self):
+    def test_기본_출력은_기준마다_한_줄이고_무엇으로_확인했는지만_보인다(self):
         self.fill()
         out = job(self.cwd, "show").stdout
         head = subprocess.run(["git", "rev-parse", "--short=7", "HEAD"], cwd=self.cwd, capture_output=True,
                               text=True).stdout.strip()
         line = [x for x in out.splitlines() if "기준 1" in x]
         self.assertEqual(len(line), 1, out)
-        for word in ("증거 2개", "종료 코드 0, 3", "커밋 " + head):
+        for word in ("`echo 경우=A`", "`echo 경우=B; exit 3`", "증거 2개", "종료 코드 0, 3", "커밋 " + head):
             self.assertIn(word, line[0])
-        for word in ("echo 경우", ".log", "화면.png", "try.png", "src/a.py"):
+        [line] = [x for x in out.splitlines() if "기준 2" in x]
+        self.assertIn("`화면.png`", line)  # 파일이면 파일 이름만
+        for word in (".log", "fade-try", self.cwd, "try.png", "src/a.py"):
             self.assertNotIn(word, out)
-        self.assertIn("기준 2", out)
         self.assertIn("명령으로 써 봄", out)
 
-    def test_full_은_명령_전문과_로그_경로와_기대는_경로를_낸다(self):
+    def test_요약은_로그와_출력의_크기와_증거_수에_따라_늘지_않는다(self):
+        """기록이 큰 작업도 PR 댓글로 다는 요약은 일정한 크기다. 한 job 의 전문이 77만 자가 되어 댓글이 실패했다."""
+        def size(cwd):
+            out = job(cwd, "show").stdout
+            self.assertNotIn("출2력", out)  # 명령 출력은 한 줄도 나오지 않는다. 명령 글에는 「출%g력」만 있다
+            self.assertNotIn(".log", out)
+            return len(out)
+
+        def record(cwd, n):  # 같은 명령, 출력 줄 수만 다르다
+            env = dict(os.environ, N=str(n))
+            job(cwd, "red", "seq -f '출%g력' 1 $N; exit 1", env=env)
+            job(cwd, "log", "기준 1", "seq -f '출%g력' 1 $N", env=env)
+
+        other = copied(self.origin)
+        self.addCleanup(other.cleanup)
+        record(other.name, 3)
+        record(self.cwd, 3000)
+        small = size(other.name)
+        self.assertEqual(size(self.cwd), small)
+        for i in range(30):  # 증거 수십 개, 명령마다 긴 글
+            job(self.cwd, "log", "기준 1", "echo %d %s; seq -f '출%%g력' 1 300" % (i, "x" * 200))
+        many = size(self.cwd)
+        self.assertLess(many - small, 400)
+        [line] = [x for x in job(self.cwd, "show").stdout.splitlines() if "기준 1" in x]
+        self.assertIn("외 28개", line)
+        self.assertIn("증거 31개, 종료 코드 0,", line)  # 같은 종료 코드는 한 번만
+        self.assertNotIn("0, 0", line)
+        job(self.cwd, "scope", "pr")  # PR 까지만인 작업: 범위 글만 바뀐다
+        scoped = size(self.cwd)
+        self.assertLess(abs(scoped - many), 5)
+        job(self.cwd, "ask", "--stop", "멈춘 이유")  # 멈춘 작업: 상태 줄과 질문만 는다
+        self.assertLess(size(self.cwd) - scoped, 100)
+
+    def test_실패한_증거는_외_N개에_숨지_않고_앞에_보인다(self):
+        for i in range(4):
+            job(self.cwd, "log", "기준 1", "echo 통과 %d" % i)
+        job(self.cwd, "log", "기준 1", "echo 실패; exit 2")
+        [line] = [x for x in job(self.cwd, "show").stdout.splitlines() if "기준 1" in x]
+        self.assertTrue(line.startswith("  - 기준 1 — `echo 실패; exit 2`, `echo 통과 0`"), line)
+        self.assertIn("외 2개", line)
+
+    def test_show_full_은_모르는_옵션이다(self):
+        r = job(self.cwd, "show", "--full")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("모르는 옵션: --full", r.stderr)
+
+    def test_save_파일은_명령_전문과_로그_경로와_기대는_경로를_낸다(self):
         self.fill()
-        out = job(self.cwd, "show", "--full").stdout
+        out = saved(self.cwd)
         for word in ("echo 경우=A", "echo 경우=B; exit 3", "01.log", "02.log", "화면.png", "try.png", "src/a.py"):
             self.assertIn(word, out)
 
-    def test_기본_출력이_full_보다_짧다(self):
+    def test_기본_출력이_save_파일보다_짧다(self):
         self.fill()
         short = job(self.cwd, "show").stdout.splitlines()
-        full = job(self.cwd, "show", "--full").stdout.splitlines()
+        full = saved(self.cwd).splitlines()
         self.assertLess(len(short), len(full))
         self.assertEqual(len([x for x in short if x.startswith("  - ")]), 3)  # 기준 둘과 써 보기 하나
 
