@@ -30,7 +30,9 @@ JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 
                                          origin/<base>..HEAD 에 이 작업이 아닌 PR 의 커밋이 있으면(다른 작업 브랜치 위에 땄다)
                                          시작하지 않는다(check 와 같은 검사). 판정하지 못하면(원격 없음, gh 실패) 알림 한 줄만 낸다
                                          옵션은 다른 인자의 앞뒤 어디에 써도 읽는다(--paths 는 뒤의 인자를 모두 경로로 받으니 맨 끝에 쓴다). 모르는 옵션(-- 로 시작하고 띄어쓰기가 없는 인자)은
-                                         어느 명령에서든 받지 않는다. -- 로 시작하는 한 단어를 제목, 요약, 이유 같은 값으로 넣으려면
+                                         어느 명령에서든 받지 않는다. 띄어쓰기가 든 인자의 첫 낱말(= 앞까지)이 그 명령의 옵션 이름이면
+                                         옵션과 값이 뭉쳐 들어온 것으로 보고 받지 않는다(zsh 의 따옴표 없는 변수). -- 로 시작하는 한 단어나
+                                         그 명령의 옵션 이름으로 시작하는 글을 제목, 요약, 이유 같은 값으로 넣으려면
                                          그 앞에 -- 를 따로 둔다. 그 뒤의 인자는 모두 값이다 (job.py ask -- --x)
                                          값 인자가 그 명령이 받는 수보다 많으면 버리지 않고 거부한다(evidence, tried 의 파일은 수가 없다)
   job.py scope   merge|pr                범위를 바꾼다 (사용자가 범위를 바꿨을 때)
@@ -168,11 +170,12 @@ OPTIONS = {"start": ("--pr-only", "--base"), "red": ("--at", "--paths"), "review
 TRAILING = ("--paths", "--patch")  # 뒤의 인자를 모두 경로로 받는 옵션
 VALUED = ("--dropped", "--from", "--base", "--at")  # --이름=값 꼴로 값을 받는 옵션. 나머지 옵션에 = 이 붙으면 모르는 옵션이다
 # 명령마다 받는 값 인자 수의 상한. 넘치면 말없이 버리지 않고 거부한다. 파일을 여러 개 받는 evidence, tried 와
-# parse 를 거치지 않는 hooks 는 상한이 없다(뭉친 인자는 「없는 파일」로 드러난다)
+# parse 를 거치지 않는 hooks 는 상한이 없다(그 명령의 옵션으로 시작하지 않는 뭉친 인자는 「없는 파일」로 드러난다)
 MOST = {"start": 1, "scope": 1, "red": 1, "green": 0, "no-test": 1, "log": 2, "drop": 1, "try-na": 1,
         "review-files": 1, "review": 2, "door": 2, "ask": 1, "answered": 2, "slip": 2, "mark": 2, "pr": 1,
         "proposed": 2, "check": 0, "merged": 2, "show": 0, "folder": 1}
-OPTION = re.compile(r"--\S+")  # 띄어쓰기가 든 글(「--pr-only 를 고친다」)은 옵션이 아니다
+# 띄어쓰기가 든 글은 옵션이 아니다. 그 명령의 옵션 이름으로 시작하면 parse 가 뭉친 옵션으로 보고 거부한다(clumped)
+OPTION = re.compile(r"--\S+")
 COMMANDS = re.findall(r"^  job\.py (\S+)", __doc__, re.M)
 
 
@@ -701,9 +704,26 @@ def is_ancestor(cwd, old, new):
     return r.returncode == 0
 
 
+def clumped(cmd, a):
+    """낱말이 둘 이상이고 첫 낱말(= 앞까지)이 그 명령의 옵션 이름인가. 따옴표 없는 zsh 변수로 옵션과 값이 뭉친 꼴이다."""
+    words = a.split()
+    return len(words) > 1 and words[0].split("=", 1)[0] in OPTIONS.get(cmd, ())
+
+
+def zsh_hint(cmd, clump):
+    """뭉친 인자를 배열로 넘기는 zsh 예시. 걸린 그 명령과 그 인자로 쓴다. 값을 받는 옵션(VALUED)은 --이름=값 꼴로만
+    받으니 띄어 쓴 값을 = 로 붙여 보인다(--dropped 2 를 그대로 나누면 맨 --dropped 로 다시 거부된다)."""
+    words = clump.split()
+    if words[0] in VALUED:
+        words[:2] = [words[0] + "=" + words[1]]
+    return (" zsh 는 따옴표 없는 변수($P)를 낱말로 나누지 않아 옵션과 그 뒤의 값이 인자 하나로 들어온다. 배열로 넘긴다: "
+            'P=(%s); job.py %s ... "${P[@]}"' % (shlex.join(words), cmd))
+
+
 def parse(cmd, args):
     """옵션 판정은 모든 명령이 여기 한 곳에서 한다. (값 인자, 옵션들, --paths·--patch 뒤의 경로 또는 None)을 돌려준다.
-    맨 처음 나온 -- 뒤의 인자는 모두 값이다. -- 로 시작하는 한 단어를 제목, 요약, 이유로 넣는 자리다."""
+    맨 처음 나온 -- 뒤의 인자는 모두 값이다. -- 로 시작하는 한 단어나 그 명령의 옵션 이름으로 시작하는 글을
+    제목, 요약, 이유로 넣는 자리다."""
     end = args.index("--") if "--" in args else len(args)
     head, tail = args[:end], args[end + 1:]
     known = OPTIONS.get(cmd, ())
@@ -720,15 +740,16 @@ def parse(cmd, args):
             sys.exit("%s 는 한 번만 쓴다\n%s" % (trail, usage(cmd)))
     options = [a for a in head if OPTION.fullmatch(a)]
     values = [a for a in head if a not in options] + tail
+    clump = next((a for a in head if a not in options and clumped(cmd, a)), None)
+    if clump:
+        sys.exit("옵션과 값이 인자 하나로 들어왔다: %s.%s\n값으로 넣으려는 글이면 -- 뒤에 둔다. 그 뒤의 인자는 모두 값이다: "
+                 "job.py %s ... -- %s\n%s" % (clump, zsh_hint(cmd, clump), cmd, shlex.quote(clump), usage(cmd)))
     if cmd == "start" and any(a.startswith("--base=") and not a[len("--base="):].strip() for a in head):
         sys.exit(NO_BASE)  # 공백만 든 값(--base="  ")은 옵션 꼴이 아니라 값 인자로 읽힌다
     extra = values[MOST[cmd]:] if cmd in MOST else []
     if extra:
-        hint = ""
-        if any(a.startswith("--") and len(a.split()) > 1 for a in extra):
-            hint = ("\n-- 로 시작하고 띄어쓰기가 든 인자 하나가 들어왔다. zsh 는 따옴표 없는 변수($P)를 낱말로 나누지 않아 "
-                    "옵션과 그 뒤의 값이 인자 하나로 들어온다. 배열로 넘긴다: "
-                    'P=(--paths a b); job.py log "x" "y" "${P[@]}"')
+        clump = next((a for a in extra if a.startswith("--") and len(a.split()) > 1), None)
+        hint = "\n-- 로 시작하고 띄어쓰기가 든 인자 하나가 들어왔다." + zsh_hint(cmd, clump) if clump else ""
         sys.exit("받는 값은 %d개까지다. 남는 인자: %s. 띄어쓰기가 든 값은 따옴표로 묶어 하나로 준다%s\n%s"
                  % (MOST[cmd], ", ".join(extra), hint, usage(cmd)))
     return values, options, paths

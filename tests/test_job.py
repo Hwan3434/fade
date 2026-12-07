@@ -304,8 +304,17 @@ class JobTest(unittest.TestCase):
     def test_start_옵션이_없으면_병합까지다(self):
         self.assertEqual(self.started("제목"), ("제목", False))
 
-    def test_start_는_옵션으로_시작하는_글을_제목으로_받는다(self):
-        self.assertEqual(self.started("--pr-only 를 앞에서도 읽는다")[0], "--pr-only 를 앞에서도 읽는다")
+    def test_start_는_자기_옵션_이름으로_시작하는_띄어쓰기_든_글을_받지_않는다(self):
+        r = job(self.cwd, "start", "--base=main", "--pr-only 를 앞에서도 읽는다")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("-- 뒤에", r.stderr)
+        self.assertIn("작업 기록이 없다", job(self.cwd, "show").stderr)  # 시작되지 않았다
+
+    def test_start_는_대시_두_개_뒤의_옵션_이름으로_시작하는_글을_제목으로_받는다(self):
+        self.assertEqual(self.started("--", "--pr-only 를 고친다"), ("--pr-only 를 고친다", False))
+
+    def test_start_는_받지_않는_옵션_이름으로_시작하는_글을_제목으로_받는다(self):
+        self.assertEqual(self.started("--verbose 를 더한다", "--pr-only"), ("--verbose 를 더한다", True))
 
     def test_start_는_모르는_옵션을_제목으로_삼지_않고_사용법을_낸다(self):
         for args in (("--unatended", "제목"), ("제목", "--unatended"), ("--unatended",)):
