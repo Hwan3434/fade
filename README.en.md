@@ -100,7 +100,7 @@ Subagents the skills launch. Only `hardener` fixes its model: choosing which che
 | `reviewer` | Does not trust the implementer's report; checks the plan against the diff. Read-only |
 | `bug-reviewer` | Reads the diff under review to its last line and looks only for correctness bugs. Read-only |
 | `tester` | Uses the result like a user and only reports. Does not fix |
-| `hardener` | Before the merge, asks which check in that repo could have caught each late-caught problem earlier, and proposes only the checks it ran and confirmed. Proposes only |
+| `hardener` | Before the merge, asks which check in that repo could have caught each late-caught problem earlier, and proposes only the checks it ran and confirmed. Skips anything already in the latest base branch or in an open proposal issue. Proposes only |
 
 ## Structure
 

@@ -456,8 +456,18 @@ class RepoTest(unittest.TestCase):
 
 
 class ReviewChangedTest(ReviewBase):
-    """리뷰를 맡긴 하위 에이전트가 「읽기만」을 어기고 워크트리 파일을 고쳤다 되돌린 일이 있었다. review-files 와 review
-    사이에 워크트리 파일이 바뀌면 리뷰를 받지 않는다."""
+    """리뷰를 맡긴 하위 에이전트가 「읽기만」을 어기고 워크트리 파일을 고친 일이 있었다. review-files 와 review 사이에
+    워크트리 파일의 내용이 바뀌면 리뷰를 받지 않는다. 시뮬레이터 빌드처럼 같은 내용으로 다시 쓰는 도구가 수정 시각만
+    바꾼 것은 리뷰가 본 것과 커밋될 것이 같으니 받는다."""
+
+    def write(self, rel, text):
+        with open(os.path.join(self.cwd, rel), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def bump_mtime(self, rel):
+        path = os.path.join(self.cwd, rel)
+        st = os.stat(path)
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
 
     def test_review_files_뒤에_추적하는_파일이_바뀌면_받지_않는다(self):
         commit_file(self.cwd, "src/big.py", lines(20))
@@ -468,16 +478,58 @@ class ReviewChangedTest(ReviewBase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("src/a.py", r.stderr)
 
-    def test_크기가_같고_수정_시각만_바뀌어도_받지_않는다(self):
-        # 실제로 난 일은 고쳤다 되돌린 것이다. 내용과 크기는 같고 수정 시각만 다르다
+    def test_추적하는_파일의_수정_시각만_바뀌면_받는다(self):
         commit_file(self.cwd, "src/big.py", lines(20))
         self.review_files()
-        path = os.path.join(self.cwd, "src", "a.py")
-        st = os.stat(path)
-        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+        self.bump_mtime("src/a.py")
+        r = job(self.cwd, "review", "0", "버그 축만")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_커밋_전_변경이_있는_파일을_같은_내용으로_다시_써도_받는다(self):
+        commit_file(self.cwd, "src/big.py", lines(20))
+        self.write("src/a.py", "a = 2\n")
+        self.write("src/new.py", "n = 1\n")
+        self.review_files()
+        for rel, text in (("src/a.py", "a = 2\n"), ("src/new.py", "n = 1\n")):
+            self.write(rel, text)
+            self.bump_mtime(rel)
+        r = job(self.cwd, "review", "0", "버그 축만")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_커밋_전_변경이_있는_파일의_내용이_바뀌면_받지_않는다(self):
+        commit_file(self.cwd, "src/big.py", lines(20))
+        self.write("src/a.py", "a = 2\n")
+        self.review_files()
+        self.write("src/a.py", "a = 3\n")
         r = job(self.cwd, "review", "0", "버그 축만")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("src/a.py", r.stderr)
+
+    def test_커밋_전_변경을_HEAD_의_내용으로_되돌려도_받지_않는다(self):
+        # 리뷰는 커밋 전 변경이 든 내용을 봤다. 되돌리면 커밋될 것이 리뷰가 본 것과 다르다
+        commit_file(self.cwd, "src/big.py", lines(20))
+        self.write("src/a.py", "a = 2\n")
+        self.review_files()
+        self.write("src/a.py", "a = 1\n")
+        r = job(self.cwd, "review", "0", "버그 축만")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("src/a.py", r.stderr)
+
+    def test_옛_모양_기록이면_죽지_않고_review_files_부터_다시_하라고_한다(self):
+        commit_file(self.cwd, "src/big.py", lines(20))
+        self.review_files()
+        with open(self.state(), encoding="utf-8") as f:
+            state = json.load(f)
+        made = state["review_files"]
+        made.pop("contents", None)
+        made["files"] = {"src/a.py": [1, 6], "src/b.py": [2, 6], "src/big.py": None}
+        with open(self.state(), "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False)
+        r = job(self.cwd, "review", "0", "버그 축만")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("review-files", r.stderr)
+        self.assertNotIn("src/a.py", r.stderr)  # 파일이 바뀐 것이 아니라 기록의 모양이 옛것이다
 
     def test_추적하던_파일을_지워도_받지_않는다(self):
         commit_file(self.cwd, "src/big.py", lines(20))
