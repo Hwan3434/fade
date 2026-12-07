@@ -226,6 +226,187 @@ class HandoffTest(Base):
         self.assertEqual(job(self.cwd, "answered", str(q["id"]), "적용했다").returncode, 0)
 
 
+LONG = ".claude/hooks/long.py"
+LINES = ["line%d\n" % i for i in range(1, 21)]  # 패치는 10행을 바꾼다. 문맥은 7-9, 11-13행이다
+
+
+def commands(text):
+    """안내가 알리는 명령들(백틱으로 감싼 git 명령)을 사람이 터미널에서 돌리듯 낱말로 나눠 돌려준다."""
+    out = []
+    for part in text.split("`")[1::2]:
+        if part.startswith("git -C "):
+            out.append(shlex.split(part))
+    return out
+
+
+class BaseMergeTest(Base):
+    """패치를 넘긴 뒤 base 를 병합해 같은 보호 경로가 바뀐 경우."""
+
+    def setUp(self):
+        super().setUp()
+        self.base_commit(LINES)
+        git(self.cwd, "merge", "-q", "--no-edit", "trunk")
+
+    def base_commit(self, lines):
+        git(self.cwd, "switch", "-q", "trunk")
+        commit_file(self.cwd, LONG, "".join(lines))
+        git(self.cwd, "switch", "-q", "feat/x")
+
+    def merge_base_change(self, change):
+        lines = list(LINES)
+        change(lines)
+        self.base_commit(lines)
+        git(self.cwd, "merge", "-q", "--no-edit", "trunk")
+        return lines
+
+    def hand_long(self):
+        lines = list(LINES)
+        lines[9] = "line10 고침\n"
+        return self.hand(LONG, self.draft("".join(lines), "long.py"))
+
+    def test_패치_밖의_줄만_바뀌면_적용하고_답할_수_있다(self):
+        changes = {"아래 줄": lambda l: l.__setitem__(17, "line18 base\n"),
+                   "위에 줄을 끼움": lambda l: l.__setitem__(slice(0, 0), ["top1\n", "top2\n", "top3\n"])}
+        for name, change in changes.items():
+            with self.subTest(name):
+                self.setUp()
+                q, patch = self.hand_long()
+                self.merge_base_change(change)
+                self.apply(patch)
+                r = job(self.cwd, "answered", str(q["id"]), "적용했다")
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_패치_밖의_줄만_바뀌고_적용하지_않으면_declined_를_받는다(self):
+        q, _ = self.hand_long()
+        self.merge_base_change(lambda l: l.__setitem__(17, "line18 base\n"))
+        r = job(self.cwd, "answered", str(q["id"]), "적용하지 않는다", "--declined")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def assert_mismatch_refused(self, q):
+        """패치가 지금 내용과 맞지 않으면 answered 도 --declined 도 받지 않고, 다시 묻는 길을 알린다."""
+        for extra in ((), ("--declined",)):
+            r = job(self.cwd, "answered", str(q["id"]), "답", *extra)
+            self.assertNotEqual(r.returncode, 0, extra)
+            self.assertIn("ask --stop", r.stderr, extra)
+            self.assertIn("--patch", r.stderr, extra)
+            self.assertEqual(commands(r.stderr), [], (extra, r.stderr))  # 이 상태에서 통하지 않는 git apply 를 알리지 않는다
+        self.assertIsNone(self.state()["questions"][q["id"] - 1]["answer"])
+
+    def test_바뀐_줄이나_문맥이_겹치면_새_패치로_다시_물어_앞_질문을_닫는다(self):
+        changes = {"바뀐 줄": lambda l: l.__setitem__(9, "line10 base\n"),
+                   "문맥 줄": lambda l: l.__setitem__(11, "line12 base\n")}
+        for name, change in changes.items():
+            with self.subTest(name):
+                self.setUp()
+                q1, _ = self.hand_long()
+                now = self.merge_base_change(change)
+                self.assert_mismatch_refused(q1)
+                # 초안은 base 를 병합한 뒤의 워크트리 내용에서 새로 딴다
+                draft = list(now)
+                draft[9] = draft[9].rstrip("\n") + " 고침\n"
+                q2, p2 = self.hand(LONG, self.draft("".join(draft), "long2.py"), summary="병합 뒤 내용에 맞춰 다시 넘긴다")
+                old = self.state()["questions"][q1["id"] - 1]
+                self.assertIsNone(old["answer"])
+                self.assertIn("새 질문", old["closed"])
+                self.assertIn(str(q2["id"]), old["closed"])
+                show = must(job(self.cwd, "show")).stdout
+                self.assertIn("닫은 질문: %d." % q1["id"], show)
+                self.assertNotEqual(job(self.cwd, "answered", str(q1["id"]), "적용했다").returncode, 0)
+                # 새 질문은 지금처럼 적용을 확인해야 닫힌다
+                self.assertNotEqual(job(self.cwd, "answered", str(q2["id"]), "적용했다").returncode, 0)
+                self.apply(p2)
+                r = job(self.cwd, "answered", str(q2["id"]), "적용했다")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(read(os.path.join(self.cwd, LONG)), "".join(draft))
+
+    def test_적용_판정이_서는_앞_질문은_새_패치로_닫지_않는다(self):
+        q1, _ = self.hand_long()  # 패치 전 그대로라 정방향이 걸린다
+        lines = list(LINES)
+        lines[9] = "line10 다르게\n"
+        q2, _ = self.hand(LONG, self.draft("".join(lines), "long2.py"))
+        self.assertNotIn("closed", self.state()["questions"][q1["id"] - 1])
+
+    def test_다른_파일만_바꾸는_새_패치로는_앞_질문을_닫지_않는다(self):
+        q1, _ = self.hand_long()
+        self.merge_base_change(lambda l: l.__setitem__(9, "line10 base\n"))
+        self.hand(GUARD, self.draft("print('guard')\nprint('다른 파일')\n"))
+        self.assertNotIn("closed", self.state()["questions"][q1["id"] - 1])
+        self.assert_mismatch_refused(q1)
+
+    def test_패치가_아닌_새_질문으로는_앞_질문을_닫지_않는다(self):
+        q1, _ = self.hand_long()
+        self.merge_base_change(lambda l: l.__setitem__(9, "line10 base\n"))
+        must(job(self.cwd, "ask", "--stop", "패치 없이 묻는다"))
+        self.assertNotIn("closed", self.state()["questions"][q1["id"] - 1])
+
+    def test_일부만_적용된_앞_질문은_새_패치로_닫지_않는다(self):
+        lines = list(LINES)
+        lines[9] = "line10 고침\n"
+        q1, p1 = self.hand(LONG, self.draft("".join(lines), "long.py"),
+                           GUARD, self.draft("print('guard')\nprint('2')\n"))
+        subprocess.run(["git", "-C", self.cwd, "apply", "--include=" + GUARD, p1], check=True)
+        lines[9] = "line10 또 다르게\n"
+        self.hand(LONG, self.draft("".join(lines), "long2.py"))
+        self.assertNotIn("closed", self.state()["questions"][q1["id"] - 1])
+
+
+class PartialTest(Base):
+    """사람이 패치를 일부만 적용한 상태. 안내가 그 상태에서 통하는 명령을 알린다."""
+
+    def hand_three(self):
+        return self.hand(GUARD, self.draft("print('guard')\nprint('2')\n"),
+                         ".claude/settings.json", self.draft("{}\n", "settings.json"),
+                         ".claude/hooks/x[1].py", self.draft("print('x')\n", "x1.py", 0o755))
+
+    def run_commands(self, stderr):
+        cmds = commands(stderr)
+        self.assertTrue(cmds, stderr)
+        for cmd in cmds:
+            subprocess.run(cmd, check=True)
+
+    def test_일부_적용이면_남은_파일만_적용하는_명령을_알린다(self):
+        q, patch = self.hand_three()
+        subprocess.run(["git", "-C", self.cwd, "apply", "--include=" + GUARD, patch], check=True)
+        r = job(self.cwd, "answered", str(q["id"]), "적용했다")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("일부", r.stderr)
+        for cmd in commands(r.stderr):
+            self.assertTrue(any(a.startswith("--include=") for a in cmd), cmd)  # 패치 전체를 다시 적용하라고 하지 않는다
+        self.run_commands(r.stderr)
+        r = job(self.cwd, "answered", str(q["id"]), "적용했다")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(read(os.path.join(self.cwd, ".claude/hooks/x[1].py")), "print('x')\n")
+
+    def test_일부_적용이면_declined_는_적용된_파일만_되돌리는_명령을_알린다(self):
+        q, patch = self.hand_three()
+        subprocess.run(["git", "-C", self.cwd, "apply", "--include=" + GUARD, "--include=.claude/settings.json", patch],
+                       check=True)
+        r = job(self.cwd, "answered", str(q["id"]), "안 한다", "--declined")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("일부", r.stderr)
+        for cmd in commands(r.stderr):
+            self.assertTrue(any(a.startswith("--include=") for a in cmd), cmd)
+        self.run_commands(r.stderr)
+        r = job(self.cwd, "answered", str(q["id"]), "안 한다", "--declined")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(git(self.cwd, "status", "--porcelain"), "")
+
+    def test_다_적용됐으면_declined_는_패치째_되돌리는_명령을_알린다(self):
+        q, patch = self.hand_three()
+        self.apply(patch)
+        r = job(self.cwd, "answered", str(q["id"]), "안 한다", "--declined")
+        self.assertNotEqual(r.returncode, 0)
+        self.run_commands(r.stderr)
+        self.assertEqual(job(self.cwd, "answered", str(q["id"]), "안 한다", "--declined").returncode, 0)
+
+    def test_적용하지_않았으면_패치째_적용하는_명령을_알린다(self):
+        q, patch = self.hand_three()
+        r = job(self.cwd, "answered", str(q["id"]), "적용했다")
+        self.assertNotEqual(r.returncode, 0)
+        self.run_commands(r.stderr)
+        self.assertEqual(job(self.cwd, "answered", str(q["id"]), "적용했다").returncode, 0)
+
+
 class DurableTest(unittest.TestCase):
     def test_워크트리를_지워도_패치가_남는다(self):
         repo = git_repo()
