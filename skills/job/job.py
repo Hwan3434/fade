@@ -1236,7 +1236,9 @@ def hooks_check(args):
         print("결과: 훅 실패 — 판정하지 못한 것이 있다. 워커를 띄우지 않고 사용자에게 알린다")
         sys.exit(2)
     if verdicts:
-        print("결과: 걸림 — ask·deny 가 나오는 경로가 있다. job 기록이 있는 워크트리에서는 승인 창이 거부되니, 띄우면 이 자리에서 멈춘다")
+        print("결과: 걸림 — ask·deny 가 나오는 경로가 있다. job 기록이 있는 워크트리에서는 승인 창이 거부되니, 띄우면 이 자리에서 멈춘다. "
+              "ask 만 나온 경로는 워커가 변경을 패치로 넘기고(job.py ask --stop --patch) 사람이 적용해 이어 갈 수 있다. "
+              "deny 가 나온 경로는 범위를 바꿔야 한다")
         sys.exit(1)
     print("결과: 통과 — 걸리는 경로가 없다")
     sys.exit(0)
