@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
@@ -133,23 +134,51 @@ class RedAtTest(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.snapshot(), before)
 
+    def test_무시되는_로컬_파일을_덮거나_지우지_않는다(self):
+        # 구현 없는 커밋에서는 추적했지만 지금은 .gitignore 로 빼고 로컬 본만 둔 비밀 파일(.env)
+        commit_file(self.cwd, ".env", "옛 값\n", "env 추적")
+        at = self.git("rev-parse", "HEAD")
+        self.git("rm", "-q", "--cached", ".env")
+        commit_file(self.cwd, ".gitignore", ".env\n", "env 를 뺀다")
+        with open(os.path.join(self.cwd, ".env"), "w") as f:
+            f.write("비밀\n")
+        self.implement_and_test()
+        before = self.snapshot()
+        r = job(self.cwd, "red", TEST, "--at=" + at, "--paths", "t.sh")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(".env", r.stderr)
+        with open(os.path.join(self.cwd, ".env")) as f:
+            self.assertEqual(f.read(), "비밀\n")
+        self.assertEqual(self.snapshot(), before)
+        self.assertIsNone(self.state()["red"])
+
 
 class InterruptTest(Base):
     """job.py 가 신호로 끝나도 원래 브랜치로 돌아온다. 정리할 틈 없이 죽으면(SIGKILL) 다음 job.py 가 알아챈다."""
 
-    def launch(self):
+    def launch(self, command="sleep 30; exit 1"):
         self.implement_and_test()
         self.before = self.snapshot()
-        p = subprocess.Popen([sys.executable, JOB, "red", "sleep 30; exit 1", "--at=" + self.base, "--paths", "t.sh"],
-                             cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             start_new_session=True)
-        self.addCleanup(lambda: p.poll() is None and os.killpg(p.pid, signal.SIGKILL))
+        outside = tempfile.TemporaryDirectory()  # 명령이 돌기 시작했다는 표시를 레포 밖에 둔다
+        self.addCleanup(outside.cleanup)
+        started = os.path.join(outside.name, "started")
+        p = subprocess.Popen([sys.executable, JOB, "red", "touch %s; %s" % (started, command), "--at=" + self.base,
+                              "--paths", "t.sh"], cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, start_new_session=True)
+        self.addCleanup(self.kill_group, p)
         deadline = time.time() + 20
-        while self.git("rev-parse", "HEAD") != self.base:  # 구현 없는 커밋으로 옮길 때까지 기다린다
-            self.assertLess(time.time(), deadline, "red --at 이 커밋을 옮기지 않았다")
+        while not os.path.exists(started):  # 구현 없는 커밋에 얹고 테스트 명령을 띄울 때까지 기다린다
+            self.assertLess(time.time(), deadline, "red --at 이 테스트 명령을 띄우지 않았다")
             time.sleep(0.05)
-        time.sleep(0.2)  # 테스트 명령이 도는 중이다
         return p
+
+    def kill_group(self, p):
+        """job.py 가 끝났어도 그 그룹에 남은 프로세스(sleep 등)까지 정리한다."""
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.communicate()
 
     def interrupted(self, sig):
         p = self.launch()
@@ -165,6 +194,14 @@ class InterruptTest(Base):
 
     def test_SIGINT_로_끝나도_원래_브랜치로_돌아온다(self):
         self.interrupted(signal.SIGINT)
+
+    def test_신호로_끝나면_테스트_명령이_띄운_프로세스도_멈춰_돌아온_브랜치를_고치지_않는다(self):
+        # job.py 에만 SIGTERM 을 보낸다(다른 터미널의 kill). 셸이 띄운 손자가 남으면 돌아온 브랜치의 impl.py 를 고친다
+        p = self.launch("sh -c 'sleep 2; echo 늦게 >> impl.py'; exit 1")
+        p.send_signal(signal.SIGTERM)
+        p.communicate(timeout=20)
+        time.sleep(3)
+        self.assertEqual(self.snapshot(), self.before)
 
     def test_도는_동안_다른_job_py_는_기다리거나_도는_중이라고_알린다(self):
         p = self.launch()
