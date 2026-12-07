@@ -430,11 +430,12 @@ def wrong_base(state, dest):
 
 
 def into(found, dest):
-    """job (기록, 워크트리)을 dest 브랜치로 합칠 때의 (기록, 워크트리, 빠진 것들). 작업 브랜치 자신이나 브랜치가 아닌 곳이면 None."""
+    """job (기록, 워크트리)을 dest 브랜치로 합칠 때의 (기록, 워크트리, 빠진 것들). 작업 브랜치 자신이나 브랜치가 아닌 곳이면 None.
+    자신은 지금 브랜치뿐이다. 앞 이름(branches)에는 base 가 아닌 main 처럼 작업을 시작한 브랜치가 들 수 있다."""
     if not found or not dest:
         return None
     state, wt = found
-    if dest in {state.get("branch"), *state.get("branches", [])}:
+    if dest == state.get("branch"):
         return None
     wrong = wrong_base(state, dest)
     return state, wt, [wrong] if wrong else job.missing(state, wt)
