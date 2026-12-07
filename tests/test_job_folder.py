@@ -132,6 +132,25 @@ class JobFolderTest(unittest.TestCase):
                 texts.append(f.read())
         self.assertEqual(sorted(texts), ["a2", "b1"])
 
+    def test_같은_경로의_파일을_다른_기준이나_써_보기에_붙여도_앞_기준의_복사본은_그대로다(self):
+        git(self.main, "switch", "-q", "-c", "feat/x")
+        must(job(self.main, "start", "작업"))
+        shot = os.path.join(self.main, "out", "shot.png")
+        os.makedirs(os.path.dirname(shot))
+        for criterion, text in (("기준 1", "화면 1"), ("기준 2", "화면 2")):
+            with open(shot, "w", encoding="utf-8") as f:
+                f.write(text)
+            must(job(self.main, "evidence", criterion, shot))
+        with open(shot, "w", encoding="utf-8") as f:
+            f.write("써 본 화면")
+        must(job(self.main, "tried", "써 봄", shot))
+        s = self.state(self.main)
+        got = {}
+        for r in s["evidence"] + s["tried"]:
+            with open(r["files"][0], encoding="utf-8") as f:
+                got[r.get("criterion") or r["what"]] = f.read()
+        self.assertEqual(got, {"기준 1": "화면 1", "기준 2": "화면 2", "써 봄": "써 본 화면"})
+
     def test_레포_밖_임시_폴더의_파일은_받지_않고_옮길_폴더의_절대_경로를_알린다(self):
         git(self.main, "switch", "-q", "-c", "feat/x")
         must(job(self.main, "start", "작업"))
