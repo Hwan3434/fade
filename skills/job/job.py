@@ -289,17 +289,30 @@ def dirty(cwd):
     return bool(r.stdout.strip())
 
 
-def run(cwd, command, keep=False):
+def run(cwd, command, moved=False):
     """명령을 돌린다. 도는 동안은 기록 잠금을 놓고, 끝나면 다시 잡는다. 부르는 쪽은 그 뒤 기록을 다시 읽는다.
-    keep 이면 놓지 않는다(red --at 은 HEAD 를 옮겨 둔 동안 다른 job.py 가 기록을 읽고 쓰지 않게 한다)."""
-    held = bool(LOCK) and not keep
+    moved 는 red --at 이 HEAD 를 옮겨 둔 동안이다. 잠금을 놓지 않아 다른 job.py 가 옮겨 간 HEAD 로 기록을 읽고 쓰지 않게
+    하고, 명령을 새 프로세스 그룹으로 띄워 job.py 가 신호나 예외로 끝나면 그룹째 죽인다. 셸만 죽이면 셸이 띄운 테스트
+    러너가 남아, 원래 브랜치로 돌아온 작업 트리를 고친다."""
+    held = bool(LOCK) and not moved
     if held:
         release()
     # stderr 를 stdout 에 합쳐 터미널에 찍힌 순서를 지킨다. 실패한 log 는 그 끝만 보이니 원인이 순서째 끝에 있어야 한다
-    r = subprocess.run(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    p = subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         start_new_session=moved)
+    try:
+        out = p.communicate()[0]
+    except BaseException:
+        if moved:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(p.pid, signal.SIGKILL)
+        else:
+            p.kill()
+        p.wait()
+        raise
     if held:
         hold(cwd)
-    return r.returncode, redact(r.stdout)
+    return p.returncode, redact(out)  # 기록 파일, 로그 파일, 세션에 찍는 출력 끝이 모두 여기서 받은 글이다
 
 
 def red_at_mark(cwd):
@@ -365,7 +378,7 @@ def red_at(cwd, command, at, paths):
             if r.returncode != 0:
                 sys.exit("구현 없는 커밋 %s 에 테스트를 얹지 못했다: %s" % (short(sha), r.stderr.strip()))
         laid = contents(cwd, rels)
-        code, out = run(cwd, command, keep=True)
+        code, out = run(cwd, command, moved=True)
     finally:
         for s in SIGNALS:
             signal.signal(s, signal.SIG_IGN)  # 돌아가는 동안 또 온 신호가 돌아가기를 끊지 않게 한다
@@ -401,7 +414,7 @@ def recover(cwd):
             return
     sys.exit("앞의 red --at 이 돌아오지 못하고 끝났다(%s 에서 커밋 %s 로 옮겨 테스트를 얹은 채). 지금 자리가 그때와 달라 "
              "되돌리지 않았다. 남길 변경을 확인한 뒤 `git checkout %s` 로 원래 자리로 돌아가고 %s 를 지운다"
-             % (place(mark), short(mark["at"]), mark["branch"] or mark["head"], path))  # 기록 파일, 로그 파일, 세션에 찍는 출력 끝이 모두 여기서 받은 글이다
+             % (place(mark), short(mark["at"]), mark["branch"] or mark["head"], path))
 
 
 def unquoted_pipe(command):
