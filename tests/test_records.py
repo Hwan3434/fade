@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 from helpers import (GATE, PERMISSION, ROOT, commit_and_switch, copied, fake_gh, flock_on, git_repo, hook, job, mistakes,
-                     must, spied_job)
+                     must, saved, spied_job)
 
 sys.path.insert(0, os.path.join(ROOT, "skills", "job"))
 import job as job_py  # noqa: E402  레포 자리를 알리는 함수를 바꿔 끼우는 단위 테스트가 쓴다
@@ -66,7 +66,7 @@ class MaskTest(Base):
 
     def show_with_home(self, home, text):
         job(self.cwd, "log", "기준", "echo " + text, env=dict(os.environ, HOME=home))
-        return job(self.cwd, "show", "--full", env=dict(os.environ, HOME=home)).stdout
+        return saved(self.cwd, env=dict(os.environ, HOME=home))
 
     def test_임시_폴더_이름에_든_사용자명을_가린다(self):
         out = self.show_with_home("/Users/fade-user", "/private/tmp/claude-501/-Users-fade-user-workspace-x/a.txt")
@@ -148,8 +148,7 @@ class RedactTest(Base):
         log = self.read("fade-job-logs", "01.log")
         self.assertIn("$ echo Authorization: Bearer %s >/dev/null" % HIDDEN, log)
         self.assertNotIn(OPAQUE, log)
-        for options in ((), ("--full",)):
-            out = job(self.cwd, "show", *options).stdout
+        for out in (job(self.cwd, "show").stdout, saved(self.cwd)):
             self.assertNotIn(OPAQUE, out)
         self.assertIn("명령 `echo Authorization: Bearer %s >/dev/null`" % HIDDEN, out)
 
@@ -159,14 +158,10 @@ class RedactTest(Base):
         with open(path, "w", encoding="utf-8") as f:
             f.write("token=%s\n" % JWT)
         self.assertEqual(job(self.cwd, "tried", "헤더 Authorization: Bearer %s 로 불러 봄" % OPAQUE, path).returncode, 0)
-        full = job(self.cwd, "show", "--full").stdout
+        full = saved(self.cwd)
         self.assertIn("token=" + HIDDEN, full)
         self.assertIn("Bearer %s 로 불러 봄" % HIDDEN, full)
-        said = job(self.cwd, "show", "--save").stdout.strip()
-        with open(said.split(": ", 1)[1], encoding="utf-8") as f:
-            saved = f.read()
-        self.assertIn("token=" + HIDDEN, saved)
-        for text in (full, saved, job(self.cwd, "show").stdout):
+        for text in (full, job(self.cwd, "show").stdout):
             self.assertNotIn(JWT, text)
             self.assertNotIn(OPAQUE, text)
         with open(path, encoding="utf-8") as f:

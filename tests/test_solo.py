@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import DESTRUCTIVE, GATE, PERMISSION, commit_and_switch, commit_file, fake_gh, git_repo, hook, job, mistakes
+from helpers import DESTRUCTIVE, GATE, PERMISSION, commit_and_switch, commit_file, fake_gh, git_repo, hook, job, mistakes, saved
 
 GONE = ("human", "human-done", "resume", "attended", "contrasted", "hardened", "stop")
 
@@ -102,10 +102,10 @@ class OldRecordTest(Base):
 
     def test_옛_칸이_든_기록도_show_와_check_가_돈다(self):
         self.write_old(stopped=None)
-        for args in (("show",), ("show", "--full"), ("check",)):
+        for args in (("show",), ("show", "--save"), ("check",)):
             r = job(self.cwd, *args)
             self.assertNotIn("Traceback", r.stderr, args)
-        out = job(self.cwd, "show", "--full").stdout
+        out = saved(self.cwd)
         self.assertEqual(out.splitlines()[0], "상태: 진행 중")
         for word in ("사람이 볼 것", "사람 없음", "대조", "hardener"):
             self.assertNotIn(word, out, word)

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 import helpers
-from helpers import GATE, PERMISSION, commit_and_switch, commit_file, gh_calls, git_repo, hook, job
+from helpers import GATE, PERMISSION, commit_and_switch, commit_file, gh_calls, git_repo, hook, job, saved
 
 GIT = ["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid"]
 
@@ -258,7 +258,7 @@ class TestFirstTest(unittest.TestCase):
 
 
 class RedOutputTest(unittest.TestCase):
-    """red 는 실패 출력의 끝을 보여 준다. show --full 은 앞서 기록한 실패의 출력도 보여 줘 문법 오류와 진짜 red 가 갈린다."""
+    """red 는 실패 출력의 끝을 보여 준다. show --save 파일은 앞서 기록한 실패의 출력도 보여 줘 문법 오류와 진짜 red 가 갈린다."""
 
     def setUp(self):
         self.repo = git_repo()
@@ -281,11 +281,11 @@ class RedOutputTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("따옴표", r.stderr)
 
-    def test_show_full_은_앞서_기록한_실패의_출력도_보인다(self):
+    def test_show_save_는_앞서_기록한_실패의_출력도_보인다(self):
         # 출력이 명령 글과 다르게 printf 로 찍는다. 기본 출력에도 명령은 나오기 때문이다
         job(self.cwd, "red", "printf 'Syn%sError: invalid syntax\\n' tax; exit 1")
         job(self.cwd, "red", "printf 'Assertion%sError: 구현 없음\\n' ''; exit 1")
-        full = job(self.cwd, "show", "--full").stdout
+        full = saved(self.cwd)
         self.assertIn("SyntaxError: invalid syntax", full)
         self.assertIn("AssertionError: 구현 없음", full)
         self.assertNotIn("SyntaxError", job(self.cwd, "show").stdout)  # 기본 출력은 짧게 둔다
