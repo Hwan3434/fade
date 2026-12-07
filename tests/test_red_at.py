@@ -127,6 +127,17 @@ class RedAtTest(Base):
         self.assertEqual(list(self.state()["red"]["pending"]), ["tests/new.sh"])
         self.assertEqual(self.snapshot(), before)
 
+    def test_구현_없는_커밋에_없는_폴더에서_부르면_까닭을_알리고_돌아온다(self):
+        commit_file(self.cwd, "app/main.py", "x = 1\n", "구현이 새 폴더를 만든다")
+        commit_file(self.cwd, "t.sh", "grep -q 'x = 1' app/main.py\n", "테스트")
+        before = self.snapshot()
+        r = job(os.path.join(self.cwd, "app"), "red", TEST, "--at=" + self.base, "--paths", "../t.sh")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("app", r.stderr)
+        self.assertEqual(self.snapshot(), before)
+        self.assertIsNone(self.state()["red"])
+
     def test_폴더와_레포_밖_경로는_테스트_파일로_받지_않는다(self):
         commit_file(self.cwd, "tests/new.sh", "true\n", "새 테스트")
         for path in ("tests", ".", "../밖.sh"):
@@ -187,10 +198,18 @@ class InterruptTest(Base):
                              text=True, start_new_session=True)
         self.addCleanup(self.kill_group, p)
         deadline = time.time() + 20
-        while not os.path.exists(started):  # 구현 없는 커밋에 얹고 테스트 명령을 띄울 때까지 기다린다
+        # 구현 없는 커밋에 얹고 테스트 명령을 띄워, 그 그룹 번호를 적을 때까지 기다린다
+        while not (os.path.exists(started) and "group" in self.mark()):
             self.assertLess(time.time(), deadline, "red --at 이 테스트 명령을 띄우지 않았다")
             time.sleep(0.05)
         return p
+
+    def mark(self):
+        try:
+            with open(os.path.join(self.cwd, ".git", "fade-red-at.json"), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
 
     def kill_group(self, p):
         """job.py 가 끝났어도 그 그룹에 남은 프로세스(sleep 등)까지 정리한다."""
@@ -250,6 +269,23 @@ class InterruptTest(Base):
         r = job(self.cwd, "show")
         self.assertEqual(r.returncode, 0, r.stderr)
         time.sleep(3)
+        self.assertEqual(self.snapshot(), self.before)
+
+    def test_SIGKILL_뒤_적어_둔_그룹_번호를_다른_프로세스가_이어받았으면_죽이지_않는다(self):
+        p = self.launch()
+        os.killpg(p.pid, signal.SIGKILL)
+        p.communicate(timeout=20)
+        os.killpg(self.mark()["group"], signal.SIGKILL)  # 테스트 명령의 그룹도 끝났다
+        # 그 번호를 무관한 프로세스 그룹이 이어받은 것처럼, 적어 둔 그룹 번호를 나중에 뜬 다른 그룹으로 바꾼다
+        other = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        self.addCleanup(lambda: (other.kill(), other.wait()))
+        mark = dict(self.mark(), group=other.pid)
+        with open(os.path.join(self.cwd, ".git", "fade-red-at.json"), "w", encoding="utf-8") as f:
+            json.dump(mark, f)
+        r = job(self.cwd, "show")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        time.sleep(0.2)
+        self.assertIsNone(other.poll())  # 살아 있다
         self.assertEqual(self.snapshot(), self.before)
 
     def test_SIGKILL_뒤에_다른_파일을_고쳤으면_되돌리지_않고_되돌리는_법을_알린다(self):
