@@ -91,6 +91,19 @@ class ExtraArgsTest(unittest.TestCase):
         r = job(self.cwd, "review", "0", "요약", "--bogus a")
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn('P=(--bogus a); job.py review ... "${P[@]}"', r.stderr)
+        r = job(self.cwd, "start", "--base=main", "제목", "--bogus a")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn('P=(--bogus a); job.py start ... "${P[@]}"', r.stderr)
+
+    def test_값을_받는_옵션이_띄어_쓴_값과_뭉치면_예시는_등호로_붙인다(self):
+        # P=(--dropped 2) 를 따라 하면 맨 --dropped 로 다시 거부되니 --dropped=2 로 보인다
+        before = self.state_bytes()
+        r = job(self.cwd, "review", "0", "--dropped 2")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn('P=(--dropped=2); job.py review ... "${P[@]}"', r.stderr)
+        r = job(self.cwd, "start", "--base main --pr-only")
+        self.assertIn('P=(--base=main --pr-only); job.py start ... "${P[@]}"', r.stderr)
+        self.assertEqual(self.state_bytes(), before)
 
     def test_대시_두_개_뒤의_뭉친_인자와_받지_않는_옵션_이름의_글은_값으로_받는다(self):
         r = job(self.cwd, "review", "0", "--", "--spec --dropped=1")

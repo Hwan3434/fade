@@ -711,9 +711,13 @@ def clumped(cmd, a):
 
 
 def zsh_hint(cmd, clump):
-    """뭉친 인자를 배열로 넘기는 zsh 예시. 걸린 그 명령과 그 인자로 쓴다."""
+    """뭉친 인자를 배열로 넘기는 zsh 예시. 걸린 그 명령과 그 인자로 쓴다. 값을 받는 옵션(VALUED)은 --이름=값 꼴로만
+    받으니 띄어 쓴 값을 = 로 붙여 보인다(--dropped 2 를 그대로 나누면 맨 --dropped 로 다시 거부된다)."""
+    words = clump.split()
+    if words[0] in VALUED:
+        words[:2] = [words[0] + "=" + words[1]]
     return (" zsh 는 따옴표 없는 변수($P)를 낱말로 나누지 않아 옵션과 그 뒤의 값이 인자 하나로 들어온다. 배열로 넘긴다: "
-            'P=(%s); job.py %s ... "${P[@]}"' % (shlex.join(clump.split()), cmd))
+            'P=(%s); job.py %s ... "${P[@]}"' % (shlex.join(words), cmd))
 
 
 def parse(cmd, args):
@@ -738,7 +742,7 @@ def parse(cmd, args):
     values = [a for a in head if a not in options] + tail
     clump = next((a for a in head if a not in options and clumped(cmd, a)), None)
     if clump:
-        sys.exit("옵션과 값이 인자 하나로 들어왔다: %s%s\n값으로 넣으려는 글이면 -- 뒤에 둔다. 그 뒤의 인자는 모두 값이다: "
+        sys.exit("옵션과 값이 인자 하나로 들어왔다: %s.%s\n값으로 넣으려는 글이면 -- 뒤에 둔다. 그 뒤의 인자는 모두 값이다: "
                  "job.py %s ... -- %s\n%s" % (clump, zsh_hint(cmd, clump), cmd, shlex.quote(clump), usage(cmd)))
     if cmd == "start" and any(a.startswith("--base=") and not a[len("--base="):].strip() for a in head):
         sys.exit(NO_BASE)  # 공백만 든 값(--base="  ")은 옵션 꼴이 아니라 값 인자로 읽힌다
