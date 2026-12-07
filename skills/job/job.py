@@ -18,11 +18,14 @@ ask --stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 �
 JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 파일에 적어 넣는 글(명령, 완료 기준, 써 본 것, 질문)과
 fade-try/ 의 파일은 고치지 않고, show 로 내보낼 때만 가린다. 이 두 꼴이 아닌 값(다른 이름의 헤더, --token 뒤의 값)은 가리지 못한다.
 
-  job.py start   <제목> [--pr-only]       작업을 시작한다. PR 까지만이면 --pr-only
+  job.py start   <제목> --base=<브랜치> [--pr-only]
+                                         작업을 시작한다. base 는 이 작업의 PR 이 들어갈 브랜치로, 계획서에 적힌 값을 그대로 준다.
+                                         GitHub 기본 브랜치로 짐작하지 않는다. 없으면 시작하지 않는다. 계획서에 base 가 없으면
+                                         ask --stop 으로 묻는다. 원격 origin 이 있으면 origin/<base>, 없으면 로컬 브랜치 <base> 가
+                                         있어야 한다(fetch 하지 않는다). 쌓기 검사, pr, 병합 훅이 모두 기록한 base 를 본다.
+                                         PR 까지만이면 --pr-only. base 가 없는 옛 기록이 있는 브랜치에서 돌리면 기록은 두고 base 만 적는다.
                                          origin/<base>..HEAD 에 이 작업이 아닌 PR 의 커밋이 있으면(다른 작업 브랜치 위에 땄다)
-                                         시작하지 않는다(check 와 같은 검사). base 는 origin/HEAD, 없으면 origin/main,
-                                         origin/master 다. fetch 하지 않되, 로컬 origin/HEAD 가 있으면 원격의 기본 브랜치를 한 번 물어
-                                         다르면 맞춘다(원격을 못 읽으면 로컬 값). 판정하지 못하면(원격 없음, gh 실패) 알림 한 줄만 낸다
+                                         시작하지 않는다(check 와 같은 검사). 판정하지 못하면(원격 없음, gh 실패) 알림 한 줄만 낸다
                                          옵션은 다른 인자의 앞뒤 어디에 써도 읽는다(--paths 는 뒤의 인자를 모두 경로로 받으니 맨 끝에 쓴다). 모르는 옵션(-- 로 시작하고 띄어쓰기가 없는 인자)은
                                          어느 명령에서든 받지 않는다. -- 로 시작하는 한 단어를 제목, 요약, 이유 같은 값으로 넣으려면
                                          그 앞에 -- 를 따로 둔다. 그 뒤의 인자는 모두 값이다 (job.py ask -- --x)
@@ -92,7 +95,8 @@ fade-try/ 의 파일은 고치지 않고, show 로 내보낼 때만 가린다. �
                                          리뷰에서 고친 막는 지적, CI 실패, 써 보기(tester)가 찾은 버그, 사용자 지적을 실수 기록에
                                          남긴다
   job.py mark    <줄 번호> <처리>         실수 기록 한 줄의 처리(handled)를 적는다. git 레포 밖에서도 돈다
-  job.py pr      <PR 주소>
+  job.py pr      <PR 주소>               PR 의 대상 브랜치(baseRefName)가 기록의 base 와 다르면 기록하지 않는다(gh pr edit --base 로
+                                         바꾼다). 대상 브랜치를 읽지 못하면(gh 실패, GitHub 이 아닌 원격) 알림 한 줄만 내고 기록한다
   job.py proposed <제안 수> <요약이나 남긴 이슈 주소>
                                          병합 앞에서 `fade:hardener` 가 낸 검사 제안의 수와 요약을 남긴다. 제안이 없으면 0 과
                                          그 이유를 적는다. 기록이 없으면 병합을 막는다. fade 플러그인 자신의 레포(레포 루트의
@@ -125,10 +129,10 @@ import time
 
 TAIL = 40
 # 명령마다 받는 옵션. 여기 없는 명령은 옵션을 받지 않는다. --paths 는 뒤에 경로들을 받는다
-OPTIONS = {"start": ("--pr-only",), "review": ("--minor", "--spec", "--dropped"), "show": ("--full", "--save"),
+OPTIONS = {"start": ("--pr-only", "--base"), "review": ("--minor", "--spec", "--dropped"), "show": ("--full", "--save"),
            "evidence": ("--paths",), "log": ("--paths",), "tried": ("--paths", "--from"), "drop": ("--tried",),
            "ask": ("--stop",)}
-VALUED = ("--dropped", "--from")  # --이름=값 꼴로 값을 받는 옵션. 나머지 옵션에 = 이 붙으면 모르는 옵션이다
+VALUED = ("--dropped", "--from", "--base")  # --이름=값 꼴로 값을 받는 옵션. 나머지 옵션에 = 이 붙으면 모르는 옵션이다
 OPTION = re.compile(r"--\S+")  # 띄어쓰기가 든 글(「--pr-only 를 고친다」)은 옵션이 아니다
 COMMANDS = re.findall(r"^  job\.py (\S+)", __doc__, re.M)
 
@@ -192,7 +196,7 @@ def save(cwd, state):
     # 앞 이름은 branches 에 남겨, 바꾸기 전에 찍힌 실수 기록의 줄도 이 작업의 줄로 본다
     now, old = branch(cwd), state.get("branch")
     # base 에서 시작해 브랜치를 딴 경우 base 이름은 남기지 않는다. base 의 다른 작업 줄까지 이 작업으로 보게 된다
-    if old and old != now and old not in base_names(cwd) and old not in state.setdefault("branches", []):
+    if old and old != now and old != state.get("base") and old not in state.setdefault("branches", []):
         state["branches"].append(old)
     state["branch"] = now
     p = state_path(cwd)
@@ -217,46 +221,24 @@ def release():
         LOCK.pop().close()
 
 
-def origin_head(cwd):
-    """로컬 refs/remotes/origin/HEAD 가 가리키는 브랜치(origin/<이름>). 없으면 None. base 를 읽는 곳은 모두 이것을 쓴다."""
-    r = subprocess.run(["git", "rev-parse", "--abbrev-ref", "refs/remotes/origin/HEAD"], cwd=cwd, capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 and r.stdout.startswith("origin/") else None
+def has_ref(cwd, ref):
+    return subprocess.run(["git", "rev-parse", "--verify", "-q", ref], cwd=cwd, capture_output=True).returncode == 0
 
 
-def sync_origin_head(cwd):
-    """원격(GitHub)의 기본 브랜치가 바뀌어도 클론의 로컬 origin/HEAD 는 예전 브랜치를 가리킨 채 남는다. 그러면 base 를
-    예전 브랜치로 잡아, 새 기본 브랜치에 이미 병합된 PR 의 커밋을 보고 다른 PR 위에 쌓았다고 막는다.
-    그래서 로컬 origin/HEAD 가 있을 때만 원격에 한 번 물어, 다르면 원격 값으로 맞춘다. 원격을 못 읽거나 그 원격 브랜치가
-    로컬에 없으면(fetch 하지 않는다) 바꾸지 않는다. 없는 origin/HEAD 는 만들지 않는다."""
-    local = origin_head(cwd)
-    if not local:
-        return
-    try:
-        r = subprocess.run(["git", "ls-remote", "--symref", "origin", "HEAD"], cwd=cwd, capture_output=True, text=True,
-                           timeout=20, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
-    except (OSError, subprocess.TimeoutExpired) as e:
-        print("원격의 기본 브랜치를 읽지 못했다(%s). 로컬 %s 를 base 로 본다" % (type(e).__name__, local), file=sys.stderr)
-        return
-    m = re.search(r"^ref: refs/heads/(\S+)\tHEAD$", r.stdout, re.M)
-    if r.returncode != 0 or not m:
-        print("원격의 기본 브랜치를 읽지 못했다. 로컬 %s 를 base 로 본다" % local, file=sys.stderr)
-        return
-    remote = "origin/" + m.group(1)
-    if remote == local:
-        return
-    if subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/remotes/" + remote], cwd=cwd,
-                      capture_output=True).returncode != 0:
-        print("원격의 기본 브랜치는 %s 인데 로컬에 없어 origin/HEAD(%s)를 바꾸지 않았다. git fetch origin 뒤 다시 하라"
-              % (remote, local), file=sys.stderr)
-        return
-    subprocess.run(["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/" + remote], cwd=cwd, check=True)
-    print("로컬 origin/HEAD 를 원격의 기본 브랜치에 맞췄다: %s → %s" % (local, remote), file=sys.stderr)
+def base_missing(cwd, base):
+    """start 가 받은 base 가 이 레포에 없으면 그 이유. 원격 origin 이 있으면 origin/<base>, 없으면 로컬 브랜치로 본다.
+    fetch 하지 않는다."""
+    if subprocess.run(["git", "remote", "get-url", "origin"], cwd=cwd, capture_output=True).returncode == 0:
+        if not has_ref(cwd, "refs/remotes/origin/" + base):
+            return ("origin/%s 이 없다(원격 추적 브랜치). base 이름이 계획서와 같은지 보고, 같으면 git fetch origin %s 뒤 "
+                    "start 를 다시 돌린다" % (base, base))
+    elif not has_ref(cwd, "refs/heads/" + base):
+        return "로컬 브랜치 %s 이 없다(원격 origin 이 없는 레포라 로컬 브랜치로 확인한다). base 이름이 계획서와 같은지 본다" % base
+    return None
 
 
-def base_names(cwd):
-    """base 로 칠 브랜치 이름: main, master, origin 의 기본 브랜치(병합 훅과 같다)."""
-    head = origin_head(cwd)
-    return {"main", "master"} | ({head[len("origin/"):]} if head else set())
+NO_BASE = ("base 가 없다. 계획서에 적힌 base 로 job.py start \"<제목>\" --base=<브랜치> 를 다시 돌린다. 계획서에 base 가 "
+           "없으면 짐작하지 말고(GitHub 기본 브랜치도 짐작이다) job.py ask --stop \"<base 를 묻는 질문>\" 으로 사용자에게 묻고 끝낸다")
 
 
 def branch(cwd):
@@ -777,6 +759,9 @@ def missing(state, cwd):
     for q in open_questions(state):
         out.append("답을 받지 못한 질문 %d: %s. 답을 받으면 job.py answered %d \"<답>\" 으로 적는다"
                    % (q["id"], q["question"], q["id"]))
+    if not state.get("base"):
+        out.append("base: 기록에 없다(base 를 받기 전에 시작했거나 시작하지 못한 작업). 계획서의 base 로 job.py start "
+                   "\"<제목>\" --base=<브랜치> 를 돌려 적는다. 계획서에 base 가 없으면 짐작하지 말고 ask --stop 으로 묻는다")
     if state["scope"] == "pr":
         out.append("이번 작업은 PR 까지만이다. 병합하지 않는다")
     if not state["no_test"]:
@@ -827,21 +812,9 @@ def is_fade(cwd):
 GITHUB = re.compile(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$")
 
 
-def origin_base(cwd):
-    """비교할 원격 base: origin/HEAD 가 가리키는 브랜치, 없으면 origin/main, 없으면 origin/master. fetch 하지 않는다.
-    start 는 이것을 부르기 전에 sync_origin_head 로 로컬 origin/HEAD 를 원격에 맞춘다."""
-    head = origin_head(cwd)
-    if head:
-        return head
-    for ref in ("origin/main", "origin/master"):
-        if subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/remotes/" + ref], cwd=cwd,
-                          capture_output=True).returncode == 0:
-            return ref
-    return None
-
-
-def other_prs(cwd, mine, pr):
-    """origin/<base>..HEAD 의 커밋 가운데 이 작업이 아닌 PR 에 든 것. (base, [(커밋, PR 주소)], 판정 못 한 이유) 를 돌려준다.
+def other_prs(cwd, base, mine, pr):
+    """origin/<base>..HEAD 의 커밋 가운데 이 작업이 아닌 PR 에 든 것. base 는 기록의 base 다. fetch 하지 않는다.
+    (origin/<base>, [(커밋, PR 주소)], 판정 못 한 이유) 를 돌려준다.
     이 작업의 PR 은 head.ref 가 mine(지금 브랜치와 앞 이름들)에 들거나 주소가 pr 과 같은 것이다. base.ref 가 mine 에 드는
     PR 은 이 브랜치 위에 쌓인 것이라 치지 않는다. 닫혔거나 병합된 PR 도 다른 PR 이다. 아직 push 하지 않은 커밋은 GitHub 이 422 로 답하니 PR 이 없는 커밋이다."""
     url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=cwd, capture_output=True, text=True)
@@ -850,9 +823,9 @@ def other_prs(cwd, mine, pr):
     repo = GITHUB.search(url.stdout.strip())
     if not repo:
         return None, [], "origin 이 GitHub 레포가 아니다: " + url.stdout.strip()
-    base = origin_base(cwd)
-    if not base:
-        return None, [], "origin/HEAD, origin/main, origin/master 가 모두 없다"
+    base = "origin/" + base
+    if not has_ref(cwd, "refs/remotes/" + base):
+        return base, [], base + " 이 없다"
     shas = subprocess.run(["git", "rev-list", base + "..HEAD"], cwd=cwd, capture_output=True, text=True)
     if shas.returncode != 0:
         return base, [], "git rev-list %s..HEAD 실패: %s" % (base, shas.stderr.strip())
@@ -871,7 +844,7 @@ def other_prs(cwd, mine, pr):
             prs = json.loads(r.stdout)
             # 이 브랜치 위에 쌓인 PR(base 가 이 브랜치)도 이 커밋을 담지만, 쌓은 쪽은 그 PR 이다
             others = [p["html_url"] for p in prs if p["head"]["ref"] not in mine and p["html_url"] != pr
-                      and (p.get("base") or {}).get("ref") not in mine - base_names(cwd)]
+                      and (p.get("base") or {}).get("ref") not in mine - {base[len("origin/"):]}]
         except (ValueError, TypeError, KeyError) as e:
             return base, found, "gh api 의 답을 읽지 못했다(%s)" % type(e).__name__
         if others:
@@ -879,9 +852,9 @@ def other_prs(cwd, mine, pr):
     return base, found, None
 
 
-def stacked(cwd, mine, pr):
-    """다른 PR 위에 쌓은 브랜치면 막는 글을 돌려준다. 판정하지 못하면 stderr 에 알림 한 줄만 남기고 막지 않는다."""
-    base, found, unknown = other_prs(cwd, mine, pr)
+def stacked(cwd, base, mine, pr):
+    """다른 PR 위에 쌓은 브랜치면 (막는 글, origin/<base>) 를 돌려준다. 판정하지 못하면 stderr 에 알림 한 줄만 남기고 막지 않는다."""
+    base, found, unknown = other_prs(cwd, base, mine, pr)
     if unknown:
         print("다른 PR 위에 쌓은 브랜치인지 판정 못 함(%s). 막지 않는다" % unknown, file=sys.stderr)
     if not found:
@@ -893,6 +866,18 @@ def stacked(cwd, mine, pr):
             "(이미 병합됐어도) 이 PR 이 base 와 충돌한다"
             % (base, ", ".join("%s 의 커밋 %d개: %s" % (url, len(s), " ".join(s[:3]) + (" …" if len(s) > 3 else ""))
                                for url, s in urls.items())), base)
+
+
+def pr_base(cwd, pr):
+    """PR 의 대상 브랜치(baseRefName). (값, None) 이나 읽지 못했으면 (None, 이유)."""
+    try:
+        r = subprocess.run(["gh", "pr", "view", pr, "--json", "baseRefName", "-q", ".baseRefName"], cwd=cwd,
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, "gh 를 부르지 못했다(%s)" % type(e).__name__
+    if r.returncode != 0 or not r.stdout.strip():
+        return None, "gh pr view 실패: " + ((r.stderr.strip().split("\n") or [""])[-1] or "빈 답")
+    return r.stdout.strip(), None
 
 
 def file_lines(files):
@@ -932,7 +917,7 @@ def show(state, cwd, full=False):
     if open_:
         lines += ["답을 받지 못한 질문 (보고의 첫 줄인 기록 주소 다음에 번호째 다시 적는다):"] + open_
     lines += ["", "## 작업 기록 (fade job)", "", "- 작업: " + state["title"],
-              "- 범위: " + ("PR 까지" if state["scope"] == "pr" else "병합까지")]
+              "- 범위: " + ("PR 까지" if state["scope"] == "pr" else "병합까지"), "- base: " + (state.get("base") or "기록에 없다")]
     for q in questions:
         if q["answer"] is not None:
             lines.append("- 물은 것: %d. %s → %s" % (q["id"], q["question"], q["answer"]))
@@ -1396,8 +1381,8 @@ def need_files(cwd, paths):
 NOT_WRITTEN = "임시 폴더나 다른 레포의 .git 안에 있는 레포라 실수 기록에 쓰지 않았다(FADE_MISTAKES 를 정하면 쓴다)"
 
 
-def new_state(cwd, title, options):
-    return {"title": title, "scope": "pr" if "--pr-only" in options else "merge", "started": time.time(),
+def new_state(cwd, title, options, base=None):
+    return {"title": title, "scope": "pr" if "--pr-only" in options else "merge", "base": base, "started": time.time(),
             "branch": branch(cwd), "red": None, "green": None, "no_test": None, "evidence": [], "tried": [], "try_na": None,
             "questions": [], "review": None, "door": None, "pr": None, "proposed": None,
             "merged": None}
@@ -1433,18 +1418,30 @@ def main(argv):
     state = load(cwd)
     if cmd == "start":
         # 시작을 거부당하고 stop 으로만 만든 기록(unstarted)은, base 위로 다시 딴 뒤의 start 가 덮는다
-        if state and not state["merged"] and not state.get("unstarted") and state.get("branch") == branch(cwd):
+        started = state and not state["merged"] and not state.get("unstarted") and state.get("branch") == branch(cwd)
+        if started and state.get("base"):
             sys.exit("이 브랜치에는 이미 시작한 작업이 있다: " + state["title"])
         if len(args) != 1 or not args[0].strip():
             sys.exit("작업 제목은 하나다\n" + usage("start"))
-        sync_origin_head(cwd)
-        stack = stacked(cwd, {branch(cwd)}, None)
+        base = next((o.split("=", 1)[1] for o in options if o.startswith("--base=")), "").strip()
+        if not base:
+            sys.exit(NO_BASE)
+        if base_missing(cwd, base):
+            sys.exit("%s\n시작하지 않았다" % base_missing(cwd, base))
+        stack = stacked(cwd, base, {branch(cwd), *(state.get("branches", []) if started else [])},
+                        state["pr"] if started else None)
         if stack:
             sys.exit("%s\n시작하지 않았다. %s 에서 브랜치를 다시 따라. 다시 딸 수 없으면 `job.py ask --stop \"<이유와 물을 것>\"` "
                      "으로 남기고 끝내라" % stack)
-        state = new_state(cwd, args[0], options)
+        if started:  # base 를 받기 전에 시작한 작업. 다른 기록은 그대로 두고 base 만 적는다
+            state["base"] = base
+            save(cwd, state)
+            print("base 가 없던 기록에 base 만 적었다: %s (작업 「%s」, 다른 기록은 그대로다)" % (base, brief(state["title"])))
+            return
+        state = new_state(cwd, args[0], options, base)
         save(cwd, state)
-        print("작업을 시작했다: 「%s」 (범위: %s)" % (brief(args[0]), "PR 까지" if state["scope"] == "pr" else "병합까지"))
+        print("작업을 시작했다: 「%s」 (범위: %s, base: %s)" % (brief(args[0]), "PR 까지" if state["scope"] == "pr" else "병합까지",
+                                                        base))
         print("기록 전체는 `job.py show`, 병합 조건에서 빠진 것은 `job.py check` 로 본다")
         return
     if state is None and cmd == "ask" and "--stop" in options:  # start 가 거부한 작업도 멈춤을 남겨 병합을 막고 보고하게 한다
@@ -1667,6 +1664,13 @@ def main(argv):
         state["proposed"] = {"count": int(args[0]), "note": args[1], "at": time.time(), **where(cwd)}
         said = "검사 제안을 기록했다: %d개" % int(args[0])
     elif cmd == "pr":
+        target, unread = pr_base(cwd, args[0])
+        if state.get("base") and target and target != state["base"]:
+            sys.exit("PR 의 대상 브랜치는 %s 인데 이 작업의 base 는 %s 다. 기록하지 않았다. gh pr edit %s --base %s 로 대상 "
+                     "브랜치를 바꾼 뒤 job.py pr 을 다시 돌린다" % (target, state["base"], args[0], state["base"]))
+        if state.get("base") and unread:
+            print("PR 의 대상 브랜치를 읽지 못해 base(%s)와 대조하지 못했다(%s). 기록은 한다" % (state["base"], unread),
+                  file=sys.stderr)
         state["pr"] = args[0]
         save(cwd, state)  # PR 기록이 먼저다. 실수 기록 채우기가 실패해도 PR 은 남는다
         said = "PR 을 기록했다: " + args[0]
@@ -1685,7 +1689,7 @@ def main(argv):
         return
     elif cmd == "check":
         left = missing(state, cwd)
-        stack = stacked(cwd, {branch(cwd), *state.get("branches", [])}, state["pr"])
+        stack = state.get("base") and stacked(cwd, state["base"], {branch(cwd), *state.get("branches", [])}, state["pr"])
         if stack:
             left.append("%s. %s 에서 브랜치를 다시 따고 이 작업의 커밋만 옮긴다" % stack)
         print("\n".join("- " + m for m in left) if left else "병합 조건을 모두 채웠다")
