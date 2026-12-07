@@ -1489,6 +1489,10 @@ def handoff_patch(cwd, state, pairs, qid):
                 sys.exit("레포 안의 파일 경로가 아니다: " + given)
             if rel in seen:
                 sys.exit("같은 레포 경로를 두 번 줬다: %s. 한 파일의 변경은 초안 하나에 담는다" % given)
+            if any(o.startswith(rel + os.sep) or rel.startswith(o + os.sep) for o in seen):
+                sys.exit("한 경로가 다른 경로의 아래에 있다: " + given)
+            if os.path.islink(full):  # git 은 링크 자체를 담는다. 링크가 가리키는 내용으로 만든 패치는 적용되지 않는다
+                sys.exit("링크 파일은 넘기지 않는다. 링크가 가리키는 파일의 경로를 준다: " + given)
             seen.add(rel)
             if not os.path.isfile(draft):
                 sys.exit("없는 초안 파일: " + draft)
@@ -1516,9 +1520,10 @@ def handoff_patch(cwd, state, pairs, qid):
     return path, stat.stdout.rstrip()
 
 
-def patch_applied(cwd, patch):
-    """패치가 워크트리에 그대로 적용돼 있는가(되돌리는 패치가 걸린다)."""
-    return subprocess.run(["git", "apply", "--reverse", "--check", patch], cwd=top_dir(cwd), capture_output=True).returncode == 0
+def patch_applied(cwd, patch, reverse=True):
+    """패치가 워크트리에 그대로 적용돼 있는가(되돌리는 패치가 걸린다). reverse=False 면 패치 전 그대로인가(패치가 걸린다)."""
+    return subprocess.run(["git", "apply", "--check", *(["--reverse"] if reverse else []), patch], cwd=top_dir(cwd),
+                          capture_output=True).returncode == 0
 
 
 def need_files(cwd, state, paths):
@@ -1848,9 +1853,11 @@ def main(argv):
         if "--declined" in options:
             if not q.get("patch"):
                 sys.exit("--declined 는 패치를 넘긴 질문(ask --patch)에만 붙인다")
-            if patch_applied(cwd, q["patch"]):  # 적용된 채 「적용하지 않음」으로 적으면 보호 경로의 변경이 커밋에 섞인다
-                sys.exit("패치가 워크트리에 적용돼 있다: %s\n적용하지 않기로 했으면 사람이 `git -C %s apply -R %s` 로 되돌린 뒤 "
-                         "적는다" % (q["patch"], shlex.quote(top_dir(cwd)), shlex.quote(q["patch"])))
+            # 일부라도 적용된 채 「적용하지 않음」으로 적으면 보호 경로의 변경이 커밋에 섞인다. 패치가 걸리는(패치 전 그대로인) 때만 받는다
+            if not patch_applied(cwd, q["patch"], reverse=False):
+                sys.exit("패치 전 상태가 아니다(일부라도 적용됐거나 패치를 읽지 못했다): %s\n적용하지 않기로 했으면 사람이 보호 경로를 "
+                         "패치 전으로 되돌린 뒤(통째로 적용했으면 `git -C %s apply -R %s`) 적는다"
+                         % (q["patch"], shlex.quote(top_dir(cwd)), shlex.quote(q["patch"])))
             q.pop("applied", None)
             q["declined"] = True
         elif q.get("patch"):

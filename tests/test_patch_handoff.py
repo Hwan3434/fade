@@ -104,6 +104,7 @@ class HandoffTest(Base):
         with open(os.path.join(self.cwd, GUARD), "w", encoding="utf-8") as f:
             f.write("print('다른 것')\n")
         self.assertNotEqual(job(self.cwd, "answered", str(q["id"]), "적용했다").returncode, 0)
+        self.assertIsNone(self.state()["questions"][-1]["answer"])
 
     def test_적용하지_않기로_한_답은_declined_로_적는다(self):
         q, _ = self.hand(GUARD, self.draft("print('guard')\nprint('검사 하나 더')\n"))
@@ -130,6 +131,21 @@ class HandoffTest(Base):
         self.assertNotIn("applied", q)
         self.assertIn("적용하지 않음", must(job(self.cwd, "show")).stdout)
 
+    def test_일부만_적용된_채로는_declined_를_받지_않는다(self):
+        q, _ = self.hand(GUARD, self.draft("print('guard')\nprint('2')\n"),
+                         ".claude/settings.json", self.draft("{}\n", "settings.json"))
+        with open(os.path.join(self.cwd, ".claude/settings.json"), "w", encoding="utf-8") as f:
+            f.write("{}\n")  # 한 파일만 손으로 옮겼다
+        self.assertNotEqual(job(self.cwd, "answered", str(q["id"]), "안 한다", "--declined").returncode, 0)
+        self.assertIsNone(self.state()["questions"][-1]["answer"])
+
+    def test_링크_파일은_원인을_알리고_거부한다(self):
+        os.symlink("hooks/guard.py", os.path.join(self.cwd, ".claude/link.py"))
+        r = job(self.cwd, "ask", "--stop", "요약", "--patch", ".claude/link.py", self.draft("x\n", "link.py"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("링크", r.stderr)
+        self.assertEqual(self.state()["questions"], [])
+
     def test_패치_질문은_실수_기록에_남기지_않는다(self):
         before = len(mistakes())
         self.hand(GUARD, self.draft("print('guard')\nprint('검사 하나 더')\n"))
@@ -138,7 +154,10 @@ class HandoffTest(Base):
     def test_링크를_거친_절대_경로도_레포_안으로_읽는다(self):
         link = os.path.join(self.drafts.name, "link")
         os.symlink(self.cwd, link)
-        self.hand(os.path.join(link, GUARD), self.draft("print('guard')\nprint('더')\n"))
+        q, patch = self.hand(os.path.join(link, GUARD), self.draft("print('guard')\nprint('더')\n"))
+        self.assertIn(GUARD, q["question"])
+        self.apply(patch)
+        self.assertEqual(read(os.path.join(self.cwd, GUARD)), "print('guard')\nprint('더')\n")
 
     def test_패치가_없는_질문에는_declined_를_받지_않는다(self):
         must(job(self.cwd, "ask", "배포도 할까"))
@@ -189,6 +208,8 @@ class HandoffTest(Base):
             ("--stop", "  ", "--patch", GUARD, self.draft("print('y')\n", "empty.py")),  # 요약이 비었다
             ("--stop", "요약", "--patch", GUARD, self.draft("print('1')\n", "d1.py"), GUARD,
              self.draft("print('2')\n", "d2.py")),  # 같은 경로를 두 번
+            ("--stop", "요약", "--patch", GUARD, self.draft("print('3')\n", "d3.py"), GUARD + "/x",
+             self.draft("x\n", "d4.py")),  # 한 경로가 다른 경로의 아래
         ]
         for args in cases:
             r = job(self.cwd, "ask", *args)
