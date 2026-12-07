@@ -660,15 +660,18 @@ def changed_since(cwd, red):
     return [p for p in now if p not in before or now[p] != before[p]]
 
 
-def tests_changed(cwd, commit, rels):
-    """테스트 파일(red 들이 pending 에 적은 파일) 가운데 commit 때와 지금 작업 트리의 내용이 다른 것. commit 이 HEAD 의
-    조상이 아니어도(amend, rebase) 그 커밋 객체가 남아 있으면 견준다. 객체가 없으면 빈 목록(판정하지 않는다)."""
+def tests_changed(cwd, commit, rels, refs):
+    """테스트 파일(red 들이 pending 에 적은 파일) 가운데 commit 때와 지금 작업 트리의 내용이 다른 것. commit 뒤에 base 를
+    merge 했으면 bug.patch 처럼 commit 에 merge 가 들인 base 쪽 부모를 합친 트리와 견준다(base 쪽 PR 이 바꾼 테스트 파일은
+    이 작업이 바꾼 것이 아니다). commit 이 HEAD 의 조상이 아니어도(amend, rebase) 그 커밋 객체가 남아 있으면 견준다.
+    객체가 없으면 빈 목록(판정하지 않는다)."""
     top = top_dir(cwd)
     if not rels or subprocess.run(["git", "cat-file", "-e", commit + "^{commit}"], cwd=top,
                                   capture_output=True).returncode != 0:
         return []
+    then = merged_start(top, commit, refs)[0] or commit  # 합치지 못하면(옛 git) 앞 리뷰의 커밋과 견준다
     out = subprocess.run(["git", "cat-file", "--batch-check=%(objectname)"], cwd=top, capture_output=True, text=True,
-                         input="".join("%s:%s\n" % (commit, r) for r in rels)).stdout.split("\n")
+                         input="".join("%s:%s\n" % (then, r) for r in rels)).stdout.split("\n")
     then = {r: line if " missing" not in line else "" for r, line in zip(rels, out)}
     now = contents(cwd, rels)
     return [r for r in rels if now[r] != then[r]]
@@ -1556,6 +1559,44 @@ def split_patch(text):
     return parts
 
 
+def base_refs(cwd, base, recorded):
+    """merge 한 부모가 base 쪽인지 가를 base 들: review-files 의 인자(낡은 로컬 브랜치일 수 있다)와 기록된 base 의
+    origin/<base>, 로컬 브랜치 가운데 있는 것."""
+    refs = ([base] if base else []) + (["refs/remotes/origin/" + recorded, "refs/heads/" + recorded] if recorded else [])
+    return [r for r in refs if has_ref(cwd, r)]
+
+
+def merged_start(cwd, since, refs):
+    """다시 하는 리뷰의 diff 가 시작할 곳. since(앞서 본 커밋) 뒤 이 브랜치의 첫 부모 줄에 있는 merge 커밋들이 들인 부모
+    가운데 base 쪽(refs 어느 하나의 조상)이고 since 에 아직 없던 것의 가장 새 것(조상 관계로 고른다)을 since 에 합친 트리다.
+    그 트리와 HEAD 의 차이에는 base 쪽 변경이 없고, 이 작업이 고친 것과 충돌을 푼 부분만 남는다. 충돌이 나면 merge-tree 가
+    충돌 표시째 쓴 트리라, 푼 줄은 더한 줄로, 충돌 표시는 지운 줄로 나온다. 표시 방식은 사용자 설정(diff3 등)에 흔들리지
+    않게 merge 로 고정한다. modify/delete 충돌로 트리에 남은 파일도 그대로 견준다(HEAD 에서 지웠으면 지운 파일로 나온다).
+    base 가 아닌 브랜치를 merge 한 커밋은 치지 않는다. merge 한 origin/<base> 의 끝이 아니라 merge 가 들인 부모를 쓰는 것은
+    merge 뒤에 base 가 더 나아가도 그 사이 변경이 지운 줄로 들지 않게 하려는 것이다.
+    (시작할 곳, 합친 base 쪽 부모, 알림). base 쪽 merge 가 없으면 (since, None, ""). merge-tree 로 합치지 못하면(git 2.38 전은
+    --write-tree 를 모른다) (None, 부모, 알림) 이라, 부르는 쪽이 base 와의 전체를 담는다."""
+    r = subprocess.run(["git", "rev-list", "--first-parent", "--merges", "--parents", since + "..HEAD"], cwd=cwd,
+                       capture_output=True, text=True)
+    found = []
+    for line in r.stdout.split("\n"):
+        for parent in line.split()[2:]:  # merge 커밋, 첫 부모(이 브랜치), 그 뒤가 merge 가 들인 부모들
+            if parent not in found and not is_ancestor(cwd, parent, since) \
+                    and any(is_ancestor(cwd, parent, ref) for ref in refs):
+                found.append(parent)
+    if not found:
+        return since, None, ""
+    side = max(found, key=lambda c: sum(is_ancestor(cwd, o, c) for o in found))
+    m = subprocess.run(["git", "-c", "merge.conflictStyle=merge", "merge-tree", "--write-tree", since, side], cwd=cwd,
+                       capture_output=True, text=True)
+    tree = m.stdout.split("\n", 1)[0].strip()
+    if m.returncode in (0, 1) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree):  # 1 은 충돌. 첫 줄은 그래도 트리다
+        return tree, side, ""
+    why = (m.stderr.strip().split("\n") or [""])[0] or "종료 코드 %d" % m.returncode
+    return None, side, ("git merge-tree --write-tree 로 앞서 본 %s 에 merge 한 base 쪽 %s 를 합치지 못해(%s. git 2.38 전은 이 "
+                        "옵션이 없다) base 와의 전체를 담았다" % (short(since), short(side), why))
+
+
 def review_files(cwd, state, base):
     """리뷰어는 읽기 도구만 있어 작업 폴더 밖을 읽으려면 승인이 필요하고, 데스크톱 앱은 파일 도구로 git 폴더에
     쓰는 것을 막는다. 그래서 워크트리 안에 두되, 안의 .gitignore 가 폴더째 git 에서 빼게 한다.
@@ -1575,12 +1616,16 @@ def review_files(cwd, state, base):
     # 고친 부분만 주는 것은 명세 리뷰어가 실제로 본 커밋이 남아 있는 경우뿐이다
     since = review.get("spec_head")
     since = since if since and is_ancestor(cwd, since, now) else None
-    spec_range = [since, "HEAD"] if since else [base + "...HEAD"]
     # 버그 축은 앞 리뷰(받은 것)가 본 커밋 뒤를, 앞 리뷰가 없거나 그 커밋이 사라졌으면 base 와의 전체를 본다.
     # 앞 리뷰와 같은 커밋이면(리뷰를 다시 남기는 경우) 앞 리뷰의 bug.patch 와 같은 범위다
     last = review.get("bug_from") if review.get("head") == now else review.get("head")
     last = last if last and is_ancestor(cwd, last, now) else None
-    bug_range = [last, "HEAD"] if last else [base + "...HEAD"]
+    # 두 축 모두 앞서 본 커밋 뒤에 base 를 merge 했으면 그 커밋에 merge 가 들인 base 쪽 부모를 합친 트리에서 시작한다
+    refs = base_refs(top, base, state.get("base"))
+    spec_from, spec_side, spec_note = merged_start(top, since, refs) if since else (None, None, "")
+    bug_from, bug_side, bug_note = merged_start(top, last, refs) if last else (None, None, "")
+    spec_range = [spec_from, "HEAD"] if spec_from else [base + "...HEAD"]
+    bug_range = [bug_from, "HEAD"] if bug_from else [base + "...HEAD"]
     bug_names = changed(top, *bug_range)
     # 표시는 base 의 .gitattributes 에서만 읽는다. 브랜치가 스스로 표시를 더해 자기 파일을 리뷰에서 빼지 못하게 한다.
     # 이 브랜치가 더한 표시는 병합된 뒤의 작업부터 듣는다. base 의 표시를 읽지 못하면(옛 git) 아무것도 빼지 않는다
@@ -1607,18 +1652,30 @@ def review_files(cwd, state, base):
     counts = dict(line_counts(top, bug_range, [p for p in texts if p not in counts]), **counts)
     excluded = [[p, counts.get(p), skip[p]] for p in sorted(skip)]
     emptied = not bug.strip() and bool(bug_names & set(skip))
+    # 앞 리뷰 뒤에 base 를 merge 한 것 말고 고친 것이 없다. 리뷰 훅이 리뷰어 없이 받는다
+    merged_only = bool(bug_from and bug_side) and not bug_names
     # show.txt 가 이번에 뺀 파일을 보이도록 기록을 먼저 바꾼 뒤 쓴다
-    state["review_files"] = {"head": now, "dirty": dirty(cwd), "excluded": excluded, "emptied": emptied, "parts": parts}
+    state["review_files"] = {"head": now, "dirty": dirty(cwd), "excluded": excluded, "emptied": emptied,
+                             "merged_only": merged_only, "parts": parts}
     for name, text in ((".gitignore", "*\n"), ("show.txt", show(state, cwd) + "\n"), ("diff.patch", spec_diff),
                        ("bug.patch", bug)):
         with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
             f.write(text)
     state["review_files"]["contents"] = worktree_contents(cwd)
     print("base 와의 diff: 파일 %d개, 더한 줄 %d + 뺀 줄 %d = %d줄" % (len(rows), added, removed, added + removed))
-    print("diff.patch: " + ("고친 부분만(명세 리뷰어가 본 %s 뒤의 diff)" % short(since) if since else "전체(base 와의 diff)"))
+    print("diff.patch: " + ("고친 부분만(명세 리뷰어가 본 %s%s 뒤의 diff)" % (short(since), merged_text(spec_side))
+                            if spec_from else "전체(base 와의 diff)"))
     print(stat.stdout.rstrip("\n"))
     print("bug.patch: %d줄, %d바이트 (%s)" % (bug.count("\n"), len(bug.encode("utf-8")),
-                                       "앞 리뷰가 본 %s 뒤" % short(last) if last else "base 와의 전체"))
+                                       "앞 리뷰가 본 %s%s 뒤" % (short(last), merged_text(bug_side)) if bug_from
+                                       else "base 와의 전체"))
+    for text in dict.fromkeys(n for n in (spec_note, bug_note) if n):
+        print(text)
+    if merged_only:
+        print("merge 만 했고 입력이 비었다: 앞 리뷰(%s) 뒤로 base 를 merge 한 것 말고 이 작업이 고친 것이 없다. 버그 축 "
+              "리뷰어(`fade:bug-reviewer`)를 띄우지 않고 그 사실을 리뷰 요약에 적어 남긴다. %s"
+              % (short(last), "diff.patch 도 비어 명세 리뷰어도 띄우지 않는다" if not spec_diff.strip() else
+                 "diff.patch 에는 명세 리뷰어가 본 뒤에 고친 부분이 있으니 명세 리뷰어를 띄울지는 그것으로 정한다"))
     if skip:
         print("리뷰에서 뺀 파일(base 의 .gitattributes 표시) %d개: %s"
               % (len(skip), ", ".join(excluded_text(excluded))))
@@ -1639,6 +1696,11 @@ def review_files(cwd, state, base):
         for p in parts:
             print("  %s: %d줄, %s" % (p["path"], p["lines"], ", ".join(p["files"])))
     return folder
+
+
+def merged_text(side):
+    """review-files 의 범위 글에 붙일 「에 merge 한 base 쪽 <커밋> 을 합친 트리」. merge 가 없으면 빈 글."""
+    return "에 merge 한 base 쪽 %s 를 합친 트리" % short(side) if side else ""
 
 
 def excluded_text(excluded):
@@ -2014,7 +2076,8 @@ def main(argv):
             slips = [s for s in state.get("slips", []) if s.get("source") == "review" and s.get("at", 0) > since]
             all_reds = [r for r in [state.get("red")] + state.get("red_history", []) if r]
             reds = [r for r in all_reds if r.get("at", 0) > since]
-            touched = [] if reds else tests_changed(cwd, prev["head"], sorted({p for r in all_reds for p in r.get("pending") or {}}))
+            touched = [] if reds else tests_changed(cwd, prev["head"], sorted({p for r in all_reds for p in r.get("pending") or {}}),
+                                                       base_refs(cwd, None, state.get("base")))
             if touched:
                 sys.exit("남은 막는 지적이 앞 리뷰(%d개)보다 줄었고 앞 리뷰(%s) 뒤로 테스트 파일이 바뀌었는데(%s), 그 뒤에 "
                          "찍은 새 red 가 없다. 바꾼 테스트가 고치기 전 코드에서 실패하는지 아직 보지 않았다. 구현을 뺀 채 "

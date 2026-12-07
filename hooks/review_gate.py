@@ -226,8 +226,9 @@ def review_problem(state, wt, transcript):
     with open(patch, encoding="utf-8", errors="replace", newline="") as f:
         lines = lines_of(f.read())
     wanted = {i + 1: line.rstrip() for i, line in enumerate(lines) if len(line.strip()) >= 2 and not BINARY.match(line)}
-    if not wanted and made.get("emptied"):
-        return None  # 바뀐 파일이 모두 레포가 읽을 대상이 아니라고 표시한 것이라 읽을 줄이 없다
+    if not wanted and (made.get("emptied") or made.get("merged_only")):
+        # 바뀐 파일이 모두 레포가 읽을 대상이 아니라고 표시했거나, 앞 리뷰 뒤로 base 를 merge 만 해서 읽을 줄이 없다
+        return None
     previous = state.get("review") or {}
     since = previous.get("at") or state.get("started") or 0
     if previous.get("head") == job.head(wt) and "after" in previous:
