@@ -2,8 +2,9 @@
 """fade job 에서 승인 창이 뜨려 하면 기다리지 않고 거부한다.
 
 job 은 사람을 기다리지 않고 병합까지 간다. 그래서 job 기록이 있는 워크트리(병합이 기록된 작업도)에 닿는 일이면
-사람이 자리에 있든 없든 늘 거부하고, 막힌 명령으로 남긴다. 그 브랜치의 기록만 본다. 기록은 세션의 현재 폴더만이 아니라
-명령이 가리키는 폴더(같은 명령 줄의 cd, git -C)와 파일 도구가 고치는 파일의 폴더에서도 찾는다.
+사람이 자리에 있든 없든 늘 거부하고, 막힌 명령으로 남긴다. 그 브랜치의 기록만 본다. 기록은 명령이 가리키는 폴더(같은
+명령 줄의 cd, git -C)와 파일 도구가 고치는 파일의 폴더, 세션의 현재 폴더, 세션을 띄운 폴더(`CLAUDE_PROJECT_DIR`) 순서로
+찾는다. 워커가 cd 로 다른 레포에 가 있어도 아무도 답하지 않는 승인 창 앞에서 기다리지 않게 한다.
 그 밖의 세션이나 이 훅이 오류로 죽은 경우에는 아무 판정도 내지 않고 평소처럼 승인 창이 뜬다. 막기만 하고 허용은 하지 않는다. 거부하면 실수 기록에 한 줄 남긴다.
 """
 import json
@@ -31,7 +32,7 @@ def touched_job(data):
             while path and not os.path.isdir(path) and os.path.dirname(path) != path:
                 path = os.path.dirname(path)  # 아직 없는 폴더에 쓰는 Write 는 있는 가장 가까운 위 폴더로 찾는다
             places.append(path)
-    for place in [p for p in places if p] + [cwd]:
+    for place in [p for p in places if p] + [cwd, os.environ.get("CLAUDE_PROJECT_DIR")]:
         found = merge_gate.job_at(place, merged_too=True)
         if found:
             return found

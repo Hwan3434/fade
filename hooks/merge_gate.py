@@ -349,9 +349,10 @@ def folder(base, value, lexical=False):
     return path if lexical or os.path.isdir(path) else None
 
 
-def located(command, cwd, lexical=False):
+def located(command, cwd, lexical=False, keep_values=False):
     """명령 줄의 단순 명령 조각마다 (그 조각이 도는 폴더, 토큰들)을 돌려준다. 같은 명령 줄의 cd 를 따라가고,
-    git 의 -C 는 그 조각의 폴더로 읽어 토큰에서 뗀다. 셸 예약어, 감싸는 명령, 리다이렉트는 뗀다.
+    git 의 -C 는 그 조각의 폴더로 읽어 토큰에서 뗀다. 값을 받는 git 전역 옵션(-c 등)도 값째 떼고, keep_values 면
+    -C 까지 값째 남긴다. 셸 예약어, 감싸는 명령, 리다이렉트는 뗀다.
     폴더를 알 수 없으면(셸 변수, 없는 폴더) 그 조각의 폴더는 None 이다. 부르는 쪽이 세션 폴더로 판정한다.
     같은 명령 줄에서 앞서 정한 셸 변수는 펼친다. 줄 밖에서 정한 변수는 알 수 없다.
     리다이렉트는 segments 가 이미 뗐다."""
@@ -381,6 +382,8 @@ def located(command, cwd, lexical=False):
                     value = rest.pop(0)
                     if a == "-C":
                         here = folder(here, expand_assigned(value, known), lexical)
+                    if keep_values:
+                        args += [a, value]
                     continue
                 args.append(a)
             seg = args + rest
