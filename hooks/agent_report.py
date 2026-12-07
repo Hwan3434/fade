@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""fade 의 리뷰어와 테스터가 끝나며 낸 보고 글을 job 의 git 폴더에 남긴다. 토큰으로 보이는 꼴만 가리고 나머지는 그대로다.
+"""fade 의 리뷰어와 테스터가 끝나며 낸 보고 글을 job 의 작업 폴더에 남긴다. 토큰으로 보이는 꼴만 가리고 나머지는 그대로다.
 
 남기는 것은 fade:reviewer, fade:bug-reviewer, fade:tester 의 마지막 보고다. 뒤의 에이전트가 리뷰어와 테스터가
 실제로 한 말을 읽게 하려는 것이다. 보고는 두 길로 온다. 에이전트가 SubagentHandback 으로 넘긴 글(tool_input.message),
 그리고 Agent 도구가 끝나며 돌려준 글(tool_response.status 가 completed 일 때의 content 의 text 조각들).
 세션 폴더(cwd)의 워크트리에 지금 브랜치의 job 기록(병합이 기록된 작업도)이 있을 때만
-`<git 폴더>/fade-agent-reports/<두 자리 순번>-<에이전트 이름>-<에이전트 id>.md` 로 쓴다. 파일에는 보고 글만 담는다.
+`job.py folder reports` 가 찍는 폴더(워크트리가 지워져도 남는다)에 `<두 자리 순번>-<에이전트 이름>-<에이전트 id>.md` 로
+쓴다. 파일에는 보고 글만 담는다.
 조용히 넘기는 것: 다른 에이전트, 아직 끝나지 않은 Agent 호출(async_launched), job 기록이 없는 폴더, 비었거나 글이 아닌 보고,
 파일 이름으로 쓸 수 없는 에이전트 id, 같은 에이전트 id 의 보고가 이미 있는 Agent 완료(넘긴 글을 이미 남겼다).
 막지 않는다. 판정도 내지 않고 stdout 에 아무것도 쓰지 않는다. 이 훅이 오류로 죽어도 도구 호출은 그대로 간다.
@@ -48,11 +49,10 @@ def main():
     at = merge_gate.job_at(data.get("cwd") or os.getcwd(), merged_too=True)
     if not at:
         return
-    folder = os.path.join(job.git_dir(at[1]), "fade-agent-reports")
-    saved = os.listdir(folder) if os.path.isdir(folder) else []
+    folder = job.work_folder(at[1], at[0], "agent-reports")
+    saved = os.listdir(folder)
     if completed and any(name.endswith("-%s.md" % agent_id) for name in saved):
         return
-    os.makedirs(folder, exist_ok=True)
     name = "%02d-%s-%s.md" % (len(saved) + 1, agent.split(":", 1)[1], agent_id)
     with open(os.path.join(folder, name), "w", encoding="utf-8", newline="") as f:
         f.write(job.redact(text))
