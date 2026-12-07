@@ -15,7 +15,7 @@
 실수 기록은 작업과 레포를 넘어 모이는 한 파일(~/.claude/fade/mistakes.jsonl, 환경 변수 FADE_MISTAKES 로 바꾼다)이다.
 써 보기로 띄운 세션에는 FADE_TRY_REPO 에 써 볼 레포를 준다. 그 세션의 job.py 는 그 레포 밖의 작업 기록을 건드리지 않고,
 FADE_MISTAKES 를 정하지 않았으면 기본 실수 기록에도 쓰지 않는다.
-ask --stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 줄씩 붙는다. 레포가 OS 임시 폴더 아래나 다른 레포의 .git 안에
+ask --stop(패치를 넘긴 질문은 빼고)과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 줄씩 붙는다. 레포가 OS 임시 폴더 아래나 다른 레포의 .git 안에
 있으면(테스트, 써 보기) FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 이 작업에서 붙인 줄의 빈 pr 칸을 채운다.
 돌린 명령의 출력(red, green, log), 로그 파일, show 가 내는 글, 실수 기록에 남기는 글에서는 토큰으로 보이는 꼴(eyJ 로 시작하는
 JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 파일에 적어 넣는 글(명령, 완료 기준, 써 본 것, 질문)과
@@ -99,7 +99,16 @@ JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 
                                          번호째 나온다. 보고에는 첫 줄인 기록 주소 다음에 번호째 다시 적는다. 멈추는 질문이면
                                          --stop 을 붙인다: 상태가 멈춤이 되고 실수 기록에 남는다. start 가 거부해 기록이 없으면
                                          멈춘 기록을 새로 만든다. base 위로 다시 딴 뒤의 start 가 그것을 덮는다
-  job.py answered <번호> <답>            받은 답을 적는다. 누가 적었는지는 보지 않는다. 답을 적은 세션이 답대로 이어 간다
+                                         --patch <레포 경로> <초안 파일> [...] 는 레포 가드가 사람 확인을 요구하는 경로(보호 경로)의
+                                         변경을 넘긴다(--stop 과 함께, 질문 자리에는 바뀌는 내용 요약). 지금 워크트리의 내용에서
+                                         초안으로 가는 패치를 작업 폴더의 patches/<질문 번호>.patch 에 쓰고(워크트리에는 쓰지
+                                         않는다), 바뀌는 파일, 패치 경로, 사람이 돌릴 명령(! git -C <워크트리> apply <패치>)을 담은
+                                         멈추는 질문을 남긴다. 실수 기록에는 남기지 않는다. 바뀌는 것이 없거나 지금 워크트리에
+                                         적용되지 않는 패치면 남기지 않는다
+  job.py answered <번호> <답> [--declined]
+                                         받은 답을 적는다. 누가 적었는지는 보지 않는다. 답을 적은 세션이 답대로 이어 간다
+                                         패치를 넘긴 질문은 그 패치가 워크트리에 그대로 적용돼 있을 때(되돌리는 패치가 걸릴 때)만
+                                         받는다. 사람이 적용하지 않기로 했으면 --declined 를 붙인다
   job.py hooks   <레포> <경로>...         작업을 띄우기 전에 확인 요구에 걸리는 경로를 본다
                                          그 레포의 .claude/settings.json, .claude/settings.local.json,
                                          사용자 ~/.claude/settings.json 의 PreToolUse 훅과
@@ -155,7 +164,8 @@ SHOWN = 3  # show 요약이 기준마다 이름을 보이는 증거 수. 나머�
 # 명령마다 받는 옵션. 여기 없는 명령은 옵션을 받지 않는다. --paths 는 뒤에 경로들을 받는다
 OPTIONS = {"start": ("--pr-only", "--base"), "red": ("--at", "--paths"), "review": ("--minor", "--spec", "--dropped"), "show": ("--save",),
            "evidence": ("--paths",), "log": ("--paths",), "tried": ("--paths", "--from"), "drop": ("--tried",),
-           "ask": ("--stop",)}
+           "ask": ("--stop", "--patch"), "answered": ("--declined",)}
+TRAILING = ("--paths", "--patch")  # 뒤의 인자를 모두 경로로 받는 옵션
 VALUED = ("--dropped", "--from", "--base", "--at")  # --이름=값 꼴로 값을 받는 옵션. 나머지 옵션에 = 이 붙으면 모르는 옵션이다
 # 명령마다 받는 값 인자 수의 상한. 넘치면 말없이 버리지 않고 거부한다. 파일을 여러 개 받는 evidence, tried 와
 # parse 를 거치지 않는 hooks 는 상한이 없다(뭉친 인자는 「없는 파일」로 드러난다)
@@ -692,7 +702,7 @@ def is_ancestor(cwd, old, new):
 
 
 def parse(cmd, args):
-    """옵션 판정은 모든 명령이 여기 한 곳에서 한다. (값 인자, 옵션들, --paths 뒤의 경로 또는 None)을 돌려준다.
+    """옵션 판정은 모든 명령이 여기 한 곳에서 한다. (값 인자, 옵션들, --paths·--patch 뒤의 경로 또는 None)을 돌려준다.
     맨 처음 나온 -- 뒤의 인자는 모두 값이다. -- 로 시작하는 한 단어를 제목, 요약, 이유로 넣는 자리다."""
     end = args.index("--") if "--" in args else len(args)
     head, tail = args[:end], args[end + 1:]
@@ -702,11 +712,12 @@ def parse(cmd, args):
     if unknown:
         sys.exit("모르는 옵션: %s\n%s" % (", ".join(unknown), usage(cmd)))
     paths = None
-    if "--paths" in head:
-        i = head.index("--paths")
+    trail = next((o for o in TRAILING if o in head), None)
+    if trail:
+        i = head.index(trail)
         head, paths = head[:i], head[i + 1:]
-        if "--paths" in paths:
-            sys.exit("--paths 는 한 번만 쓴다\n" + usage(cmd))
+        if trail in paths:
+            sys.exit("%s 는 한 번만 쓴다\n%s" % (trail, usage(cmd)))
     options = [a for a in head if OPTION.fullmatch(a)]
     values = [a for a in head if a not in options] + tail
     if cmd == "start" and any(a.startswith("--base=") and not a[len("--base="):].strip() for a in head):
@@ -1202,7 +1213,8 @@ def show(state, cwd, full=False):
               "- 범위: " + ("PR 까지" if state["scope"] == "pr" else "병합까지"), "- base: " + (state.get("base") or "기록에 없다")]
     for q in questions:
         if q["answer"] is not None:
-            lines.append("- 물은 것: %d. %s → %s" % (q["id"], q["question"], q["answer"]))
+            mark_ = " (패치 적용 확인)" if q.get("applied") else " (패치 적용하지 않음)" if q.get("declined") else ""
+            lines.append("- 물은 것: %d. %s → %s%s" % (q["id"], q["question"], q["answer"], mark_))
         elif q.get("closed"):
             lines.append("- 닫은 질문: %d. %s → %s" % (q["id"], q["question"], q["closed"]))
     if state["no_test"]:
@@ -1417,7 +1429,9 @@ def hooks_check(args):
         print("결과: 훅 실패 — 판정하지 못한 것이 있다. 워커를 띄우지 않고 사용자에게 알린다")
         sys.exit(2)
     if verdicts:
-        print("결과: 걸림 — ask·deny 가 나오는 경로가 있다. job 기록이 있는 워크트리에서는 승인 창이 거부되니, 띄우면 이 자리에서 멈춘다")
+        print("결과: 걸림 — ask·deny 가 나오는 경로가 있다. job 기록이 있는 워크트리에서는 승인 창이 거부되니, 띄우면 이 자리에서 멈춘다. "
+              "ask 만 나온 경로는 워커가 변경을 패치로 넘기고(job.py ask --stop --patch) 사람이 적용해 이어 갈 수 있다. "
+              "deny 가 나온 경로는 범위를 바꿔야 한다")
         sys.exit(1)
     print("결과: 통과 — 걸리는 경로가 없다")
     sys.exit(0)
@@ -1647,6 +1661,62 @@ def answered_question(state, options):
     if questions[n - 1]["answer"] is None:
         sys.exit("질문 %d번에 아직 답이 없다. 사람이 알려 준 결과를 job.py answered %d \"<답>\" 으로 적은 뒤 남긴다" % (n, n))
     return n
+
+
+def handoff_patch(cwd, state, pairs, qid):
+    """보호 경로의 변경을 담은 패치를 작업 폴더의 patches/ 에 쓰고 (경로, 바뀌는 파일 목록)을 돌려준다.
+    pairs 는 (레포 경로, 초안 파일)이 이어진 목록이다. 패치는 지금 워크트리의 내용에서 초안으로 가는 diff 다.
+    워커는 보호 경로에 쓰지 않고, 이 프로세스도 워크트리에는 쓰지 않는다. 사람이 git apply 로 적용한다."""
+    if not pairs or len(pairs) % 2:
+        sys.exit("--patch 뒤에는 <레포 경로> <초안 파일> 을 짝으로 준다\n" + usage("ask"))
+    top = top_dir(cwd)
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, "a"))  # 모두 새 파일이어도 비교할 폴더는 있어야 한다
+        seen = set()
+        for given, draft in zip(pairs[::2], pairs[1::2]):
+            # 위 폴더만 실제 경로로 푼다. /tmp 와 /private/tmp 처럼 링크를 거친 절대 경로도 레포 안으로 읽는다
+            full = os.path.normpath(os.path.join(cwd, given))
+            full = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))
+            rel = os.path.relpath(full, top)
+            if rel == "." or rel == ".." or rel.startswith(".." + os.sep) or os.path.isdir(full):
+                sys.exit("레포 안의 파일 경로가 아니다: " + given)
+            if rel in seen:
+                sys.exit("같은 레포 경로를 두 번 줬다: %s. 한 파일의 변경은 초안 하나에 담는다" % given)
+            if any(o.startswith(rel + os.sep) or rel.startswith(o + os.sep) for o in seen):
+                sys.exit("한 경로가 다른 경로의 아래에 있다: " + given)
+            if os.path.islink(full):  # git 은 링크 자체를 담는다. 링크가 가리키는 내용으로 만든 패치는 적용되지 않는다
+                sys.exit("링크 파일은 넘기지 않는다. 링크가 가리키는 파일의 경로를 준다: " + given)
+            seen.add(rel)
+            if not os.path.isfile(draft):
+                sys.exit("없는 초안 파일: " + draft)
+            mode = os.stat(full if os.path.isfile(full) else draft).st_mode
+            for side, src in (("a", full), ("b", draft)):
+                dest = os.path.join(tmp, side, rel)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                if os.path.isfile(src):
+                    shutil.copyfile(src, dest)
+                    os.chmod(dest, 0o755 if mode & 0o111 else 0o644)  # git 이 담는 모드는 이 둘뿐이다
+        r = subprocess.run(["git", "diff", "--no-index", "--no-prefix", "--binary", "--no-color", "--no-ext-diff", "a", "b"],
+                           cwd=tmp, capture_output=True)
+        if r.returncode not in (0, 1):
+            sys.exit("패치를 만들지 못했다: " + r.stderr.decode(errors="replace"))
+    if not r.stdout.strip():
+        sys.exit("초안이 지금 워크트리의 내용과 같다. 넘길 변경이 없다")
+    path = os.path.join(work_folder(cwd, state, "patches"), "%d.patch" % qid)
+    with open(path, "wb") as f:
+        f.write(r.stdout)
+    check = subprocess.run(["git", "apply", "--check", path], cwd=top, capture_output=True, text=True)
+    stat = subprocess.run(["git", "apply", "--stat", path], cwd=top, capture_output=True, text=True)
+    if check.returncode != 0 or stat.returncode != 0:
+        os.remove(path)
+        sys.exit("이 워크트리에 적용되지 않는 패치다: " + (check.stderr or stat.stderr).strip())
+    return path, stat.stdout.rstrip()
+
+
+def patch_applied(cwd, patch, reverse=True):
+    """패치가 워크트리에 그대로 적용돼 있는가(되돌리는 패치가 걸린다). reverse=False 면 패치 전 그대로인가(패치가 걸린다)."""
+    return subprocess.run(["git", "apply", "--check", *(["--reverse"] if reverse else []), patch], cwd=top_dir(cwd),
+                          capture_output=True).returncode == 0
 
 
 def need_files(cwd, state, paths):
@@ -1966,10 +2036,23 @@ def main(argv):
         if len(args) != 1 or not args[0].strip():
             sys.exit("질문은 따옴표로 묶어 하나로 준다\n" + usage("ask"))
         stop = "--stop" in options
-        q = ask_question(state, args[0], stop=stop)
-        said = "질문 %d번을 남겼다. 답을 받기 전까지 병합을 막는다. 답을 받으면 job.py answered %d \"<답>\" 으로 적는다" % (
-            q["id"], q["id"])
-        if stop:
+        if paths is not None:  # 보호 경로의 변경을 패치로 넘긴다. 사람이 적용하기 전에는 이어 갈 수 없으니 멈추는 질문이다
+            if not stop:
+                sys.exit("--patch 는 멈추는 질문(--stop)에만 붙인다\n" + usage("ask"))
+            qid = len(state.get("questions", [])) + 1
+            patch, changes = handoff_patch(cwd, state, paths, qid)
+            question = ("보호 경로를 고치는 변경을 패치로 넘긴다. 사람이 적용해야 이어 간다.\n바뀌는 것: %s\n%s\n패치: %s\n"
+                        "돌릴 명령: ! git -C %s apply %s\n적용했는지, 적용하지 않기로 했는지 답한다"
+                        % (args[0].strip(), changes, patch, shlex.quote(top_dir(cwd)), shlex.quote(patch)))
+            q = ask_question(state, question, stop=True)
+            q["patch"] = patch
+            said = ("질문 %d번을 남기고 멈췄다. 패치: %s\n사람이 적용한 뒤 job.py answered %d \"<답>\" 으로 적는다. 적용하지 않기로 "
+                    "했으면 --declined 를 붙인다. 예정된 멈춤이라 실수 기록에는 남기지 않았다" % (q["id"], patch, q["id"]))
+        else:
+            q = ask_question(state, args[0], stop=stop)
+            said = "질문 %d번을 남겼다. 답을 받기 전까지 병합을 막는다. 답을 받으면 job.py answered %d \"<답>\" 으로 적는다" % (
+                q["id"], q["id"])
+        if stop and not q.get("patch"):
             save(cwd, state)  # 멈춤 기록이 먼저다. 실수 기록이 실패해도 멈춤은 남는다
             written = add_mistake(cwd, state, "stop", args[0])
             said += ". 멈춤이라 %s" % ("실수 기록에 남겼다" if written else NOT_WRITTEN)
@@ -1981,8 +2064,26 @@ def main(argv):
             sys.exit("닫은 질문이다: %s" % args[0])
         if not args[1].strip():
             sys.exit("답이 비었다\n" + usage("answered"))
-        questions[int(args[0]) - 1]["answer"] = args[1]
-        said = "질문 %d번의 답을 적었다" % int(args[0])
+        q = questions[int(args[0]) - 1]
+        if "--declined" in options:
+            if not q.get("patch"):
+                sys.exit("--declined 는 패치를 넘긴 질문(ask --patch)에만 붙인다")
+            # 일부라도 적용된 채 「적용하지 않음」으로 적으면 보호 경로의 변경이 커밋에 섞인다. 패치가 걸리는(패치 전 그대로인) 때만 받는다
+            if not patch_applied(cwd, q["patch"], reverse=False):
+                sys.exit("패치 전 상태가 아니다(일부라도 적용됐거나 패치를 읽지 못했다): %s\n적용하지 않기로 했으면 사람이 보호 경로를 "
+                         "패치 전으로 되돌린 뒤(통째로 적용했으면 `git -C %s apply -R %s`) 적는다"
+                         % (q["patch"], shlex.quote(top_dir(cwd)), shlex.quote(q["patch"])))
+            q.pop("applied", None)
+            q["declined"] = True
+        elif q.get("patch"):
+            if not patch_applied(cwd, q["patch"]):
+                sys.exit("패치가 워크트리에 적용되지 않았다: %s\n답을 적지 않았다. 이어 가지 않는다. 사람이 `git -C %s apply %s` 를 "
+                         "돌린 뒤 다시 적는다. 적용하지 않기로 했으면 --declined 를 붙여 적는다"
+                         % (q["patch"], shlex.quote(top_dir(cwd)), shlex.quote(q["patch"])))
+            q.pop("declined", None)
+            q["applied"] = head(cwd)
+        q["answer"] = args[1]
+        said = "질문 %d번의 답을 적었다" % int(args[0]) + (" (패치가 적용된 것을 확인했다)" if q.get("applied") else "")
     elif cmd == "slip":
         if len(args) != 2 or args[0] not in SOURCES or not args[1].strip():
             sys.exit("job.py slip %s \"<무엇을 잘못했나>\". 병합 훅·승인 창 훅·ask --stop 은 스스로 남긴다" % "|".join(SOURCES))
