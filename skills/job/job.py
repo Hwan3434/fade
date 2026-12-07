@@ -26,7 +26,8 @@ JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 
                                          GitHub 기본 브랜치로 짐작하지 않는다. 없으면 시작하지 않는다. 계획서에 base 가 없으면
                                          ask --stop 으로 묻는다. 원격 origin 이 있으면 origin/<base>, 없으면 로컬 브랜치 <base> 가
                                          있어야 한다(fetch 하지 않는다). 쌓기 검사, pr, 병합 훅이 모두 기록한 base 를 본다.
-                                         PR 까지만이면 --pr-only. base 가 없는 옛 기록이 있는 브랜치에서 돌리면 기록은 두고 base 만 적는다.
+                                         PR 까지만이면 --pr-only. 기록은 워크트리마다 하나다. 병합이 기록되지 않은 기록이 있는 워크트리에서는
+                                         브랜치 이름을 바꿨거나 다른 브랜치로 옮겼어도 시작하지 않는다. base 가 없는 옛 기록이면 기록은 두고 base 만 적는다.
                                          origin/<base>..HEAD 에 이 작업이 아닌 PR 의 커밋이 있으면(다른 작업 브랜치 위에 땄다)
                                          시작하지 않는다(check 와 같은 검사). 판정하지 못하면(원격 없음, gh 실패) 알림 한 줄만 낸다
                                          옵션은 다른 인자의 앞뒤 어디에 써도 읽는다(--paths 는 뒤의 인자를 모두 경로로 받으니 맨 끝에 쓴다). 모르는 옵션(-- 로 시작하고 띄어쓰기가 없는 인자)은
@@ -973,11 +974,17 @@ def add_mistake(cwd, state, source, what):
     return path
 
 
+def own_names(cwd, state):
+    """이 작업의 브랜치 이름들: 지금 브랜치, 기록의 앞 이름들, 기록의 branch 칸. branch 칸은 이름을 바꾼 뒤 저장하기 전이면
+    옛 이름이다. base 이름은 넣지 않는다(save 가 앞 이름에 남기지 않는 것과 같다)."""
+    return {branch(cwd), *state.get("branches", []), *({state.get("branch")} - {None, "", state.get("base")})}
+
+
 def fill_pr(cwd, state):
     """리뷰 slip 과 승인 창 훅의 줄은 PR 을 열기 전에 찍혀 pr 칸이 빈다. 이 작업(같은 레포, 같은 브랜치,
     작업을 시작한 뒤)의 줄 가운데 pr 이 빈 것에 PR 을 채운다. 같은 브랜치 이름을 다시 쓴 예전 작업의 줄은 건드리지 않는다."""
     path, repo, since = mistakes_path(), main_checkout(cwd), int(state.get("started") or 0)
-    names = {branch(cwd), *state.get("branches", [])}
+    names = own_names(cwd, state)
     if skips_default(cwd) or not os.path.exists(path):
         return
     with mistakes_lock(path):
@@ -1821,10 +1828,11 @@ def main(argv):
         release()
     state = load(cwd)
     if cmd == "start":
-        # 시작을 거부당하고 stop 으로만 만든 기록(unstarted)은, base 위로 다시 딴 뒤의 start 가 덮는다
-        started = state and not state["merged"] and not state.get("unstarted") and state.get("branch") == branch(cwd)
+        # 시작을 거부당하고 stop 으로만 만든 기록(unstarted)은, base 위로 다시 딴 뒤의 start 가 덮는다.
+        # 기록은 워크트리마다 하나라, 병합 전 기록은 브랜치 이름을 바꿨거나 다른 브랜치로 옮겼어도 이 워크트리의 작업이다
+        started = state and not state["merged"] and not state.get("unstarted")
         if started and state.get("base"):
-            sys.exit("이 브랜치에는 이미 시작한 작업이 있다: " + state["title"])
+            sys.exit("이 워크트리에는 이미 시작한 작업이 있다: " + state["title"])
         if len(args) != 1 or not args[0].strip():
             sys.exit("작업 제목은 하나다\n" + usage("start"))
         base = next((o.split("=", 1)[1] for o in options if o.startswith("--base=")), "").strip()
@@ -1832,7 +1840,7 @@ def main(argv):
             sys.exit(NO_BASE)
         if base_missing(cwd, base):
             sys.exit("%s\n시작하지 않았다" % base_missing(cwd, base))
-        stack = stacked(cwd, base, {branch(cwd), *(state.get("branches", []) if started else [])},
+        stack = stacked(cwd, base, own_names(cwd, state) if started else {branch(cwd)},
                         state["pr"] if started else None)
         if stack:
             sys.exit("%s\n시작하지 않았다. %s 에서 브랜치를 다시 따라. 다시 딸 수 없으면 `job.py ask --stop \"<이유와 물을 것>\"` "
@@ -2148,7 +2156,7 @@ def main(argv):
         return
     elif cmd == "check":
         left = missing(state, cwd)
-        stack = state.get("base") and stacked(cwd, state["base"], {branch(cwd), *state.get("branches", [])}, state["pr"])
+        stack = state.get("base") and stacked(cwd, state["base"], own_names(cwd, state), state["pr"])
         if stack:
             left.append("%s. %s 에서 브랜치를 다시 따고 이 작업의 커밋만 옮긴다" % stack)
         print("\n".join("- " + m for m in left) if left else "병합 조건을 모두 채웠다")
