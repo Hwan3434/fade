@@ -1,4 +1,5 @@
-"""설정의 permissions.ask 규칙을 git 전역 옵션이나 옵션 순서를 바꾼 명령에도 다시 견주는 훅. 명령은 실행하지 않고 훅에 JSON 입력만 넣는다."""
+"""설정의 permissions.ask 와 permissions.deny 규칙을 git 전역 옵션이나 옵션 순서를 바꾼 명령에도 다시 견주는 훅과, 이 훅과 승인 창 훅이
+job 기록을 명령이 닿는 폴더, cwd, 세션을 띄운 폴더(CLAUDE_PROJECT_DIR) 순서로 찾는 것. 명령은 실행하지 않고 훅에 JSON 입력만 넣는다."""
 import json
 import os
 import subprocess
@@ -251,6 +252,7 @@ class AskGateJobTest(unittest.TestCase):
         return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
 
     def test_job_워크트리에서는_ask_대신_deny_를_내고_rebase_에는_merge_하는_길을_붙인다(self):
+        self.env["CLAUDE_PROJECT_DIR"] = self.main  # -C 와 cd 경우가 세션 폴더가 아니라 명령이 닿는 폴더로 판정되게 한다
         for command, cwd in (("git -c user.name=x rebase origin/main", self.wt),
                              ("GIT_EDITOR=true git -c user.name=x rebase --continue", self.wt),
                              ("git -C %s rebase origin/main" % self.wt, self.main),
@@ -287,6 +289,19 @@ class AskGateJobTest(unittest.TestCase):
             out = self.gate("git -c a=b rebase origin/main", cwd)
             self.assertEqual(out["permissionDecision"], "deny", cwd)
             self.assertIn("git merge origin/main", out["permissionDecisionReason"], cwd)
+
+    def test_job_기록은_명령이_닿는_폴더_cwd_세션_폴더_순서로_찾는다(self):
+        other = git_repo()
+        self.addCleanup(other.cleanup)
+        for args in (["branch", "release"], ["switch", "-q", "-c", "feat/y"]):
+            subprocess.run(["git", *args], cwd=other.name, check=True)
+        self.assertEqual(job(other.name, "start", "--base=release", "다른 작업").returncode, 0)
+        before = len(mistakes())
+        for command, base in (("git -c a=b rebase x", "release"),  # cwd 가 세션 폴더(self.wt)보다 앞
+                              ("git -C %s rebase x" % self.wt, "main")):  # 명령이 닿는 폴더가 cwd 보다 앞
+            reason = self.gate(command, other.name)["permissionDecisionReason"]
+            self.assertIn("git fetch origin %s" % base, reason, command)
+        self.assertEqual([r["branch"] for r in mistakes()[before:]], ["feat/y", "feat/x"])
 
     def test_job_에서_deny_에_걸리면_job_거부_문구로_거부하고_실수_기록에_남긴다(self):
         before = len(mistakes())
