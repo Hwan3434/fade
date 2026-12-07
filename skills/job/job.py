@@ -15,7 +15,7 @@
 실수 기록은 작업과 레포를 넘어 모이는 한 파일(~/.claude/fade/mistakes.jsonl, 환경 변수 FADE_MISTAKES 로 바꾼다)이다.
 써 보기로 띄운 세션에는 FADE_TRY_REPO 에 써 볼 레포를 준다. 그 세션의 job.py 는 그 레포 밖의 작업 기록을 건드리지 않고,
 FADE_MISTAKES 를 정하지 않았으면 기본 실수 기록에도 쓰지 않는다.
-ask --stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 줄씩 붙는다. 레포가 OS 임시 폴더 아래나 다른 레포의 .git 안에
+ask --stop(패치를 넘긴 질문은 빼고)과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 줄씩 붙는다. 레포가 OS 임시 폴더 아래나 다른 레포의 .git 안에
 있으면(테스트, 써 보기) FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 이 작업에서 붙인 줄의 빈 pr 칸을 채운다.
 돌린 명령의 출력(red, green, log), 로그 파일, show 가 내는 글, 실수 기록에 남기는 글에서는 토큰으로 보이는 꼴(eyJ 로 시작하는
 JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 파일에 적어 넣는 글(명령, 완료 기준, 써 본 것, 질문)과
@@ -1488,11 +1488,17 @@ def handoff_patch(cwd, state, pairs, qid):
     top = top_dir(cwd)
     with tempfile.TemporaryDirectory() as tmp:
         os.makedirs(os.path.join(tmp, "a"))  # 모두 새 파일이어도 비교할 폴더는 있어야 한다
+        seen = set()
         for given, draft in zip(pairs[::2], pairs[1::2]):
+            # 위 폴더만 실제 경로로 푼다. /tmp 와 /private/tmp 처럼 링크를 거친 절대 경로도 레포 안으로 읽는다
             full = os.path.normpath(os.path.join(cwd, given))
+            full = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))
             rel = os.path.relpath(full, top)
             if rel == "." or rel == ".." or rel.startswith(".." + os.sep) or os.path.isdir(full):
                 sys.exit("레포 안의 파일 경로가 아니다: " + given)
+            if rel in seen:
+                sys.exit("같은 레포 경로를 두 번 줬다: %s. 한 파일의 변경은 초안 하나에 담는다" % given)
+            seen.add(rel)
             if not os.path.isfile(draft):
                 sys.exit("없는 초안 파일: " + draft)
             mode = os.stat(full if os.path.isfile(full) else draft).st_mode
@@ -1816,14 +1822,13 @@ def main(argv):
                         % (args[0].strip(), changes, patch, shlex.quote(top_dir(cwd)), shlex.quote(patch)))
             q = ask_question(state, question, stop=True)
             q["patch"] = patch
-            save(cwd, state)
-            print("질문 %d번을 남기고 멈췄다. 패치: %s\n사람이 적용한 뒤 job.py answered %d \"<답>\" 으로 적는다. 적용하지 않기로 "
-                  "했으면 --declined 를 붙인다" % (q["id"], patch, q["id"]))
-            return
-        q = ask_question(state, args[0], stop=stop)
-        said = "질문 %d번을 남겼다. 답을 받기 전까지 병합을 막는다. 답을 받으면 job.py answered %d \"<답>\" 으로 적는다" % (
-            q["id"], q["id"])
-        if stop:
+            said = ("질문 %d번을 남기고 멈췄다. 패치: %s\n사람이 적용한 뒤 job.py answered %d \"<답>\" 으로 적는다. 적용하지 않기로 "
+                    "했으면 --declined 를 붙인다. 예정된 멈춤이라 실수 기록에는 남기지 않았다" % (q["id"], patch, q["id"]))
+        else:
+            q = ask_question(state, args[0], stop=stop)
+            said = "질문 %d번을 남겼다. 답을 받기 전까지 병합을 막는다. 답을 받으면 job.py answered %d \"<답>\" 으로 적는다" % (
+                q["id"], q["id"])
+        if stop and not q.get("patch"):
             save(cwd, state)  # 멈춤 기록이 먼저다. 실수 기록이 실패해도 멈춤은 남는다
             written = add_mistake(cwd, state, "stop", args[0])
             said += ". 멈춤이라 %s" % ("실수 기록에 남겼다" if written else NOT_WRITTEN)
@@ -1839,12 +1844,17 @@ def main(argv):
         if "--declined" in options:
             if not q.get("patch"):
                 sys.exit("--declined 는 패치를 넘긴 질문(ask --patch)에만 붙인다")
+            if patch_applied(cwd, q["patch"]):  # 적용된 채 「적용하지 않음」으로 적으면 보호 경로의 변경이 커밋에 섞인다
+                sys.exit("패치가 워크트리에 적용돼 있다: %s\n적용하지 않기로 했으면 사람이 `git -C %s apply -R %s` 로 되돌린 뒤 "
+                         "적는다" % (q["patch"], shlex.quote(top_dir(cwd)), shlex.quote(q["patch"])))
+            q.pop("applied", None)
             q["declined"] = True
         elif q.get("patch"):
             if not patch_applied(cwd, q["patch"]):
                 sys.exit("패치가 워크트리에 적용되지 않았다: %s\n답을 적지 않았다. 이어 가지 않는다. 사람이 `git -C %s apply %s` 를 "
                          "돌린 뒤 다시 적는다. 적용하지 않기로 했으면 --declined 를 붙여 적는다"
                          % (q["patch"], shlex.quote(top_dir(cwd)), shlex.quote(q["patch"])))
+            q.pop("declined", None)
             q["applied"] = head(cwd)
         q["answer"] = args[1]
         said = "질문 %d번의 답을 적었다" % int(args[0]) + (" (패치가 적용된 것을 확인했다)" if q.get("applied") else "")
