@@ -643,7 +643,7 @@ def create_problem(here, seg):
     if not files:
         return []
     reason = ("이 작업의 HEAD 가 origin/%s 와 충돌한다(%s). 충돌한 채로 연 PR 은 GitHub 이 병합 ref 를 만들지 못해 CI 가 "
-              "돌지 않는다. %s 그 뒤 PR 을 연다." % (base, ", ".join(files), merge_base_note(base)))
+              "돌지 않는다. %s 그 뒤 push 하고 PR 을 연다." %(base, ", ".join(files), merge_base_note(base)))
     return [(state, wt, [reason], files)]
 
 
