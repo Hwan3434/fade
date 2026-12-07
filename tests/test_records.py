@@ -152,6 +152,17 @@ class RedactTest(Base):
             self.assertNotIn(OPAQUE, out)
         self.assertIn("명령 `echo Authorization: Bearer %s >/dev/null`" % HIDDEN, out)
 
+    def test_요약이_줄인_명령_이름에도_토큰과_홈_경로가_남지_않는다(self):
+        # 요약은 명령을 80자로 줄여 보인다. 줄인 뒤에 가리면 잘린 토큰과 홈 경로는 가림 꼴에 맞지 않아 앞부분이 남는다
+        home = "/Users/fade-user"
+        env = dict(os.environ, HOME=home)
+        job(self.cwd, "log", "토큰", "echo %s Bearer %s >/dev/null" % ("x" * 57, OPAQUE), env=env)  # 토큰이 70번째 글자부터
+        job(self.cwd, "log", "경로", "echo %s %s/a.txt" % ("x" * 61, home), env=env)  # /Users/fad 에서 잘린다
+        out = job(self.cwd, "show", env=env).stdout
+        self.assertIn("/Users/fad", job(self.cwd, "show").stdout)  # 홈이 다르면 가리지 않는다: 자르는 자리가 맞다
+        self.assertNotIn(OPAQUE[:7], out)
+        self.assertNotIn("/Users/fad", out)
+
     def test_show_는_써_보기_로그와_적은_글의_토큰을_가려_내보내고_그_파일은_고치지_않는다(self):
         # 써 보기 폴더의 파일은 tester 가 쓴다. job.py 는 경로만 받고, 내보낼 때만 가린다
         path = try_file(self.cwd, "out.log")
