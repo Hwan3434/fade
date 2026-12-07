@@ -203,6 +203,19 @@ class DevelopBaseTest(Repo):
         self.assertIsNone(self.gate("git merge feat/x", self.main))
 
 
+    def test_앞_이름에_든_다른_브랜치로_합쳐도_자기_자신으로_보지_않는다(self):
+        # base 가 아닌 main 에서 시작해 브랜치를 딴 기록은 앞 이름(branches)에 main 이 남는다
+        self.complete()
+        path = os.path.join(job_dir(self.wt), "fade-job.json")
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+        state["branches"] = ["main"]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        self.assertIn(self.WRONG, self.denied("git push origin HEAD:main", self.wt))
+        self.assertIn(self.WRONG, self.denied("git merge --ff-only feat/x", self.main))
+
+
 class UnstartedTest(Repo):
     """start 가 거부된 뒤 ask --stop 으로 생긴 기록에는 base 가 없다. 이 기록은 병합을 막으려고 만드니 어디로 합쳐도 막는다."""
 

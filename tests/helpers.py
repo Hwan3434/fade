@@ -25,6 +25,10 @@ READMES = ("README.md", "README.en.md")
 _MISTAKES_DIR = tempfile.TemporaryDirectory()
 os.environ["FADE_MISTAKES"] = os.path.join(_MISTAKES_DIR.name, "mistakes.jsonl")
 
+# git init 의 첫 브랜치 이름은 사용자 설정(init.defaultBranch)마다 다르다. CI 러너처럼 설정이 없을 때의 git 기본값(master)으로
+# 모든 하위 프로세스를 맞춰, main 을 쓰는 테스트가 개발자의 전역 설정에 기대어 통과하지 않게 한다.
+os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="master")
+
 
 def mistakes(path=None):
     """실수 기록의 줄들. 파일이 없으면 빈 목록."""
