@@ -464,10 +464,19 @@ class ShowTest(Base):
         self.assertIn("외 28개", line)
         self.assertIn("증거 31개, 종료 코드 0,", line)  # 같은 종료 코드는 한 번만
         self.assertNotIn("0, 0", line)
-        job(self.cwd, "scope", "pr")  # PR 까지만인 작업
-        self.assertLess(size(self.cwd) - many, 40)
-        job(self.cwd, "ask", "--stop", "멈춘 이유")  # 멈춘 작업
-        self.assertLess(size(self.cwd) - many, 120)
+        job(self.cwd, "scope", "pr")  # PR 까지만인 작업: 범위 글만 바뀐다
+        scoped = size(self.cwd)
+        self.assertLess(abs(scoped - many), 5)
+        job(self.cwd, "ask", "--stop", "멈춘 이유")  # 멈춘 작업: 상태 줄과 질문만 는다
+        self.assertLess(size(self.cwd) - scoped, 100)
+
+    def test_실패한_증거는_외_N개에_숨지_않고_앞에_보인다(self):
+        for i in range(4):
+            job(self.cwd, "log", "기준 1", "echo 통과 %d" % i)
+        job(self.cwd, "log", "기준 1", "echo 실패; exit 2")
+        [line] = [x for x in job(self.cwd, "show").stdout.splitlines() if "기준 1" in x]
+        self.assertTrue(line.startswith("  - 기준 1 — `echo 실패; exit 2`, `echo 통과 0`"), line)
+        self.assertIn("외 2개", line)
 
     def test_show_full_은_모르는_옵션이다(self):
         r = job(self.cwd, "show", "--full")

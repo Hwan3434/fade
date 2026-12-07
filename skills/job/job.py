@@ -959,7 +959,8 @@ def show(state, cwd, full=False):
         for c in [] if full else dict.fromkeys(e["criterion"] for e in state["evidence"]):
             group = [e for e in state["evidence"] if e["criterion"] == c]
             codes = ", ".join(dict.fromkeys(str(e["code"]) for e in group if e.get("cmd")))
-            names = ", ".join(name_of(e) for e in group[:SHOWN]) + (" 외 %d개" % (len(group) - SHOWN) if len(group) > SHOWN else "")
+            failed_first = sorted(group, key=lambda e: not (e.get("cmd") and e["code"]))  # 실패가 「외 N개」에 숨지 않게
+            names = ", ".join(name_of(e) for e in failed_first[:SHOWN]) + (" 외 %d개" % (len(group) - SHOWN) if len(group) > SHOWN else "")
             lines.append("  - %s — %s (증거 %d개%s, 커밋 %s)" % (c, names, len(group), ", 종료 코드 " + codes if codes else "",
                                                           commits(group)))
     if state["tried"]:
