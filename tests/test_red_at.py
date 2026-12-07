@@ -276,7 +276,9 @@ class InterruptTest(Base):
         os.killpg(p.pid, signal.SIGKILL)
         p.communicate(timeout=20)
         os.killpg(self.mark()["group"], signal.SIGKILL)  # 테스트 명령의 그룹도 끝났다
-        # 그 번호를 무관한 프로세스 그룹이 이어받은 것처럼, 적어 둔 그룹 번호를 나중에 뜬 다른 그룹으로 바꾼다
+        # 그 번호를 무관한 프로세스 그룹이 이어받은 것처럼, 적어 둔 그룹 번호를 나중에 뜬 다른 그룹으로 바꾼다.
+        # ps 가 내는 뜬 시각은 초 단위라 같은 초에 뜬 프로세스는 가르지 못한다. 번호를 이어받는 것은 그보다 뒤다
+        time.sleep(1.1)
         other = subprocess.Popen(["sleep", "30"], start_new_session=True)
         self.addCleanup(lambda: (other.kill(), other.wait()))
         mark = dict(self.mark(), group=other.pid)

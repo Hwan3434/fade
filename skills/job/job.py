@@ -294,7 +294,7 @@ def run(cwd, command, mark=None):
     mark 는 red --at 이 HEAD 를 옮겨 둔 동안 돌아갈 자리다. 그때는 잠금을 놓지 않아 다른 job.py 가 옮겨 간 HEAD 로 기록을
     읽고 쓰지 않게 하고, 명령을 새 프로세스 그룹으로 띄워 끝나거나 job.py 가 신호, 예외로 끝나면 그룹째 죽인다. 셸만
     죽이면 셸이 띄운 테스트 러너가 남아, 원래 브랜치로 돌아온 작업 트리를 고친다. job.py 가 SIGKILL 로 죽어도 다음
-    job.py 가 그 그룹을 죽이도록 그룹 번호를 mark 에 적는다."""
+    job.py 가 그 그룹을 죽이도록 그룹 번호와 그 셸이 뜬 시각을 mark 에 적고, 그룹을 죽인 뒤에는 지운다."""
     held = bool(LOCK) and not mark
     if held:
         release()
@@ -303,16 +303,21 @@ def run(cwd, command, mark=None):
                          start_new_session=bool(mark))
     try:
         if mark:
-            write_mark(cwd, dict(mark, group=p.pid))
-        out = p.communicate()[0]
+            write_mark(cwd, dict(mark, group=p.pid, started=started_at(p.pid)))
+        with p.stdout:
+            out = p.stdout.read()  # communicate 와 달리 셸을 거두지 않는다. 거두기 전이라 그룹 번호가 아직 우리 것이다
     except BaseException:
         if not mark:
             p.kill()
         raise
     finally:
         if mark:
+            for s in SIGNALS:
+                signal.signal(s, signal.SIG_IGN)  # 그룹을 죽이기 전에 또 온 신호가 죽이기를 건너뛰지 않게 한다
             kill_group(p.pid)  # 명령이 끝난 뒤 남긴 백그라운드 프로세스도 돌아온 브랜치를 고치지 못하게 한다
         p.wait()
+        if mark:
+            write_mark(cwd, mark)  # 거둔 셸의 번호는 곧 다른 프로세스가 이어받을 수 있다. 남기지 않는다
     if held:
         hold(cwd)
     return p.returncode, redact(out)  # 기록 파일, 로그 파일, 세션에 찍는 출력 끝이 모두 여기서 받은 글이다
@@ -328,6 +333,12 @@ def write_mark(cwd, mark):
     with open(path + ".tmp", "w", encoding="utf-8") as f:  # 쓰다 죽어도 깨진 파일이 다음 job.py 를 세우지 않게
         json.dump(mark, f, ensure_ascii=False)
     os.replace(path + ".tmp", path)
+
+
+def started_at(pid):
+    """그 프로세스가 뜬 시각(ps 의 lstart). 없으면 빈 글."""
+    r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True)
+    return r.stdout.strip()
 
 
 def kill_group(group):
@@ -356,6 +367,11 @@ def red_at_targets(cwd, at, paths):
             sys.exit("「%s」는 지금 커밋(HEAD)의 파일이 아니다. 레포 안의 테스트 파일을 하나씩 주고(폴더는 받지 않는다), "
                      "새로 쓴 파일이면 커밋한 뒤 찍는다" % p)
         rels.append(rel)
+    here = os.path.relpath(os.path.realpath(cwd), top)  # 명령을 돌릴 폴더. 그 커밋에 있거나 얹는 파일이 만들어야 한다
+    if here != "." and not any(r.startswith(here + os.sep) for r in rels) and subprocess.run(
+            ["git", "cat-file", "-t", "%s:%s" % (sha, here)], cwd=top, capture_output=True, text=True).stdout.strip() != "tree":
+        sys.exit("부른 폴더 「%s」가 구현 없는 커밋 %s 에 없어 그 커밋에서 명령을 돌릴 수 없다. 레포 최상위나 그 커밋에도 있는 "
+                 "폴더에서 부른다" % (here, short(sha)))
     return sha, rels
 
 
@@ -426,8 +442,12 @@ def recover(cwd):
         return
     with open(path, encoding="utf-8") as f:
         mark = json.load(f)
-    if mark.get("group"):
-        kill_group(mark["group"])  # 죽은 job.py 가 띄운 테스트 명령이 아직 돌면, 되돌릴 작업 트리를 고치지 못하게 먼저 멈춘다
+    # 죽은 job.py 가 띄운 테스트 명령이 아직 돌면, 되돌릴 작업 트리를 고치지 못하게 먼저 멈춘다. 그 셸이 살아 있으면 뜬
+    # 시각이 적어 둔 것과 같을 때만 죽인다(그룹이 끝난 뒤 다른 프로세스가 그 번호를 이어받았을 수 있다). 셸이 없어도 그룹이
+    # 남아 있으면 우리 것이다. 쓰이는 그룹 번호는 새 프로세스에 주지 않는다
+    leader = started_at(mark["group"]) if mark.get("group") else None
+    if leader is not None and leader in ("", mark.get("started")):
+        kill_group(mark["group"])
     now = branch(cwd)
     if now == mark["branch"] and (now or head(cwd) == mark["head"]):  # 사람이 이미 돌아왔다(그 뒤 커밋을 더했어도)
         os.remove(path)
