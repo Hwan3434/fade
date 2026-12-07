@@ -426,7 +426,8 @@ def wrong_base(state, dest):
     base = state.get("base")
     if not base or dest == base:
         return None
-    return "이 작업의 base 는 %s 다. %s 로 합치지 않는다. 계획서의 base 가 맞는지 보고 %s 로 합친다" % (base, dest, base)
+    return ("이 작업의 base 는 %s 이고 합치는 곳(%s)은 base 가 아니다. 계획서의 base 가 맞는지 보고 기록의 base 에 합친다"
+            % (base, dest))
 
 
 def into(found, dest):
@@ -599,7 +600,8 @@ def main():
             return
         state, cwd, left = found[0]
         reason = "fade job 의 병합 조건이 채워지지 않았다.\n" + "\n".join("- " + m for m in left) + \
-                 "\n채운 뒤 `job.py check` 로 빠진 것이 없는지 보고 다시 병합한다. 채울 수 없으면 병합하지 않고 보고한다."
+                 "\n채운 뒤 `job.py check` 로 빠진 것이 없는지 보고 다시 병합한다. 합치는 곳이 base 가 아니라는 줄은 check 에 " \
+                 "나오지 않으니 기록의 base(`job.py show` 의 base 줄)에 합친다. 채울 수 없으면 병합하지 않고 보고한다."
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                              "permissionDecisionReason": reason}}, ensure_ascii=False), flush=True)
     job.add_mistake(cwd, state, "gate", "병합하려 했으나 막힘: " + "; ".join(left))  # 판정을 먼저 내보내 기록이 실패해도 막는다

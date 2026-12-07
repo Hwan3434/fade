@@ -275,7 +275,7 @@ class BaseOptionTest(Base):
 
     def test_base_없이_start_하면_시작하지_않고_ask_stop_으로_물으라고_알린다(self):
         self.own()
-        for args in (("B",), ("B", "--base="), ("B", "--base")):
+        for args in (("B",), ("B", "--base="), ("B", "--base"), ("B", "--base=  ")):
             with self.subTest(args=args):
                 r = job(self.cwd, "start", *args, env=self.env({}))
                 self.assertNotEqual(r.returncode, 0)
@@ -329,6 +329,18 @@ class BaseOptionTest(Base):
         self.assertIn("- 리뷰(", job(self.cwd, "show").stdout)  # 다른 기록은 그대로다
 
 
+class OldRecordStackTest(Base):
+    def test_base_가_없는_기록은_쌓기를_GitHub_기본_브랜치로_짐작해_보지_않는다(self):
+        a = self.stack()
+        env = self.env({a: pulls("feat/a", 1)})
+        job(self.cwd, "ask", "--stop", "base 를 모른다", env=env)  # 시작하지 못한 기록: base 가 없다
+        r = job(self.cwd, "check", env=env)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("base: 기록에 없다", r.stdout)
+        self.assertNotIn(STACKED, r.stdout)  # origin/main 으로 짐작했다면 feat/a 의 PR 1 이 나온다
+        self.assertNotIn(UNKNOWN, r.stderr)
+
+
 class DevelopTest(Base):
     """GitHub 기본 브랜치는 main 이고 PR 은 develop 으로 보내는 레포. develop 에는 main 에 없는, 이미 병합된 PR 13 의 커밋이
     있다. 로컬 origin/HEAD 는 GitHub 기본 브랜치인 main 을 가리킨다."""
@@ -359,6 +371,12 @@ class DevelopTest(Base):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_main_으로_가는_작업과_develop_으로_가는_작업이_각자_기록의_base_로_판정된다(self):
+        # main 에도 develop 에 없는, 이미 병합된 PR 20 의 커밋이 있다. 핫픽스를 develop 기준으로 보면 이것이 쌓기로 보인다
+        git(self.cwd, "switch", "-q", "main")
+        commit_file(self.cwd, "hotfixed.txt", "h\n", "병합된 PR 20")
+        merged_main = git(self.cwd, "rev-parse", "HEAD")
+        git(self.cwd, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.api[merged_main] = pulls("hotfix/merged", 20, state="closed", merged_at="2026-12-02T00:00:00Z")
         hotfix = self.branch("hotfix/x", "main", "h\n")
         wt = tempfile.TemporaryDirectory()
         self.addCleanup(wt.cleanup)
@@ -367,6 +385,7 @@ class DevelopTest(Base):
         commit_file(feature, "b.txt", "b\n", "B 작업")
         b = git(feature, "rev-parse", "HEAD")
         env = self.env(dict(self.api, **{hotfix: (0, "[]", ""), b: (0, "[]", "")}))
+        self.assertIn("pull/20", job(self.cwd, "start", "핫픽스", "--base=develop", env=env).stderr)
         self.assertEqual(job(self.cwd, "start", "핫픽스", "--base=main", env=env).returncode, 0)
         # develop 으로 가는 작업을 main 기준으로 보면 develop 의 병합된 PR 13 이 쌓기로 보인다
         r = job(feature, "start", "기능", "--base=main", env=env)

@@ -233,7 +233,9 @@ class UnstartedTest(Repo):
     def test_시작하지_못한_기록도_병합을_막는다(self):
         for command, cwd in (("gh pr merge 3 --squash", self.wt), ("git push origin HEAD:main", self.wt),
                              ("git merge feat/x", self.main), ("gh pr merge 3 --squash", self.main)):
-            self.assertIn("base 를 모른다", self.denied(command, cwd), command)
+            reason = self.denied(command, cwd)
+            self.assertIn("base 를 모른다", reason, command)
+            self.assertIn("base: 기록에 없다", reason, command)
 
 
 class OtherFolderTest(Repo):

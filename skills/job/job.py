@@ -1421,6 +1421,8 @@ def main(argv):
         started = state and not state["merged"] and not state.get("unstarted") and state.get("branch") == branch(cwd)
         if started and state.get("base"):
             sys.exit("이 브랜치에는 이미 시작한 작업이 있다: " + state["title"])
+        if any(a.startswith("--base=") for a in args):  # 공백만 든 값(--base="  ")은 옵션이 아니라 값 인자로 읽힌다
+            sys.exit(NO_BASE)
         if len(args) != 1 or not args[0].strip():
             sys.exit("작업 제목은 하나다\n" + usage("start"))
         base = next((o.split("=", 1)[1] for o in options if o.startswith("--base=")), "").strip()
@@ -1666,7 +1668,7 @@ def main(argv):
     elif cmd == "pr":
         target, unread = pr_base(cwd, args[0])
         if state.get("base") and target and target != state["base"]:
-            sys.exit("PR 의 대상 브랜치는 %s 인데 이 작업의 base 는 %s 다. 기록하지 않았다. gh pr edit %s --base %s 로 대상 "
+            sys.exit("PR 의 대상 브랜치는 %s 인데 이 작업의 base 는 %s 이다. 기록하지 않았다. gh pr edit %s --base %s 로 대상 "
                      "브랜치를 바꾼 뒤 job.py pr 을 다시 돌린다" % (target, state["base"], args[0], state["base"]))
         if state.get("base") and unread:
             print("PR 의 대상 브랜치를 읽지 못해 base(%s)와 대조하지 못했다(%s). 기록은 한다" % (state["base"], unread),

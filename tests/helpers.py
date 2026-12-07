@@ -29,6 +29,14 @@ os.environ["FADE_MISTAKES"] = os.path.join(_MISTAKES_DIR.name, "mistakes.jsonl")
 # 모든 하위 프로세스를 맞춰, main 을 쓰는 테스트가 개발자의 전역 설정에 기대어 통과하지 않게 한다.
 os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="master")
 
+# job.py pr 과 병합 훅은 gh 로 GitHub 에 묻는다. fake_gh 를 두지 않은 테스트가 진짜 GitHub 과 네트워크, gh 로그인에 기대지
+# 않게, 늘 실패하는 gh 를 PATH 맨 앞에 둔다. fake_gh 를 쓰는 테스트는 그 폴더를 다시 앞에 둔다.
+_NO_GH = tempfile.TemporaryDirectory()
+with open(os.path.join(_NO_GH.name, "gh"), "w", encoding="utf-8") as _f:
+    _f.write("#!/bin/sh\necho '테스트의 기본 gh: 진짜 GitHub 에 묻지 않는다' >&2\nexit 1\n")
+os.chmod(os.path.join(_NO_GH.name, "gh"), 0o755)
+os.environ["PATH"] = _NO_GH.name + os.pathsep + os.environ["PATH"]
+
 
 def mistakes(path=None):
     """실수 기록의 줄들. 파일이 없으면 빈 목록."""
