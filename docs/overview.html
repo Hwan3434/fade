@@ -445,7 +445,7 @@ a:hover { text-decoration-color: var(--ink); }
       <li class="card step"><span class="no">03</span><h3>증거</h3><p>기준마다 실제 값을 로그 파일로 남겨요.</p><div class="meta"><code>job.py log</code></div></li>
       <li class="card step"><span class="no">04</span><h3>직접 써 보기</h3><p>사용자처럼 써 보고 화면과 출력을 남겨요.</p><div class="meta"><code>job.py tried</code><span class="who">tester</span></div></li>
       <li class="card step"><span class="no">05</span><h3>코드 리뷰</h3><p>막는 지적이 0 이 될 때까지 되풀이해요.</p><div class="meta"><code>job.py review</code><span class="who">reviewer</span><span class="who">bug-reviewer</span></div></li>
-      <li class="card step"><span class="no">06</span><h3>PR</h3><p>되돌릴 수 있는 변경인지 스스로 판정해요.</p><div class="meta"><code>job.py door</code></div></li>
+      <li class="card step"><span class="no">06</span><h3>PR</h3><p>되돌릴 수 있는 변경인지 스스로 판정해요. base 와 충돌한 채로는 훅이 PR 을 열지 못하게 막아요.</p><div class="meta"><code>job.py door</code><span class="who">merge_gate</span></div></li>
       <li class="card step"><span class="no">07</span><h3>검사 제안</h3><p>늦게 잡힌 것을 앞에서 잡을 검사를 찾아 제안마다 이슈로 남겨요. 열린 이슈와 같은 제안은 댓글만 달아요.</p><div class="meta"><code>job.py proposed</code><span class="who">hardener</span></div></li>
       <li class="card step"><span class="no">08</span><h3>병합</h3><p>기록 요약을 PR 댓글로 단 뒤 병합해요. 직전에 훅이 다시 봐요.</p><div class="meta"><span class="who">merge_gate</span></div></li>
       <li class="card step"><span class="no">09</span><h3>대조</h3><p>레포가 둘 이상이면 마지막으로 병합한 워커가 완료 기준을 레포마다 맞춰 봐요.</p></li>
@@ -466,7 +466,7 @@ a:hover { text-decoration-color: var(--ink); }
       <div class="hook-group">
         <span class="label">job 기록이 있는 워크트리에서만</span>
         <div class="card rows">
-          <div class="row"><div class="row-head"><span class="name">merge_gate</span><span class="when">병합 명령 직전</span></div><p>기록이 다 있는지, CI 가 통과했는지, PR 의 최신 커밋이 로컬과 같은지 봐요.</p></div>
+          <div class="row"><div class="row-head"><span class="name">merge_gate</span><span class="when">PR 열기와 병합 명령 직전</span></div><p>병합 앞에서는 기록이 다 있는지, CI 가 통과했는지, PR 의 최신 커밋이 로컬과 같은지 봐요. PR 을 열기 전에는 base 와 충돌하는지 보고, 충돌하면 막고 base 를 merge 해 푸는 길을 알려요. 충돌한 PR 에서는 CI 가 돌지 않아서예요.</p></div>
           <div class="row"><div class="row-head"><span class="name">review_gate</span><span class="when"><code>job.py review</code> 직전</span></div><p>bug-reviewer 가 diff 를 끝 줄까지 실제로 읽었는지 세션 기록에서 확인해요. 리뷰어의 자기 보고는 믿지 않아요. <code>job.py proposed</code> 직전에는 hardener 를 띄웠는지 봐요.</p></div>
           <div class="row"><div class="row-head"><span class="name">permission_gate</span><span class="when">승인 창이 뜰 때</span></div><p>기다리지 않고 거부해요. 꼭 필요한 일이면 워커가 질문을 남기고 멈춰요. rebase 를 거부할 때는 base 를 merge 해 푸는 길을 알려요.</p></div>
           <div class="row"><div class="row-head"><span class="name">stash_gate</span><span class="when">Bash 명령마다</span></div><p>stash 를 새로 만드는 명령을 막아요. stash 목록은 모든 워크트리가 함께 써서, 남으면 어느 세션 것인지 가릴 수 없어요.</p></div>
