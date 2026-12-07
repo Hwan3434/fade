@@ -79,7 +79,12 @@ JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 
                                          계획서 원문은 부르는 쪽이 plan.md 로 쓴다. 레포가 .gitattributes 에 linguist-generated,
                                          -diff, binary 로 표시한 파일은 두 diff 에서 빼고 이름과 줄 수를 알린다. 표시는
                                          base 의 .gitattributes 에서만 읽는다(이 브랜치가 더한 표시는 병합 뒤부터 듣는다). bug.patch 가
-                                         20000바이트를 넘으면 파일 경계에서 나눈 조각을 .fade-review/parts/ 에도 쓴다
+                                         20000바이트를 넘으면 파일 경계에서 나눈 조각을 .fade-review/parts/ 에도 쓴다.
+                                         앞서 본 커밋 뒤에 base 를 merge 했으면 두 diff 는 그 커밋에 merge 가 들인 base 쪽
+                                         부모를 git merge-tree --write-tree 로 합친 트리와 HEAD 의 차이다. base 쪽 다른 PR 의
+                                         변경은 들지 않고, 충돌을 푼 줄은 더한 줄로, 충돌 표시(<<<<<<< 등)는 지운 줄로 나온다.
+                                         merge 만 하고 고친 것이 없으면 「merge 만 했고 입력이 비었다」고 알리고, 그 리뷰는 버그
+                                         축 리뷰어 없이 받는다. git 이 --write-tree 를 모르면(2.38 전) base 와의 전체를 담고 알린다
   job.py review  <남은 막는 지적 수> [<요약>] [--spec | --minor] [--dropped=<수>]
                                          코드 리뷰 결과. 지금 커밋에서 남은 막는 지적이 0 이어야 병합한다.
                                          앞 리뷰보다 수가 줄었으면 그 사이 slip 이나 새 red 가 있어야 받는다. 그때 앞 리뷰의

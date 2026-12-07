@@ -15,7 +15,8 @@ fade:bug-reviewer 면 리뷰어 기록이다. 일반 에이전트에 역할 글�
 나머지를 읽은 것으로 치지 않는다. 본체 기록과 다른 하위 에이전트(명세 리뷰어 등) 기록은 리뷰어 출력처럼 보여도 치지 않는다.
 막는 때: 다 읽지 않음(보이지 않은 줄 범위와 그 파일, 원인으로 보이는 것을 알린다), 리뷰어를 부르지 않음, 부른 흔적(본체의
 오류 아닌 Agent 호출)은 있는데 리뷰어 기록을 못 찾음(본 파일과 찾은 표식을 알린다). 막으면 실수 기록에 한 줄 남긴다.
-`review-files` 가 레포의 .gitattributes 표시로 파일을 빼서 bug.patch 가 비었으면 읽을 것이 없으니 받는다.
+`review-files` 가 레포의 .gitattributes 표시로 파일을 빼서 bug.patch 가 비었거나, 앞 리뷰 뒤로 base 를 merge 만 해서
+bug.patch 가 비었으면(기록의 merged_only) 읽을 것이 없으니 받는다.
 판정할 수 없으면(세션 기록이 없거나 못 읽음, bug.patch 가 없음, OS 임시 폴더 레포, `job.py review` 명령을 해석하지 못함,
 훅이 죽음) 막지 않되, 그 사실과 이유를 에이전트(additionalContext)와 사용자(systemMessage)에게 알린다. `job.py review`
 와 `job.py proposed` 가 아닌 명령에는 아무것도 내지 않는다. 실수를 막는 난간이지 보안 경계가 아니다.
