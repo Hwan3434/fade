@@ -99,7 +99,7 @@ def saved(cwd, env=None):
     r = job(cwd, "show", "--save", env=env)
     if r.returncode != 0:
         raise AssertionError(r.stderr)
-    with open(r.stdout.strip().split(": ", 1)[1], encoding="utf-8") as f:
+    with open(r.stdout.strip(), encoding="utf-8") as f:
         return f.read()
 
 

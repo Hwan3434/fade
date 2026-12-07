@@ -148,6 +148,7 @@ class DevelopBaseTest(Repo):
     """base 가 develop 인 작업. 병합 훅은 합쳐지는 브랜치의 job 을 먼저 찾고, 합치는 곳이 그 기록의 base 인지로 판정한다."""
 
     WRONG = "이 작업의 base 는 develop"
+    NOT_IN_CHECK = "check 에 나오지 않으니"  # base 가 어긋난 줄이 있는 거부에만 붙는 안내
 
     def setUp(self):
         self.repo = git_repo()
@@ -173,7 +174,9 @@ class DevelopBaseTest(Repo):
         self.assertIsNone(self.gate("git merge --ff-only feat/x", self.main))
 
     def test_develop_으로_push_하면_기록을_본다(self):
-        self.assertIn("테스트", self.denied("git push origin HEAD:develop", self.wt))
+        reason = self.denied("git push origin HEAD:develop", self.wt)
+        self.assertIn("테스트", reason)
+        self.assertNotIn(self.NOT_IN_CHECK, reason)  # 합치는 곳은 base 다. 빠진 것은 모두 check 에도 나온다
         self.complete()
         self.assertIsNone(self.gate("git push origin HEAD:refs/heads/develop", self.wt))
 
@@ -183,6 +186,7 @@ class DevelopBaseTest(Repo):
                              ("git merge --ff-only feat/x", self.main), ("git -C %s merge feat/x" % self.main, self.wt)):
             reason = self.denied(command, cwd)
             self.assertIn(self.WRONG, reason, command)
+            self.assertIn(self.NOT_IN_CHECK, reason, command)
 
     def test_PR_의_대상_브랜치가_기록과_다르면_gh_pr_merge_를_막는다(self):
         self.complete()
@@ -190,6 +194,7 @@ class DevelopBaseTest(Repo):
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertIn(self.WRONG, out["permissionDecisionReason"])
         self.assertIn("gh pr edit", out["permissionDecisionReason"])
+        self.assertIn(self.NOT_IN_CHECK, out["permissionDecisionReason"])  # PR 의 대상 브랜치 어긋남도 check 에 나오지 않는다
         self.assertIsNone(self.gate("gh pr merge 3 --squash", self.wt, base="develop"))
         self.assertIsNone(self.gate("gh pr merge 3 --squash", self.wt))  # 대상 브랜치를 읽지 못하면 대조하지 않는다
 
@@ -236,6 +241,7 @@ class UnstartedTest(Repo):
             reason = self.denied(command, cwd)
             self.assertIn("base 를 모른다", reason, command)
             self.assertIn("base: 기록에 없다", reason, command)
+            self.assertNotIn("check 에 나오지 않으니", reason, command)  # 이 줄은 check 에도 나온다
 
 
 class OtherFolderTest(Repo):

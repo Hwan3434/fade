@@ -129,9 +129,10 @@ class ShowCheckTest(unittest.TestCase):
         job(wt, "log", "기준", "echo 실제=$((1+2))")
         r = job(wt, "show", "--save")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(len(r.stdout.splitlines()), 1, r.stdout)
-        path = r.stdout.strip().split()[-1]
+        path = r.stdout.rstrip("\n")  # 경로 한 줄만 찍어 $(job.py show --save) 로 받은 값을 그대로 경로로 쓴다
+        self.assertEqual(r.stdout, path + "\n")
         self.assertTrue(os.path.isabs(path), path)
+        self.assertTrue(os.path.isfile(path), path)
         with open(path, encoding="utf-8") as f:
             full = f.read()
         self.assertEqual(full.splitlines()[0], "상태: 진행 중")
