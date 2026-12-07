@@ -27,8 +27,18 @@ fade-try/ 의 파일은 고치지 않고, show 로 내보낼 때만 가린다. �
                                          어느 명령에서든 받지 않는다. -- 로 시작하는 한 단어를 제목, 요약, 이유 같은 값으로 넣으려면
                                          그 앞에 -- 를 따로 둔다. 그 뒤의 인자는 모두 값이다 (job.py ask -- --x)
   job.py scope   merge|pr                범위를 바꾼다 (사용자가 범위를 바꿨을 때)
-  job.py red     <테스트 명령>           명령을 돌려 실패할 때만 기록하고 실패 출력의 끝을 찍는다 (구현 전).
+  job.py red     <테스트 명령> [--at=<커밋> --paths <테스트 파일>...]
+                                         명령을 돌려 실패할 때만 기록하고 실패 출력의 끝을 찍는다 (구현 전).
                                          그때 커밋 전 변경이 있던 파일(쓰는 중인 테스트)과 그 내용도 적는다
+                                         구현이 이미 있으면(커밋했거나 테스트와 한 커밋이어도) --at 에 구현이 없는 커밋(보통 base 나
+                                         앞 리뷰의 커밋)을, --paths 에 지금 커밋의 테스트 파일을 준다. 추적하는 파일에 커밋 전 변경이
+                                         없을 때만 받는다. 같은 워크트리에서 그 커밋으로 잠깐 옮겨(detached HEAD) 지금 커밋의 테스트
+                                         파일을 얹어 명령을 돌리고, 얹은 것과 명령이 고친 추적 파일을 버리고 원래 브랜치로 돌아온다.
+                                         stash 도 커밋도 만들지 않는다. 기록의 커밋은 --at 의 커밋, 커밋 전 변경은 얹은 테스트 파일과
+                                         그 내용이다. 도는 동안은 기록 잠금을 쥐어 다른 job.py 가 기다리고(show, check 는 도는
+                                         중이라고 알린다), 신호(SIGINT, SIGTERM, SIGHUP)로 끝나도 돌아온다. 정리할 틈 없이
+                                         죽었으면(SIGKILL) 다음 job.py 가 git 폴더 안 fade-red-at.json 으로 알아채, 그 커밋에 얹은
+                                         것 말고 바뀐 것이 없으면 되돌리고, 있으면 되돌리는 법을 알리고 멈춘다
   job.py green                           red 의 명령을 다시 돌려 통과할 때만 기록한다 (구현 후). red 뒤에 내용이 바뀐
                                          파일이 없으면 받지 않는다(구현이 red 전에 이미 있었거나 레포 밖이 바뀌었다).
                                          구현이 red 전에 커밋돼 있었거나 테스트만 고쳐 통과시킨 것은 어느 파일이 테스트인지
@@ -63,7 +73,7 @@ fade-try/ 의 파일은 고치지 않고, show 로 내보낼 때만 가린다. �
                                          앞 리뷰보다 수가 줄었으면 그 사이 slip 이나 새 red 가 있어야 받는다. 그때 앞 리뷰의
                                          커밋 뒤로 테스트 파일(이 job 의 red 들이 pending 에 적은 파일)의 내용이 바뀌었으면
                                          slip 만으로는 받지 않고 앞 리뷰 뒤의 새 red 가 있어야 한다(구현을 뺀 채 바꾼 테스트로
-                                         red 를 다시 찍는다). 어느 red 에도 적히지 않은 새 테스트 파일은 가르지 못하고, 앞 리뷰
+                                         red 를 다시 찍는다. 구현이 이미 있으면 red --at). 어느 red 에도 적히지 않은 새 테스트 파일은 가르지 못하고, 앞 리뷰
                                          커밋의 객체가 지워졌으면 이 검사는 하지 않는다. 오탐이나
                                          계획서의 결정과 어긋나 고치지 않고 수에서 뺀 막는 지적은 --dropped=<수> 로 적는다
                                          (줄어든 수가 뺀 수 이하면 흔적이 없어도 받는다). fade 훅(review_gate)은 버그 축이
@@ -125,10 +135,10 @@ import time
 
 TAIL = 40
 # 명령마다 받는 옵션. 여기 없는 명령은 옵션을 받지 않는다. --paths 는 뒤에 경로들을 받는다
-OPTIONS = {"start": ("--pr-only",), "review": ("--minor", "--spec", "--dropped"), "show": ("--full", "--save"),
+OPTIONS = {"start": ("--pr-only",), "red": ("--at", "--paths"), "review": ("--minor", "--spec", "--dropped"), "show": ("--full", "--save"),
            "evidence": ("--paths",), "log": ("--paths",), "tried": ("--paths", "--from"), "drop": ("--tried",),
            "ask": ("--stop",)}
-VALUED = ("--dropped", "--from")  # --이름=값 꼴로 값을 받는 옵션. 나머지 옵션에 = 이 붙으면 모르는 옵션이다
+VALUED = ("--dropped", "--from", "--at")  # --이름=값 꼴로 값을 받는 옵션. 나머지 옵션에 = 이 붙으면 모르는 옵션이다
 OPTION = re.compile(r"--\S+")  # 띄어쓰기가 든 글(「--pr-only 를 고친다」)은 옵션이 아니다
 COMMANDS = re.findall(r"^  job\.py (\S+)", __doc__, re.M)
 
@@ -279,15 +289,119 @@ def dirty(cwd):
     return bool(r.stdout.strip())
 
 
-def run(cwd, command):
-    """명령을 돌린다. 도는 동안은 기록 잠금을 놓고, 끝나면 다시 잡는다. 부르는 쪽은 그 뒤 기록을 다시 읽는다."""
-    held = bool(LOCK)
-    release()
+def run(cwd, command, keep=False):
+    """명령을 돌린다. 도는 동안은 기록 잠금을 놓고, 끝나면 다시 잡는다. 부르는 쪽은 그 뒤 기록을 다시 읽는다.
+    keep 이면 놓지 않는다(red --at 은 HEAD 를 옮겨 둔 동안 다른 job.py 가 기록을 읽고 쓰지 않게 한다)."""
+    held = bool(LOCK) and not keep
+    if held:
+        release()
     # stderr 를 stdout 에 합쳐 터미널에 찍힌 순서를 지킨다. 실패한 log 는 그 끝만 보이니 원인이 순서째 끝에 있어야 한다
     r = subprocess.run(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if held:
         hold(cwd)
-    return r.returncode, redact(r.stdout)  # 기록 파일, 로그 파일, 세션에 찍는 출력 끝이 모두 여기서 받은 글이다
+    return r.returncode, redact(r.stdout)
+
+
+def red_at_mark(cwd):
+    """red --at 이 돌아갈 자리를 적어 두는 파일. 돌아오면 지운다. 남아 있는데 잠금이 풀렸으면 그 job.py 는 죽었다."""
+    return os.path.join(git_dir(cwd), "fade-red-at.json")
+
+
+def red_at_targets(cwd, at, paths):
+    """red --at 의 입력을 옮기기 전에 모두 본다. (--at 의 전체 SHA, 레포 기준 테스트 파일 경로들)."""
+    if dirty(cwd):
+        sys.exit("추적하는 파일에 커밋 전 변경이 있다. red --at 은 커밋을 옮기니 커밋한 뒤 찍는다")
+    r = subprocess.run(["git", "rev-parse", "--verify", "-q", at + "^{commit}"], cwd=cwd, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit("없는 커밋이다: " + at)
+    sha = r.stdout.strip()
+    if not is_ancestor(cwd, sha, "HEAD"):
+        sys.exit("지금 커밋(HEAD)의 조상이 아니다: %s. 이 브랜치에서 구현이 없는 커밋(보통 base 나 앞 리뷰의 커밋)을 준다" % at)
+    if not paths:
+        sys.exit("--paths 뒤에 얹을 테스트 파일을 준다\n" + usage("red"))
+    top, rels = top_dir(cwd), []
+    for p in paths:
+        rel = os.path.relpath(os.path.realpath(os.path.join(cwd, p)), top)
+        if rel == ".." or rel.startswith(".." + os.sep) or subprocess.run(
+                ["git", "cat-file", "-e", "HEAD:" + rel], cwd=top, capture_output=True).returncode != 0:
+            sys.exit("지금 커밋(HEAD)에 없는 파일이다: %s. 테스트 파일을 커밋한 뒤 찍는다" % p)
+        rels.append(rel)
+    return sha, rels
+
+
+def go_back(cwd, mark):
+    """red --at 전의 자리로 돌아가고 적어 둔 파일을 지운다. 옮기기 전 추적하는 파일은 깨끗했으니, 얹은 테스트 파일과
+    명령이 고친 추적 파일은 버린다(-f). 돌아가지 못하면 git 의 오류를 돌려준다."""
+    r = subprocess.run(["git", "checkout", "-q", "-f", mark["branch"] or mark["head"]], cwd=cwd, capture_output=True,
+                       text=True)
+    if r.returncode != 0:
+        return r.stderr.strip() or "git checkout 이 종료 코드 %d 로 끝났다" % r.returncode
+    os.remove(red_at_mark(cwd))
+    return None
+
+
+def place(mark):
+    return "브랜치 " + mark["branch"] if mark["branch"] else "커밋 " + short(mark["head"])
+
+
+def stop_on_signal(signum, frame):
+    raise SystemExit(128 + signum)  # finally 가 돌아 원래 자리로 돌아간다
+
+
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+def red_at(cwd, command, at, paths):
+    """구현이 없는 커밋(at)에 지금 커밋의 테스트 파일을 얹어 명령을 돌리고 원래 자리로 돌아온다.
+    (종료 코드, 출력, at 의 SHA, 얹은 파일마다 내용의 해시, 원래 HEAD)."""
+    sha, rels = red_at_targets(cwd, at, paths)
+    mark = {"branch": branch(cwd), "head": head(cwd), "at": sha, "paths": rels}
+    with open(red_at_mark(cwd), "w", encoding="utf-8") as f:
+        json.dump(mark, f, ensure_ascii=False)
+    before = {s: signal.signal(s, stop_on_signal) for s in SIGNALS}
+    try:
+        for args in (["checkout", "-q", "--detach", sha], ["checkout", "-q", mark["head"], "--", *rels]):
+            r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+            if r.returncode != 0:
+                sys.exit("구현 없는 커밋 %s 에 테스트를 얹지 못했다: %s" % (short(sha), r.stderr.strip()))
+        laid = contents(cwd, rels)
+        code, out = run(cwd, command, keep=True)
+    finally:
+        for s in SIGNALS:
+            signal.signal(s, signal.SIG_IGN)  # 돌아가는 동안 또 온 신호가 돌아가기를 끊지 않게 한다
+        failed = go_back(cwd, mark)
+        for s, h in before.items():
+            signal.signal(s, h)
+        if failed:
+            sys.exit("원래 자리(%s)로 돌아가지 못했다: %s\n돌아갈 때까지 job.py 는 멈춘다. 남길 변경을 확인한 뒤 "
+                     "`git checkout %s` 로 돌아가고 %s 를 지운다" % (place(mark), failed, mark["branch"] or mark["head"],
+                                                         red_at_mark(cwd)))
+    return code, out, sha, laid, mark["head"]
+
+
+def recover(cwd):
+    """앞의 red --at 이 정리할 틈 없이 죽어(SIGKILL) 남긴 자리를 본다. 기록 잠금을 쥔 뒤에 부른다(도는 red --at 은 잠금을
+    쥐고 있으니, 잠금을 얻었는데 적어 둔 파일이 있으면 그 job.py 는 죽었다). 그 커밋에 얹은 것 말고 바뀐 것이 없으면
+    되돌리고, 사람이 이미 돌아와 있으면 적어 둔 파일만 지운다. 그 밖에는 바뀐 것을 지우지 않게 되돌리는 법을 알리고 멈춘다."""
+    path = red_at_mark(cwd)
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        mark = json.load(f)
+    now = branch(cwd)
+    if now == mark["branch"] and head(cwd) == mark["head"]:
+        os.remove(path)
+        return
+    changed = set(names(cwd, "diff", "--name-only", "HEAD")) - {""}
+    if not now and head(cwd) == mark["at"] and changed <= set(mark["paths"]):
+        failed = go_back(cwd, mark)
+        if not failed:
+            print("앞의 red --at 이 돌아오지 못하고 끝나, 구현 없는 커밋 %s 에서 원래 자리(%s)로 되돌렸다"
+                  % (short(mark["at"]), place(mark)), file=sys.stderr)
+            return
+    sys.exit("앞의 red --at 이 돌아오지 못하고 끝났다(%s 에서 커밋 %s 로 옮겨 테스트를 얹은 채). 지금 자리가 그때와 달라 "
+             "되돌리지 않았다. 남길 변경을 확인한 뒤 `git checkout %s` 로 원래 자리로 돌아가고 %s 를 지운다"
+             % (place(mark), short(mark["at"]), mark["branch"] or mark["head"], path))  # 기록 파일, 로그 파일, 세션에 찍는 출력 끝이 모두 여기서 받은 글이다
 
 
 def unquoted_pipe(command):
@@ -458,6 +572,13 @@ def fenced(text):
 
 def at(record):
     return short(record["head"]) + (", 커밋 전 변경 있음" if record.get("dirty") else "")
+
+
+def red_where(record):
+    """red 를 찍은 자리. red --at 이면 어느 커밋에 어느 커밋의 테스트를 얹었는지."""
+    if record.get("over"):
+        return "%s 에 %s 의 테스트를 얹어" % (short(record["head"]), short(record["over"]))
+    return at(record)
 
 
 def where(cwd):
@@ -941,10 +1062,11 @@ def show(state, cwd, full=False):
     if state["no_test"]:
         lines.append("- 테스트: 없음 — " + state["no_test"])
     for old in state.get("red_history", []):
-        lines.append("- 앞서 기록한 실패(red, %s): `%s` → 종료 코드 %d" % (at(old), old["cmd"], old["code"]))
+        lines.append("- 앞서 기록한 실패(red, %s): `%s` → 종료 코드 %d" % (red_where(old), old["cmd"], old["code"]))
         lines += fenced(old.get("tail", "")) if full and old.get("tail") else []
     if state["red"]:
-        lines.append("- 구현 전 실패(red, %s): `%s` → 종료 코드 %d" % (at(state["red"]), state["red"]["cmd"], state["red"]["code"]))
+        lines.append("- 구현 전 실패(red, %s): `%s` → 종료 코드 %d" % (red_where(state["red"]), state["red"]["cmd"],
+                                                                     state["red"]["code"]))
         lines += fenced(state["red"].get("tail", "")) if full and state["red"].get("tail") else []
     if state["green"]:
         lines.append("- 구현 후 통과(green, %s): `%s`" % (at(state["green"]), state["red"]["cmd"]))
@@ -1430,6 +1552,16 @@ def main(argv):
         sys.exit("git 레포 안에서 돌린다")
     if cmd not in ("show", "check"):
         hold(cwd)  # 다시 읽기, 고치기, 저장 사이에 다른 job.py 가 끼지 못하게 한다(오래 도는 명령 동안은 run 이 놓는다)
+        recover(cwd)
+    elif os.path.exists(red_at_mark(cwd)):  # show, check 는 기다리지 않는다. 도는 red --at 이 HEAD 를 옮겨 두었다
+        f = open(state_path(cwd) + ".lock", "a")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("red --at 이 도는 중이다. HEAD 가 구현 없는 커밋에 가 있으니 끝난 뒤 다시 본다")
+        LOCK.append(f)
+        recover(cwd)
+        release()
     state = load(cwd)
     if cmd == "start":
         # 시작을 거부당하고 stop 으로만 만든 기록(unstarted)은, base 위로 다시 딴 뒤의 start 가 덮는다
@@ -1477,16 +1609,25 @@ def main(argv):
             sys.exit("테스트 명령은 따옴표로 묶어 하나로 준다: job.py red \"%s\"" % " ".join(args))
         if refused(cwd, args[0]):
             sys.exit(refused(cwd, args[0]))
-        code, out = run(cwd, args[0])
+        on = [o.split("=", 1)[1] for o in options if o.startswith("--at=")]
+        if "--at" in options or (on and not on[0].strip()) or (paths is not None and not on):
+            sys.exit("구현 없는 커밋에 테스트를 얹으려면 --at=<커밋> 과 --paths <테스트 파일>... 를 함께 준다\n" + usage("red"))
+        if on:
+            code, out, sha, laid, over = red_at(cwd, args[0], on[0], paths)
+        else:
+            code, out = run(cwd, args[0])
+            sha, laid, over = head(cwd), pending(cwd), None
         state = load(cwd) or state  # 명령이 도는 동안 다른 job.py 가 남긴 기록을 덮어쓰지 않게 다시 읽는다
         if code == 0:
             sys.exit("테스트가 실패하지 않는다. 이번 변경을 판정하지 못하는 테스트다. 테스트를 고친다\n" + tail_of(out))
         if state["red"]:
             state.setdefault("red_history", []).append(state["red"])
-        state["red"] = {"cmd": args[0], "code": code, "head": head(cwd), "dirty": dirty(cwd), "tail": tail_of(out),
-                        "pending": pending(cwd), "at": time.time()}
+        state["red"] = {"cmd": args[0], "code": code, "head": sha, "dirty": dirty(cwd), "tail": tail_of(out),
+                        "pending": laid, "at": time.time()}
+        if over:
+            state["red"]["over"] = over  # 테스트 파일을 가져온 커밋(red --at 을 찍을 때의 HEAD)
         state["green"] = None
-        said = "red 를 기록했다: %s → 종료 코드 %d (커밋 %s)" % (name_of(state["red"]), code, at(state["red"]))
+        said = "red 를 기록했다: %s → 종료 코드 %d (커밋 %s)" % (name_of(state["red"]), code, red_where(state["red"]))
         # 실패 이유가 아직 구현이 없어서인지 읽어야 커밋한다. 다시 돌리지 않아도 읽게 끝을 보인다
         said += ("\n실패 이유를 읽는다. 아직 구현이 없어서가 아니면(문법 오류, 환경) 고치고 다시 red 를 찍는다. 출력 끝(%d줄까지):\n%s"
                  % (TAIL, tail_of(out)) if out.strip() else "\n명령이 아무것도 찍지 않았다. 실패 이유를 읽을 수 없으니 이유가 보이게 명령을 고친다")
@@ -1504,7 +1645,8 @@ def main(argv):
         impl = changed_since(cwd, state["red"])
         if impl == []:
             sys.exit("red 뒤에 내용이 바뀐 파일이 없다(red 때 커밋 전 변경이 있던 파일 %s 도 그때 내용 그대로다). 구현이 red 전에 "
-                     "이미 있었거나, 레포 밖의 무엇이 바뀌어 통과했다. 구현을 뺀 채 테스트만 둔 상태에서 red 를 다시 찍는다"
+                     "이미 있었거나, 레포 밖의 무엇이 바뀌어 통과했다. 구현을 뺀 채 테스트만 둔 상태에서 red 를 다시 찍는다. "
+                     "구현이 이미 커밋돼 있으면 red --at=<구현이 없는 커밋> --paths <테스트 파일>... 로 찍는다"
                      % (", ".join(state["red"].get("pending") or {}) or "없음"))
         state["green"] = {"head": head(cwd), "dirty": dirty(cwd), "tail": tail_of(out)}
         said = "green 을 기록했다: %s 통과 (커밋 %s)" % (name_of(state["red"]), at(state["green"]))
@@ -1599,8 +1741,9 @@ def main(argv):
             if touched:
                 sys.exit("남은 막는 지적이 앞 리뷰(%d개)보다 줄었고 앞 리뷰(%s) 뒤로 테스트 파일이 바뀌었는데(%s), 그 뒤에 "
                          "찍은 새 red 가 없다. 바꾼 테스트가 고치기 전 코드에서 실패하는지 아직 보지 않았다. 구현을 뺀 채 "
-                         "바꾼 테스트로 red 를 다시 찍는다(slip review 만으로는 받지 않는다)"
-                         % (prev["left"], short(prev["head"]), ", ".join(touched)))
+                         "바꾼 테스트로 red 를 다시 찍는다(slip review 만으로는 받지 않는다). 구현이 이미 커밋돼 있으면 "
+                         "red --at=%s --paths <바꾼 테스트 파일>... 로 앞 리뷰의 커밋에 얹어 찍는다"
+                         % (prev["left"], short(prev["head"]), ", ".join(touched), short(prev["head"])))
             if not slips and not reds:
                 sys.exit("남은 막는 지적이 앞 리뷰(%d개)보다 줄었는데 그 사이 고친 흔적(slip review, 새 red)이 없다. 고쳤으면 "
                          "고친 막는 지적마다 slip review 로 남긴다. 오탐이나 계획서의 결정과 어긋나 수에서 뺐으면 "
