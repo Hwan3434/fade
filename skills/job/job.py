@@ -373,7 +373,8 @@ def red_at(cwd, command, at, paths):
         json.dump(mark, f, ensure_ascii=False)
     before = {s: signal.signal(s, stop_on_signal) for s in SIGNALS}
     try:
-        for args in (["checkout", "-q", "--detach", sha], ["checkout", "-q", mark["head"], "--", *rels]):
+        # 무시되는 로컬 파일(.env 등)을 --at 커밋이 추적하면 git 은 말없이 덮고, 돌아올 때 지운다. 덮지 않고 거부하게 한다
+        for args in (["checkout", "-q", "--no-overwrite-ignore", "--detach", sha], ["checkout", "-q", mark["head"], "--", *rels]):
             r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
             if r.returncode != 0:
                 sys.exit("구현 없는 커밋 %s 에 테스트를 얹지 못했다: %s" % (short(sha), r.stderr.strip()))
