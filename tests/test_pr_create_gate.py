@@ -146,7 +146,9 @@ class PrCreateGateTest(unittest.TestCase):
         self.base_moves()
         self.denied("gh pr create --fill")
         git(self.cwd, "fetch", "-q", "origin", "main")
-        subprocess.run(["git", "merge", "-q", "origin/main"], cwd=self.cwd, capture_output=True)
+        r = subprocess.run(["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid",
+                            "merge", "-q", "origin/main"], cwd=self.cwd, capture_output=True, text=True)
+        self.assertIn("CONFLICT", r.stdout + r.stderr)  # merge 가 시작해 충돌에서 멈췄다(사용자 정보가 없는 CI 에서도)
         write(self.cwd, "설명.md", "작업과 base\n")
         git(self.cwd, "commit", "-q", "-am", "base 를 merge")
         self.assertIsNone(self.gate("gh pr create --fill"))
