@@ -118,16 +118,35 @@ class RedAtTest(Base):
         self.assertEqual(self.snapshot(), before)
         self.assertIsNone(self.state()["red"])
 
+    def test_하위_폴더에서도_그_폴더_기준_경로로_얹는다(self):
+        commit_file(self.cwd, "impl.py", "x = 1\n", "구현")
+        commit_file(self.cwd, "tests/new.sh", "grep -q 'x = 1' ../impl.py\n", "새 테스트")
+        before = self.snapshot()
+        r = job(os.path.join(self.cwd, "tests"), "red", "sh new.sh", "--at=" + self.base, "--paths", "new.sh")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(list(self.state()["red"]["pending"]), ["tests/new.sh"])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_폴더와_레포_밖_경로는_테스트_파일로_받지_않는다(self):
+        commit_file(self.cwd, "tests/new.sh", "true\n", "새 테스트")
+        for path in ("tests", ".", "../밖.sh"):
+            r = job(self.cwd, "red", TEST, "--at=" + self.base, "--paths", path)
+            self.assertNotEqual(r.returncode, 0, path)
+            self.assertIn("「%s」" % path, r.stderr, path)
+            self.assertIn("파일이 아니다", r.stderr, path)
+        self.assertIsNone(self.state()["red"])
+
     def test_얹어도_통과하면_기록하지_않고_원래_자리로_돌아온다(self):
         self.implement_and_test()
         before = self.snapshot()
         r = job(self.cwd, "red", "true", "--at=" + self.base, "--paths", "t.sh")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("실패하지 않는다", r.stderr)
+        self.assertIn("구현이 없는 더 앞의 커밋", r.stderr)  # 고른 커밋에 구현이 이미 있을 때 할 일
         self.assertEqual(self.snapshot(), before)
         self.assertIsNone(self.state()["red"])
 
-    def test_테스트가_만든_파일과_고친_파일이_있어도_돌아온다(self):
+    def test_테스트_명령이_추적_파일을_고쳐도_버리고_돌아온다(self):
         self.implement_and_test()
         before = self.snapshot()
         r = job(self.cwd, "red", "echo z > impl.py; echo z > t.sh; exit 1", "--at=" + self.base, "--paths", "t.sh")
@@ -156,13 +175,14 @@ class RedAtTest(Base):
 class InterruptTest(Base):
     """job.py 가 신호로 끝나도 원래 브랜치로 돌아온다. 정리할 틈 없이 죽으면(SIGKILL) 다음 job.py 가 알아챈다."""
 
-    def launch(self, command="sleep 30; exit 1"):
+    def launch(self, command="touch %s; sleep 30; exit 1"):
+        """command 의 %s 자리에 시작 표시 파일 경로를 넣는다. 그 파일이 생길 때까지 기다린다."""
         self.implement_and_test()
         self.before = self.snapshot()
         outside = tempfile.TemporaryDirectory()  # 명령이 돌기 시작했다는 표시를 레포 밖에 둔다
         self.addCleanup(outside.cleanup)
         started = os.path.join(outside.name, "started")
-        p = subprocess.Popen([sys.executable, JOB, "red", "touch %s; %s" % (started, command), "--at=" + self.base,
+        p = subprocess.Popen([sys.executable, JOB, "red", command % started, "--at=" + self.base,
                               "--paths", "t.sh"], cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              text=True, start_new_session=True)
         self.addCleanup(self.kill_group, p)
@@ -183,8 +203,9 @@ class InterruptTest(Base):
     def interrupted(self, sig):
         p = self.launch()
         p.send_signal(sig)
-        p.communicate(timeout=20)
+        err = p.communicate(timeout=20)[1]
         self.assertNotEqual(p.returncode, 0)
+        self.assertIn("원래 자리(브랜치 feat/x)로 돌아왔다", err)  # 신호로 끝나도 어디로 돌아왔는지 알린다
         self.assertEqual(self.snapshot(), self.before)
         self.assertIsNone(self.state()["red"])
         self.assertEqual(job(self.cwd, "show").stderr, "")  # 남은 흔적이 없어 다음 job.py 가 되돌릴 것도 없다
@@ -197,13 +218,13 @@ class InterruptTest(Base):
 
     def test_신호로_끝나면_테스트_명령이_띄운_프로세스도_멈춰_돌아온_브랜치를_고치지_않는다(self):
         # job.py 에만 SIGTERM 을 보낸다(다른 터미널의 kill). 셸이 띄운 손자가 남으면 돌아온 브랜치의 impl.py 를 고친다
-        p = self.launch("sh -c 'sleep 2; echo 늦게 >> impl.py'; exit 1")
+        p = self.launch("sh -c 'touch %s; sleep 2; echo 늦게 >> impl.py'; exit 1")  # 손자가 뜬 뒤에 신호를 보낸다
         p.send_signal(signal.SIGTERM)
         p.communicate(timeout=20)
         time.sleep(3)
         self.assertEqual(self.snapshot(), self.before)
 
-    def test_도는_동안_다른_job_py_는_기다리거나_도는_중이라고_알린다(self):
+    def test_도는_동안_show_는_기다리지_않고_도는_중이라고_알린다(self):
         p = self.launch()
         r = job(self.cwd, "show")
         self.assertNotEqual(r.returncode, 0)
@@ -221,6 +242,15 @@ class InterruptTest(Base):
         self.assertIn("되돌렸다", r.stderr)
         self.assertEqual(self.snapshot(), self.before)
         self.assertEqual(job(self.cwd, "show").stderr, "")  # 한 번 되돌리면 흔적이 없다
+
+    def test_SIGKILL_로_죽어도_남은_테스트_명령이_되돌린_브랜치를_고치지_않는다(self):
+        p = self.launch("touch %s; sleep 2; echo 늦게 >> impl.py; exit 1")
+        os.killpg(p.pid, signal.SIGKILL)  # job.py 의 그룹만 죽는다. 테스트 명령은 제 그룹에서 계속 돈다
+        p.communicate(timeout=20)
+        r = job(self.cwd, "show")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        time.sleep(3)
+        self.assertEqual(self.snapshot(), self.before)
 
     def test_SIGKILL_뒤에_다른_파일을_고쳤으면_되돌리지_않고_되돌리는_법을_알린다(self):
         p = self.launch()
@@ -240,6 +270,7 @@ class InterruptTest(Base):
         os.killpg(p.pid, signal.SIGKILL)
         p.communicate(timeout=20)
         self.git("checkout", "-q", "-f", "feat/x")
+        self.git("commit", "-q", "--allow-empty", "-m", "돌아온 뒤 더한 커밋")
         with open(os.path.join(self.cwd, "impl.py"), "w") as f:
             f.write("돌아온 뒤 고친 것\n")
         r = job(self.cwd, "show")

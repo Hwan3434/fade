@@ -30,8 +30,8 @@ fade-try/ 의 파일은 고치지 않고, show 로 내보낼 때만 가린다. �
   job.py red     <테스트 명령> [--at=<커밋> --paths <테스트 파일>...]
                                          명령을 돌려 실패할 때만 기록하고 실패 출력의 끝을 찍는다 (구현 전).
                                          그때 커밋 전 변경이 있던 파일(쓰는 중인 테스트)과 그 내용도 적는다
-                                         구현이 이미 있으면(커밋했거나 테스트와 한 커밋이어도) --at 에 구현이 없는 커밋(보통 base 나
-                                         앞 리뷰의 커밋)을, --paths 에 지금 커밋의 테스트 파일을 준다. 추적하는 파일에 커밋 전 변경이
+                                         구현이 이미 있으면(커밋했거나 테스트와 한 커밋이어도) --at 에 구현이 없는 커밋(보통 base 에서
+                                         갈라진 커밋이나 앞 리뷰의 커밋)을, --paths 에 지금 커밋의 테스트 파일(폴더는 받지 않는다)을 준다. 추적하는 파일에 커밋 전 변경이
                                          없을 때만 받는다. 같은 워크트리에서 그 커밋으로 잠깐 옮겨(detached HEAD) 지금 커밋의 테스트
                                          파일을 얹어 명령을 돌리고, 얹은 것과 명령이 고친 추적 파일을 버리고 원래 브랜치로 돌아온다.
                                          stash 도 커밋도 만들지 않는다. 기록의 커밋은 --at 의 커밋, 커밋 전 변경은 얹은 테스트 파일과
@@ -289,27 +289,30 @@ def dirty(cwd):
     return bool(r.stdout.strip())
 
 
-def run(cwd, command, moved=False):
+def run(cwd, command, mark=None):
     """명령을 돌린다. 도는 동안은 기록 잠금을 놓고, 끝나면 다시 잡는다. 부르는 쪽은 그 뒤 기록을 다시 읽는다.
-    moved 는 red --at 이 HEAD 를 옮겨 둔 동안이다. 잠금을 놓지 않아 다른 job.py 가 옮겨 간 HEAD 로 기록을 읽고 쓰지 않게
-    하고, 명령을 새 프로세스 그룹으로 띄워 job.py 가 신호나 예외로 끝나면 그룹째 죽인다. 셸만 죽이면 셸이 띄운 테스트
-    러너가 남아, 원래 브랜치로 돌아온 작업 트리를 고친다."""
-    held = bool(LOCK) and not moved
+    mark 는 red --at 이 HEAD 를 옮겨 둔 동안 돌아갈 자리다. 그때는 잠금을 놓지 않아 다른 job.py 가 옮겨 간 HEAD 로 기록을
+    읽고 쓰지 않게 하고, 명령을 새 프로세스 그룹으로 띄워 끝나거나 job.py 가 신호, 예외로 끝나면 그룹째 죽인다. 셸만
+    죽이면 셸이 띄운 테스트 러너가 남아, 원래 브랜치로 돌아온 작업 트리를 고친다. job.py 가 SIGKILL 로 죽어도 다음
+    job.py 가 그 그룹을 죽이도록 그룹 번호를 mark 에 적는다."""
+    held = bool(LOCK) and not mark
     if held:
         release()
     # stderr 를 stdout 에 합쳐 터미널에 찍힌 순서를 지킨다. 실패한 log 는 그 끝만 보이니 원인이 순서째 끝에 있어야 한다
     p = subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                         start_new_session=moved)
+                         start_new_session=bool(mark))
     try:
+        if mark:
+            write_mark(cwd, dict(mark, group=p.pid))
         out = p.communicate()[0]
     except BaseException:
-        if moved:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(p.pid, signal.SIGKILL)
-        else:
+        if not mark:
             p.kill()
-        p.wait()
         raise
+    finally:
+        if mark:
+            kill_group(p.pid)  # 명령이 끝난 뒤 남긴 백그라운드 프로세스도 돌아온 브랜치를 고치지 못하게 한다
+        p.wait()
     if held:
         hold(cwd)
     return p.returncode, redact(out)  # 기록 파일, 로그 파일, 세션에 찍는 출력 끝이 모두 여기서 받은 글이다
@@ -318,6 +321,18 @@ def run(cwd, command, moved=False):
 def red_at_mark(cwd):
     """red --at 이 돌아갈 자리를 적어 두는 파일. 돌아오면 지운다. 남아 있는데 잠금이 풀렸으면 그 job.py 는 죽었다."""
     return os.path.join(git_dir(cwd), "fade-red-at.json")
+
+
+def write_mark(cwd, mark):
+    path = red_at_mark(cwd)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:  # 쓰다 죽어도 깨진 파일이 다음 job.py 를 세우지 않게
+        json.dump(mark, f, ensure_ascii=False)
+    os.replace(path + ".tmp", path)
+
+
+def kill_group(group):
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(group, signal.SIGKILL)
 
 
 def red_at_targets(cwd, at, paths):
@@ -329,27 +344,30 @@ def red_at_targets(cwd, at, paths):
         sys.exit("없는 커밋이다: " + at)
     sha = r.stdout.strip()
     if not is_ancestor(cwd, sha, "HEAD"):
-        sys.exit("지금 커밋(HEAD)의 조상이 아니다: %s. 이 브랜치에서 구현이 없는 커밋(보통 base 나 앞 리뷰의 커밋)을 준다" % at)
+        sys.exit("지금 커밋(HEAD)의 조상이 아니다: %s. 이 브랜치에서 구현이 없는 커밋(보통 base 에서 갈라진 커밋인 "
+                 "`git merge-base HEAD origin/<base>` 나 앞 리뷰의 커밋)을 준다" % at)
     if not paths:
         sys.exit("--paths 뒤에 얹을 테스트 파일을 준다\n" + usage("red"))
     top, rels = top_dir(cwd), []
     for p in paths:
         rel = os.path.relpath(os.path.realpath(os.path.join(cwd, p)), top)
-        if rel == ".." or rel.startswith(".." + os.sep) or subprocess.run(
-                ["git", "cat-file", "-e", "HEAD:" + rel], cwd=top, capture_output=True).returncode != 0:
-            sys.exit("지금 커밋(HEAD)에 없는 파일이다: %s. 테스트 파일을 커밋한 뒤 찍는다" % p)
+        kind = subprocess.run(["git", "cat-file", "-t", "HEAD:" + rel], cwd=top, capture_output=True, text=True)
+        if rel == ".." or rel.startswith(".." + os.sep) or kind.stdout.strip() != "blob":
+            sys.exit("「%s」는 지금 커밋(HEAD)의 파일이 아니다. 레포 안의 테스트 파일을 하나씩 주고(폴더는 받지 않는다), "
+                     "새로 쓴 파일이면 커밋한 뒤 찍는다" % p)
         rels.append(rel)
     return sha, rels
 
 
-def go_back(cwd, mark):
+def go_back(top, mark):
     """red --at 전의 자리로 돌아가고 적어 둔 파일을 지운다. 옮기기 전 추적하는 파일은 깨끗했으니, 얹은 테스트 파일과
-    명령이 고친 추적 파일은 버린다(-f). 돌아가지 못하면 git 의 오류를 돌려준다."""
-    r = subprocess.run(["git", "checkout", "-q", "-f", mark["branch"] or mark["head"]], cwd=cwd, capture_output=True,
+    명령이 고친 추적 파일은 버린다(-f). 돌아가지 못하면 git 의 오류를 돌려준다. top 은 레포 최상위다. 부른 폴더는
+    --at 커밋에 없어 사라졌을 수 있다."""
+    r = subprocess.run(["git", "checkout", "-q", "-f", mark["branch"] or mark["head"]], cwd=top, capture_output=True,
                        text=True)
     if r.returncode != 0:
         return r.stderr.strip() or "git checkout 이 종료 코드 %d 로 끝났다" % r.returncode
-    os.remove(red_at_mark(cwd))
+    os.remove(red_at_mark(top))
     return None
 
 
@@ -368,28 +386,34 @@ def red_at(cwd, command, at, paths):
     """구현이 없는 커밋(at)에 지금 커밋의 테스트 파일을 얹어 명령을 돌리고 원래 자리로 돌아온다.
     (종료 코드, 출력, at 의 SHA, 얹은 파일마다 내용의 해시, 원래 HEAD)."""
     sha, rels = red_at_targets(cwd, at, paths)
+    top = top_dir(cwd)  # git 은 레포 최상위에서 부른다. rels 가 최상위 기준이다
     mark = {"branch": branch(cwd), "head": head(cwd), "at": sha, "paths": rels}
-    with open(red_at_mark(cwd), "w", encoding="utf-8") as f:
-        json.dump(mark, f, ensure_ascii=False)
+    write_mark(top, mark)
     before = {s: signal.signal(s, stop_on_signal) for s in SIGNALS}
+    stopped = False
     try:
         # 무시되는 로컬 파일(.env 등)을 --at 커밋이 추적하면 git 은 말없이 덮고, 돌아올 때 지운다. 덮지 않고 거부하게 한다
         for args in (["checkout", "-q", "--no-overwrite-ignore", "--detach", sha], ["checkout", "-q", mark["head"], "--", *rels]):
-            r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+            r = subprocess.run(["git", *args], cwd=top, capture_output=True, text=True)
             if r.returncode != 0:
                 sys.exit("구현 없는 커밋 %s 에 테스트를 얹지 못했다: %s" % (short(sha), r.stderr.strip()))
-        laid = contents(cwd, rels)
-        code, out = run(cwd, command, moved=True)
+        laid = contents(top, rels)
+        code, out = run(cwd, command, mark)
+    except BaseException:
+        stopped = True
+        raise
     finally:
         for s in SIGNALS:
             signal.signal(s, signal.SIG_IGN)  # 돌아가는 동안 또 온 신호가 돌아가기를 끊지 않게 한다
-        failed = go_back(cwd, mark)
+        failed = go_back(top, mark)
         for s, h in before.items():
             signal.signal(s, h)
         if failed:
             sys.exit("원래 자리(%s)로 돌아가지 못했다: %s\n돌아갈 때까지 job.py 는 멈춘다. 남길 변경을 확인한 뒤 "
                      "`git checkout %s` 로 돌아가고 %s 를 지운다" % (place(mark), failed, mark["branch"] or mark["head"],
-                                                         red_at_mark(cwd)))
+                                                         red_at_mark(top)))
+        if stopped:
+            print("원래 자리(%s)로 돌아왔다. red 는 기록하지 않았다" % place(mark), file=sys.stderr)
     return code, out, sha, laid, mark["head"]
 
 
@@ -402,13 +426,15 @@ def recover(cwd):
         return
     with open(path, encoding="utf-8") as f:
         mark = json.load(f)
+    if mark.get("group"):
+        kill_group(mark["group"])  # 죽은 job.py 가 띄운 테스트 명령이 아직 돌면, 되돌릴 작업 트리를 고치지 못하게 먼저 멈춘다
     now = branch(cwd)
-    if now == mark["branch"] and head(cwd) == mark["head"]:
+    if now == mark["branch"] and (now or head(cwd) == mark["head"]):  # 사람이 이미 돌아왔다(그 뒤 커밋을 더했어도)
         os.remove(path)
         return
     changed = set(names(cwd, "diff", "--name-only", "HEAD")) - {""}
     if not now and head(cwd) == mark["at"] and changed <= set(mark["paths"]):
-        failed = go_back(cwd, mark)
+        failed = go_back(top_dir(cwd), mark)
         if not failed:
             print("앞의 red --at 이 돌아오지 못하고 끝나, 구현 없는 커밋 %s 에서 원래 자리(%s)로 되돌렸다"
                   % (short(mark["at"]), place(mark)), file=sys.stderr)
@@ -1633,7 +1659,8 @@ def main(argv):
             sha, laid, over = head(cwd), pending(cwd), None
         state = load(cwd) or state  # 명령이 도는 동안 다른 job.py 가 남긴 기록을 덮어쓰지 않게 다시 읽는다
         if code == 0:
-            sys.exit("테스트가 실패하지 않는다. 이번 변경을 판정하지 못하는 테스트다. 테스트를 고친다\n" + tail_of(out))
+            sys.exit("테스트가 실패하지 않는다. 이번 변경을 판정하지 못하는 테스트다. 테스트를 고친다%s\n%s" % (
+                ". --at 의 커밋에 구현이 이미 들어 있으면 구현이 없는 더 앞의 커밋을 준다" if on else "", tail_of(out)))
         if state["red"]:
             state.setdefault("red_history", []).append(state["red"])
         state["red"] = {"cmd": args[0], "code": code, "head": sha, "dirty": dirty(cwd), "tail": tail_of(out),
