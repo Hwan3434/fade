@@ -26,6 +26,7 @@ fade-try/ 의 파일은 고치지 않고, show 로 내보낼 때만 가린다. �
                                          옵션은 다른 인자의 앞뒤 어디에 써도 읽는다(--paths 는 뒤의 인자를 모두 경로로 받으니 맨 끝에 쓴다). 모르는 옵션(-- 로 시작하고 띄어쓰기가 없는 인자)은
                                          어느 명령에서든 받지 않는다. -- 로 시작하는 한 단어를 제목, 요약, 이유 같은 값으로 넣으려면
                                          그 앞에 -- 를 따로 둔다. 그 뒤의 인자는 모두 값이다 (job.py ask -- --x)
+                                         값 인자가 그 명령이 받는 수보다 많으면 버리지 않고 거부한다(evidence, tried 의 파일은 수가 없다)
   job.py scope   merge|pr                범위를 바꾼다 (사용자가 범위를 바꿨을 때)
   job.py red     <테스트 명령>           명령을 돌려 실패할 때만 기록하고 실패 출력의 끝을 찍는다 (구현 전).
                                          그때 커밋 전 변경이 있던 파일(쓰는 중인 테스트)과 그 내용도 적는다
@@ -129,6 +130,11 @@ OPTIONS = {"start": ("--pr-only",), "review": ("--minor", "--spec", "--dropped")
            "evidence": ("--paths",), "log": ("--paths",), "tried": ("--paths", "--from"), "drop": ("--tried",),
            "ask": ("--stop",)}
 VALUED = ("--dropped", "--from")  # --이름=값 꼴로 값을 받는 옵션. 나머지 옵션에 = 이 붙으면 모르는 옵션이다
+# 명령마다 받는 값 인자 수의 상한. 넘치면 말없이 버리지 않고 거부한다. 파일을 여러 개 받는 evidence, tried 와
+# parse 를 거치지 않는 hooks 는 상한이 없다(뭉친 인자는 「없는 파일」로 드러난다)
+MOST = {"start": 1, "scope": 1, "red": 1, "green": 0, "no-test": 1, "log": 2, "drop": 1, "try-na": 1,
+        "review-files": 1, "review": 2, "door": 2, "ask": 1, "answered": 2, "slip": 2, "mark": 2, "pr": 1,
+        "proposed": 2, "check": 0, "merged": 2, "show": 0}
 OPTION = re.compile(r"--\S+")  # 띄어쓰기가 든 글(「--pr-only 를 고친다」)은 옵션이 아니다
 COMMANDS = re.findall(r"^  job\.py (\S+)", __doc__, re.M)
 
@@ -492,7 +498,17 @@ def parse(cmd, args):
         if "--paths" in paths:
             sys.exit("--paths 는 한 번만 쓴다\n" + usage(cmd))
     options = [a for a in head if OPTION.fullmatch(a)]
-    return [a for a in head if a not in options] + tail, options, paths
+    values = [a for a in head if a not in options] + tail
+    extra = values[MOST[cmd]:] if cmd in MOST else []
+    if extra:
+        hint = ""
+        if any(a.startswith("--") and len(a.split()) > 1 for a in extra):
+            hint = ("\n-- 로 시작하고 띄어쓰기가 든 인자 하나가 들어왔다. zsh 는 따옴표 없는 변수($P)를 낱말로 나누지 않아 "
+                    "옵션과 그 뒤의 값이 인자 하나로 들어온다. 배열로 넘긴다: "
+                    'P=(--paths a b); job.py log "x" "y" "${P[@]}"')
+        sys.exit("받는 값은 %d개까지다. 남는 인자: %s. 띄어쓰기가 든 값은 따옴표로 묶어 하나로 준다%s\n%s"
+                 % (MOST[cmd], ", ".join(extra), hint, usage(cmd)))
+    return values, options, paths
 
 
 def repo_paths(cwd, paths):
@@ -1473,8 +1489,6 @@ def main(argv):
         state["scope"] = args[0]
         said = "범위를 바꿨다: " + ("PR 까지" if args[0] == "pr" else "병합까지")
     elif cmd == "red":
-        if len(args) != 1:  # 따옴표 없이 친 명령의 뒷말이 말없이 버려지지 않게 한다
-            sys.exit("테스트 명령은 따옴표로 묶어 하나로 준다: job.py red \"%s\"" % " ".join(args))
         if refused(cwd, args[0]):
             sys.exit(refused(cwd, args[0]))
         code, out = run(cwd, args[0])

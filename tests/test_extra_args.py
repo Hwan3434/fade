@@ -1,6 +1,7 @@
 """받을 수 있는 수보다 많은 값 인자는 말없이 버리지 않고 거부한다(따옴표 없는 zsh 변수로 뭉친 `--paths a b` 등)."""
 import json
 import os
+import re
 import subprocess
 import unittest
 
@@ -66,6 +67,11 @@ class ExtraArgsTest(unittest.TestCase):
             self.assertIn("job.py " + cmd + " ", r.stderr + " ", cmd)  # 그 명령의 사용법
             self.assertNotIn("배열", r.stderr, cmd)  # 뭉친 옵션 꼴이 아니면 zsh 안내를 붙이지 않는다
         self.assertEqual(self.state_bytes(), before)
+
+    def test_모든_명령이_상한을_갖거나_여러_파일을_받는_명령이다(self):
+        # 새 명령이 상한 없이 남아 넘친 인자를 다시 말없이 버리지 않게 한다
+        commands = set(re.findall(r"^  job\.py (\S+)", job(self.cwd).stderr, re.M))
+        self.assertEqual(commands - set(FULL), {"evidence", "tried", "hooks"})
 
     def test_review_는_셋째_인자를_버리지_않고_거부한다(self):
         r = job(self.cwd, "review", "0", "요약", "요약의 뒷말")
