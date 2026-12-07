@@ -374,8 +374,10 @@ def red_at_targets(cwd, at, paths):
             sys.exit("「%s」는 지금 커밋(HEAD)의 파일이 아니다. 레포 안의 테스트 파일을 하나씩 주고(폴더는 받지 않는다), "
                      "새로 쓴 파일이면 커밋한 뒤 찍는다" % p)
         rels.append(rel)
-    here = os.path.relpath(os.path.realpath(cwd), top)  # 명령을 돌릴 폴더. 그 커밋에 있거나 얹는 파일이 만들어야 한다
-    if here != "." and not any(r.startswith(here + os.sep) for r in rels) and subprocess.run(
+    # 명령을 돌릴 폴더는 그 커밋에도 있어야 한다. 얹는 파일만 그 폴더를 만들면 옮기며 지웠다 다시 만들어, 부른 셸이 사라진
+    # 폴더에 남는다
+    here = os.path.relpath(os.path.realpath(cwd), top)
+    if here != "." and subprocess.run(
             ["git", "cat-file", "-t", "%s:%s" % (sha, here)], cwd=top, capture_output=True, text=True).stdout.strip() != "tree":
         sys.exit("부른 폴더 「%s」가 구현 없는 커밋 %s 에 없어 그 커밋에서 명령을 돌릴 수 없다. 레포 최상위나 그 커밋에도 있는 "
                  "폴더에서 부른다" % (here, short(sha)))
@@ -419,11 +421,13 @@ def red_at(cwd, command, at, paths):
         for args in (["checkout", "-q", "--no-overwrite-ignore", "--detach", sha], ["checkout", "-q", mark["head"], "--", *rels]):
             r = subprocess.run(["git", *args], cwd=top, capture_output=True, text=True)
             if r.returncode != 0:
-                sys.exit("구현 없는 커밋 %s 에 테스트를 얹지 못했다: %s" % (short(sha), r.stderr.strip()))
+                sys.exit("구현 없는 커밋 %s 에 테스트를 얹지 못해 옮기지 않았다: %s\n그 커밋이 추적하는 자리에 무시되거나 "
+                         "추적하지 않는 파일(.env 같은)이 있으면, 지우지 말고 레포 밖으로 옮겨 둔 뒤 찍고 되돌려 놓는다"
+                         % (short(sha), r.stderr.strip()))
         laid = contents(top, rels)
         code, out = run(cwd, command, mark)
-    except BaseException:
-        stopped = True
+    except BaseException as e:
+        stopped = not (isinstance(e, SystemExit) and isinstance(e.code, str))  # 스스로 낸 거부는 그 글이 까닭이다
         raise
     finally:
         for s in SIGNALS:
@@ -467,7 +471,7 @@ def recover(cwd):
                   % (short(mark["at"]), place(mark)), file=sys.stderr)
             return
     sys.exit("앞의 red --at 이 돌아오지 못하고 끝났다(%s 에서 커밋 %s 로 옮겨 테스트를 얹은 채). 지금 자리가 그때와 달라 "
-             "되돌리지 않았다. 남길 변경을 확인한 뒤 `git checkout %s` 로 원래 자리로 돌아가고 %s 를 지운다"
+             "되돌리지 않았다. 남길 변경은 커밋하거나 레포 밖으로 옮겨 둔 뒤 `git checkout %s` 로 원래 자리로 돌아가고 %s 를 지운다"
              % (place(mark), short(mark["at"]), mark["branch"] or mark["head"], path))
 
 

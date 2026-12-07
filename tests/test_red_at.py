@@ -119,6 +119,8 @@ class RedAtTest(Base):
         self.assertIsNone(self.state()["red"])
 
     def test_하위_폴더에서도_그_폴더_기준_경로로_얹는다(self):
+        commit_file(self.cwd, "tests/old.sh", "true\n", "구현 없는 커밋에도 있는 폴더")
+        self.base = self.git("rev-parse", "HEAD")
         commit_file(self.cwd, "impl.py", "x = 1\n", "구현")
         commit_file(self.cwd, "tests/new.sh", "grep -q 'x = 1' ../impl.py\n", "새 테스트")
         before = self.snapshot()
@@ -136,6 +138,18 @@ class RedAtTest(Base):
         self.assertNotIn("Traceback", r.stderr)
         self.assertIn("app", r.stderr)
         self.assertEqual(self.snapshot(), before)
+        self.assertIsNone(self.state()["red"])
+
+    def test_얹는_테스트만_만드는_폴더에서_부르면_그_폴더를_지우지_않고_까닭을_알린다(self):
+        # 그 폴더를 옮기며 지웠다 다시 만들면, 부른 셸이 사라진 폴더에 남아 다음 job.py 가 죽는다
+        commit_file(self.cwd, "app/main.py", "x = 1\n", "구현이 새 폴더를 만든다")
+        commit_file(self.cwd, "app/t.sh", "grep -q 'x = 1' main.py\n", "테스트")
+        app = os.path.join(self.cwd, "app")
+        inode = os.stat(app).st_ino
+        r = job(app, "red", "sh t.sh", "--at=" + self.base, "--paths", "t.sh")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("「app」", r.stderr)
+        self.assertEqual(os.stat(app).st_ino, inode)
         self.assertIsNone(self.state()["red"])
 
     def test_폴더와_레포_밖_경로는_테스트_파일로_받지_않는다(self):
@@ -187,6 +201,8 @@ class RedAtTest(Base):
         r = job(self.cwd, "red", TEST, "--at=" + at, "--paths", "t.sh")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(".env", r.stderr)
+        self.assertIn("지우지 말고", r.stderr)  # git 의 「move or remove」대로 지우면 비밀 값을 잃는다
+        self.assertNotIn("돌아왔다", r.stderr)  # 옮기기 전에 거부했으니 돌아올 일이 없었다
         with open(os.path.join(self.cwd, ".env")) as f:
             self.assertEqual(f.read(), "비밀\n")
         self.assertEqual(self.snapshot(), before)
