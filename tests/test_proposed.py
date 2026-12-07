@@ -58,23 +58,51 @@ class ProposedTest(unittest.TestCase):
 
     def test_올린_이슈_본문에_OS_임시_폴더_경로가_있으면_거부하고_기록하지_않는다(self):
         temp = tempfile.gettempdir()
-        for path in ("/tmp/tmp.abc/test_x.py", "/private/tmp/claude-501/s/1/scratchpad/draft.py",
-                     "/var/folders/xy/T/tmp.1/a.sh", "/private/var/folders/xy/T/b", "/tmp", os.path.join(temp, "c.py")):
-            with self.subTest(path=path):
-                env = self.gh({"repos/o/r/issues/9": self.body("검사 초안: `%s` 를 보라" % path)})
+        for path, text in (("/tmp/tmp.abc/test_x.py", None), ("/private/tmp/claude-501/s/1/scratchpad/draft.py", None),
+                           ("/var/folders/xy/T/tmp.1/a.sh", None), ("/private/var/folders/xy/T/b", None), ("/tmp", None),
+                           (os.path.join(temp, "c.py"), None),
+                           ("/tmp", "초안은 /tmp에 두었다"), ("/var/folders", "재현 파일은 /var/folders에 있다"),
+                           ("/tmp", "경로는 /tmp."), ("/tmp/x.py", "초안:/tmp/x.py"),
+                           ("/tmp/x", "초안을/tmp/x 에"), ("/tmp/a.py", "(/tmp/a.py)")):
+            with self.subTest(path=path, text=text):
+                env = self.gh({"repos/o/r/issues/9": self.body(text or "검사 초안: `%s` 를 보라" % path)})
                 r = job(self.cwd, "proposed", "1", "https://github.com/o/r/issues/9", env=env)
                 self.assertNotEqual(r.returncode, 0, r.stdout)
                 self.assertNotIn("Traceback", r.stderr)
                 self.assertIn("https://github.com/o/r/issues/9", r.stderr)
-                self.assertIn(path, r.stderr)
+                self.assertIn(": " + path + "\n", r.stderr)  # 경로 뒤의 따옴표나 구두점은 경로가 아니다
                 self.assertIn(MISSING, self.check())
+
+    def test_이_기계의_임시_폴더도_찾는다(self):
+        # TMPDIR 을 고정 뿌리 밖 폴더로 두면 그 폴더 아래 경로도 임시 폴더다
+        common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=ROOT,
+                                capture_output=True, text=True).stdout.strip()
+        own = tempfile.TemporaryDirectory(dir=common)
+        self.addCleanup(own.cleanup)
+        env = self.gh({"repos/o/r/issues/9": self.body("초안: %s/d.py" % own.name)})
+        env["TMPDIR"] = own.name
+        r = job(self.cwd, "proposed", "1", "https://github.com/o/r/issues/9", env=env)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn(own.name + "/d.py", r.stderr)
+
+    def test_github_주소의_다른_꼴도_읽는다(self):
+        for url in ("http://github.com/o/r/issues/9", "https://www.github.com/o/r/issues/9"):
+            with self.subTest(url=url):
+                env = self.gh({"repos/o/r/issues/9": self.body("/tmp/x")})
+                r = job(self.cwd, "proposed", "1", url, env=env)
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+
+    def test_제안_0개면_이유에_든_주소를_읽지_않는다(self):
+        env = self.gh({})
+        must(job(self.cwd, "proposed", "0", "계획서 이슈 https://github.com/o/r/issues/5 에 이미 있다", env=env))
+        self.assertEqual(gh_calls(self.bin), [])
 
     def test_주소_여럿_가운데_하나만_걸려도_거부한다(self):
         env = self.gh({"repos/o/r/issues/9": self.body("초안 내용"), "repos/o/r/issues/10": self.body("/tmp/x/draft.py")})
         r = job(self.cwd, "proposed", "2", "https://github.com/o/r/issues/9 https://github.com/o/r/issues/10", env=env)
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("issues/10", r.stderr)
-        self.assertNotIn("issues/9 ", r.stderr)
+        self.assertIn("- https://github.com/o/r/issues/10: /tmp/x/draft.py", r.stderr)
+        self.assertNotIn("issues/9:", r.stderr)
         self.assertIn(MISSING, self.check())
 
     def test_댓글_주소는_그_댓글만_읽는다(self):
