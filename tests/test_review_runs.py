@@ -638,7 +638,7 @@ class GateTest(unittest.TestCase):
     def test_임시_폴더의_레포는_막지_않되_판정하지_않았다고_알린다(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
-        subprocess.run(["git", "init", "-q", d.name], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", d.name], check=True)
         commit_and_switch(d.name, "feat/x")
         job(d.name, "start", "--base=main", "작업")
         self.passed_with_note({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": d.name,
@@ -656,7 +656,7 @@ class DropTest(unittest.TestCase):
         origin = tempfile.TemporaryDirectory()
         cls.addClassCleanup(origin.cleanup)
         cls.origin = origin.name
-        subprocess.run(["git", "init", "-q", cls.origin], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", cls.origin], check=True)
         commit_and_switch(cls.origin, "feat/x")
         must(job(cls.origin, "start", "--base=main", "작업"))
         must(job(cls.origin, "review", "2", "막는 지적 둘"))
@@ -733,7 +733,7 @@ class TestChangeTest(unittest.TestCase):
         origin = tempfile.TemporaryDirectory()
         cls.addClassCleanup(origin.cleanup)
         cls.origin = origin.name
-        subprocess.run(["git", "init", "-q", cls.origin], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", cls.origin], check=True)
         commit_and_switch(cls.origin, "feat/x")
         must(job(cls.origin, "start", "--base=main", "작업"))
         with open(os.path.join(cls.origin, "t.py"), "w", encoding="utf-8") as f:
@@ -807,7 +807,7 @@ class TestChangeTest(unittest.TestCase):
     def test_앞_리뷰가_없으면_검사하지_않는다(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
-        subprocess.run(["git", "init", "-q", d.name], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", d.name], check=True)
         commit_and_switch(d.name, "feat/x")
         must(job(d.name, "start", "--base=main", "작업"))
         with open(os.path.join(d.name, "t.py"), "w", encoding="utf-8") as f:
