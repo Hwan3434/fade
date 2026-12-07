@@ -75,7 +75,7 @@ class HandoffTest(Base):
         self.assertIn(patch, q["question"])
         self.assertIn("가드에 검사 하나를 더한다", q["question"])
         self.assertIn(GUARD, q["question"])  # 바뀌는 파일
-        self.assertIn("! git -C %s apply %s" % (shlex.quote(self.cwd), shlex.quote(patch)), q["question"])
+        self.assertIn("! git -C %s apply %s" % (shlex.quote(os.path.realpath(self.cwd)), shlex.quote(patch)), q["question"])
         show = must(job(self.cwd, "show")).stdout
         self.assertTrue(show.startswith("상태: 멈춤"), show)
         # 워크트리는 그대로다. 워커가 보호 경로에 쓰지 않는다
