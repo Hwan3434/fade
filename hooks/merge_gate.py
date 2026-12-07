@@ -422,13 +422,15 @@ def job_at(cwd, merged_too=False):
     return state, cwd
 
 
+WRONG_BASE = "이 작업의 base 는 %s 이고 합치는 곳(%s)은 base 가 아니다"  # check 에 나오지 않는 줄. 거부 안내가 이 머리로 가른다
+
+
 def wrong_base(state, dest):
     """합치는 곳(dest)이 기록의 base 가 아니면 막는 글. base 가 없는 기록은 병합 조건(job.missing)이 막는다."""
     base = state.get("base")
     if not base or dest == base:
         return None
-    return ("이 작업의 base 는 %s 이고 합치는 곳(%s)은 base 가 아니다. 계획서의 base 가 맞는지 보고 기록의 base 에 합친다"
-            % (base, dest))
+    return (WRONG_BASE + ". 계획서의 base 가 맞는지 보고 기록의 base 에 합친다") % (base, dest)
 
 
 def into(found, dest):
@@ -627,9 +629,12 @@ def main():
         if not found:
             return
         state, cwd, left = found[0]
+        # base 가 어긋난 줄(wrong_base, base_problem)만 check 에 나오지 않는다. 그 줄이 있을 때만 그 안내를 붙인다
+        off_base = any(m.startswith(WRONG_BASE.split("%s")[0]) for m in left)
         reason = "fade job 의 병합 조건이 채워지지 않았다.\n" + "\n".join("- " + m for m in left) + \
-                 "\n채운 뒤 `job.py check` 로 빠진 것이 없는지 보고 다시 병합한다. 합치는 곳이 base 가 아니라는 줄은 check 에 " \
-                 "나오지 않으니 기록의 base(`job.py show` 의 base 줄)에 합친다. 채울 수 없으면 병합하지 않고 보고한다."
+                 "\n채운 뒤 `job.py check` 로 빠진 것이 없는지 보고 다시 병합한다. " + \
+                 ("합치는 곳이 base 가 아니라는 줄은 check 에 나오지 않으니 기록의 base(`job.py show` 의 base 줄)에 합친다. "
+                  if off_base else "") + "채울 수 없으면 병합하지 않고 보고한다."
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                              "permissionDecisionReason": reason}}, ensure_ascii=False), flush=True)
     job.add_mistake(cwd, state, "gate", "병합하려 했으나 막힘: " + "; ".join(left))  # 판정을 먼저 내보내 기록이 실패해도 막는다

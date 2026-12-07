@@ -19,7 +19,8 @@ ask --stop(패치를 넘긴 질문은 빼고)과 slip, 그리고 병합 훅과 �
 있으면(테스트, 써 보기) FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 이 작업에서 붙인 줄의 빈 pr 칸을 채운다.
 돌린 명령의 출력(red, green, log), 로그 파일, show 가 내는 글, 실수 기록에 남기는 글에서는 토큰으로 보이는 꼴(eyJ 로 시작하는
 JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 파일에 적어 넣는 글(명령, 완료 기준, 써 본 것, 질문)과
-작업 폴더에 붙인 파일은 고치지 않고, show 로 내보낼 때만 가린다. 이 두 꼴이 아닌 값(다른 이름의 헤더, --token 뒤의 값)은 가리지 못한다.
+작업 폴더에 붙인 파일은 고치지 않고, show 로 내보낼 때와
+기록 명령이 확인 줄에 찍을 때만 가린다(사용자 이름이 든 홈 경로도 이때 ~ 로 줄인다). 이 두 꼴이 아닌 값(다른 이름의 헤더, --token 뒤의 값)은 가리지 못한다.
 
   job.py start   <제목> --base=<브랜치> [--pr-only]
                                          작업을 시작한다. base 는 이 작업의 PR 이 들어갈 브랜치로, 계획서에 적힌 값을 그대로 준다.
@@ -185,9 +186,9 @@ def is_number(s):
 
 
 def usage(cmd):
-    """사용법에서 그 명령의 첫 줄."""
-    line = re.search(r"^  job\.py %s(?: .*)?$" % re.escape(cmd), __doc__, re.M).group(0)
-    return " ".join(line.split())
+    """사용법에서 그 명령의 블록 전체(다음 명령의 줄 전까지)를 공백을 줄여 한 줄로. 첫 줄만 보이면 문장 중간에서 끊긴다."""
+    block = re.search(r"^  job\.py %s(?: .*)?$(?:\n(?!  job\.py ).*)*" % re.escape(cmd), __doc__, re.M).group(0)
+    return " ".join(block.split())
 
 
 def git_dir(cwd):
@@ -462,12 +463,16 @@ def red_at(cwd, command, at, paths):
     stopped = False
     try:
         # 무시되는 로컬 파일(.env 등)을 --at 커밋이 추적하면 git 은 말없이 덮고, 돌아올 때 지운다. 덮지 않고 거부하게 한다
-        for args in (["checkout", "-q", "--no-overwrite-ignore", "--detach", sha], ["checkout", "-q", mark["head"], "--", *rels]):
-            r = subprocess.run(["git", *args], cwd=top, capture_output=True, text=True)
-            if r.returncode != 0:
-                sys.exit("구현 없는 커밋 %s 에 테스트를 얹지 못해 옮기지 않았다: %s\n그 커밋이 추적하는 자리에 무시되거나 "
-                         "추적하지 않는 파일(.env 같은)이 있으면, 지우지 말고 레포 밖으로 옮겨 둔 뒤 찍고 되돌려 놓는다"
-                         % (short(sha), r.stderr.strip()))
+        r = subprocess.run(["git", "checkout", "-q", "--no-overwrite-ignore", "--detach", sha], cwd=top, capture_output=True,
+                           text=True)
+        if r.returncode != 0:
+            sys.exit("구현 없는 커밋 %s 에 테스트를 얹지 못해 옮기지 않았다: %s\n그 커밋이 추적하는 자리에 무시되거나 "
+                     "추적하지 않는 파일(.env 같은)이 있으면, 지우지 말고 레포 밖으로 옮겨 둔 뒤 찍고 되돌려 놓는다"
+                     % (short(sha), r.stderr.strip()))
+        r = subprocess.run(["git", "checkout", "-q", mark["head"], "--", *rels], cwd=top, capture_output=True, text=True)
+        if r.returncode != 0:  # 돌아가지 못하면 finally 가 이 글 대신 돌아가지 못했다고 알린다
+            sys.exit("구현 없는 커밋 %s 로 옮겼으나 테스트 파일을 얹지 못해, 명령을 돌리지 않고 원래 자리(%s)로 돌아왔다. "
+                     "red 는 기록하지 않았다: %s" % (short(sha), place(mark), r.stderr.strip()))
         laid = contents(top, rels)
         code, out = run(cwd, command, mark)
     except BaseException as e:
@@ -710,14 +715,35 @@ def clumped(cmd, a):
     return len(words) > 1 and words[0].split("=", 1)[0] in OPTIONS.get(cmd, ())
 
 
-def zsh_hint(cmd, clump):
-    """뭉친 인자를 배열로 넘기는 zsh 예시. 걸린 그 명령과 그 인자로 쓴다. 값을 받는 옵션(VALUED)은 --이름=값 꼴로만
-    받으니 띄어 쓴 값을 = 로 붙여 보인다(--dropped 2 를 그대로 나누면 맨 --dropped 로 다시 거부된다)."""
-    words = clump.split()
-    if words[0] in VALUED:
-        words[:2] = [words[0] + "=" + words[1]]
+def refuse(cmd, names):
+    """그 명령이 받지 않는 옵션 이름들을 알리는 글. 배열로 나눠 넘겨도 「모르는 옵션」으로 다시 거부되니 배열 예시를 내지 않는다."""
+    return "".join(" %s: job.py %s 이 받지 않는 옵션이다." % (n, cmd) for n in dict.fromkeys(names))
+
+
+def clump_hint(cmd, clump):
+    """뭉친 인자(clumped)에 붙일 안내. 낱말이 모두 그 명령의 옵션이나 옵션의 값(--paths·--patch 뒤의 경로, = 로 붙은 값,
+    값을 받는 옵션 바로 뒤의 낱말)이면 배열로 넘기는 zsh 예시를 낸다. 값을 받는 옵션(VALUED)은 --이름=값 꼴로만 받으니 띄어
+    쓴 값을 = 로 붙여 보인다(--dropped 2 를 그대로 나누면 맨 --dropped 로 다시 거부된다). 그 명령이 받지 않는 옵션 꼴이
+    섞였으면 받지 않는다고 알린다. 글이 섞였으면 빈 글이다. 배열로 나누면 글이 값 인자로 흩어지니 -- 안내만 맞는다."""
+    known, words, shown, refused = OPTIONS.get(cmd, ()), clump.split(), [], []
+    while words:
+        word = words.pop(0)
+        name = word.split("=", 1)[0]
+        if name not in known:
+            if not word.startswith("--"):
+                return ""
+            refused.append(name)
+            continue
+        if name in TRAILING:
+            shown += [word] + words
+            break
+        if name in VALUED and "=" not in word and words:
+            word += "=" + words.pop(0)
+        shown.append(word)
+    if refused:
+        return refuse(cmd, refused)
     return (" zsh 는 따옴표 없는 변수($P)를 낱말로 나누지 않아 옵션과 그 뒤의 값이 인자 하나로 들어온다. 배열로 넘긴다: "
-            'P=(%s); job.py %s ... "${P[@]}"' % (shlex.join(words), cmd))
+            'P=(%s); job.py %s ... "${P[@]}"' % (shlex.join(shown), cmd))
 
 
 def parse(cmd, args):
@@ -742,16 +768,22 @@ def parse(cmd, args):
     values = [a for a in head if a not in options] + tail
     clump = next((a for a in head if a not in options and clumped(cmd, a)), None)
     if clump:
-        sys.exit("옵션과 값이 인자 하나로 들어왔다: %s.%s\n값으로 넣으려는 글이면 -- 뒤에 둔다. 그 뒤의 인자는 모두 값이다: "
-                 "job.py %s ... -- %s\n%s" % (clump, zsh_hint(cmd, clump), cmd, shlex.quote(clump), usage(cmd)))
+        hint = clump_hint(cmd, clump)
+        sys.exit("%s: %s.%s\n값으로 넣으려는 글이면 -- 뒤에 둔다. 그 뒤의 인자는 모두 값이다: job.py %s ... -- %s\n%s" % (
+            "옵션과 값이 인자 하나로 들어왔다" if hint else "옵션 이름으로 시작하는 글이 옵션으로 읽혔다", clump, hint, cmd,
+            shlex.quote(clump), usage(cmd)))
     if cmd == "start" and any(a.startswith("--base=") and not a[len("--base="):].strip() for a in head):
         sys.exit(NO_BASE)  # 공백만 든 값(--base="  ")은 옵션 꼴이 아니라 값 인자로 읽힌다
     extra = values[MOST[cmd]:] if cmd in MOST else []
     if extra:
-        clump = next((a for a in extra if a.startswith("--") and len(a.split()) > 1), None)
-        hint = "\n-- 로 시작하고 띄어쓰기가 든 인자 하나가 들어왔다." + zsh_hint(cmd, clump) if clump else ""
-        sys.exit("받는 값은 %d개까지다. 남는 인자: %s. 띄어쓰기가 든 값은 따옴표로 묶어 하나로 준다%s\n%s"
-                 % (MOST[cmd], ", ".join(extra), hint, usage(cmd)))
+        # 남는 인자가 모두 띄어쓰기가 든 인자면 이미 하나씩 들어왔으니 따옴표로 묶으라고 하지 않는다(낱말 하나가 섞였으면
+        # 따옴표 없이 나뉜 값이다). -- 앞에서 넘친 인자가 -- 로 시작하면 그 명령이 받지 않는 옵션이다(받는 옵션이면 clumped 가
+        # 먼저 거부했다). -- 뒤의 인자는 값으로 준 글이다
+        spaced = all(len(a.split()) > 1 for a in extra)
+        own = values[MOST[cmd]:len(values) - len(tail)]
+        sys.exit("받는 값은 %d개까지다. 남는 인자: %s. %s%s\n%s" % (
+            MOST[cmd], ", ".join(extra), "남는 인자를 빼거나 앞의 값과 합친다." if spaced else "띄어쓰기가 든 값은 따옴표로 묶어 하나로 준다.",
+            refuse(cmd, [a.split()[0].split("=", 1)[0] for a in own if a.startswith("--")]), usage(cmd)))
     return values, options, paths
 
 
@@ -809,10 +841,17 @@ def brief(text):
 
 def name_of(record):
     """낡은 증거나 써 보기, 요약의 증거를 가리킬 짧은 이름. 명령이면 명령, 파일이면 파일 이름(복사본 이름의 해시 대신
-    원본 이름)이다. 줄이기 전에 가린다. 줄인 뒤에는 잘린 토큰과 홈 경로가 가림 꼴에 맞지 않아 앞부분이 PR 댓글에 남는다."""
+    원본 이름)이다."""
     name = (record.get("what") or record.get("cmd")
             or ", ".join(os.path.basename(f) for f in record.get("sources") or record["files"]))
-    return "`%s`" % brief(redact(mask(name)))
+    return "`%s`" % plain(name)
+
+
+def plain(text):
+    """사용자가 넣은 글(기준 이름, 명령, 제목, 이유, 요약)을 확인 줄과 요약에 찍는 꼴. 토큰과 홈 경로를 가린 뒤 한 줄로
+    줄인다. 줄인 뒤에 가리면 잘린 토큰과 홈 경로가 가림 꼴에 맞지 않아 앞부분이 세션 화면과 PR 댓글에 남는다.
+    fade 가 만든 경로(로그 파일, 작업 폴더)는 절대 경로 그대로 찍으니 여기 넣지 않는다."""
+    return brief(redact(mask(text)))
 
 
 def put(records, new, same):
@@ -1824,9 +1863,9 @@ def main(argv):
         # 시작을 거부당하고 stop 으로만 만든 기록(unstarted)은, base 위로 다시 딴 뒤의 start 가 덮는다
         started = state and not state["merged"] and not state.get("unstarted") and state.get("branch") == branch(cwd)
         if started and state.get("base"):
-            sys.exit("이 브랜치에는 이미 시작한 작업이 있다: " + state["title"])
-        if len(args) != 1 or not args[0].strip():
-            sys.exit("작업 제목은 하나다\n" + usage("start"))
+            sys.exit("이 브랜치에는 이미 시작한 작업이 있다: " + plain(state["title"]))
+        if not args or not args[0].strip():  # 둘 이상이면 parse 가 넘침으로 거부했다
+            sys.exit("작업 제목이 없다\n" + usage("start"))
         base = next((o.split("=", 1)[1] for o in options if o.startswith("--base=")), "").strip()
         if not base:
             sys.exit(NO_BASE)
@@ -1840,11 +1879,11 @@ def main(argv):
         if started:  # base 를 받기 전에 시작한 작업. 다른 기록은 그대로 두고 base 만 적는다
             state["base"] = base
             save(cwd, state)
-            print("base 가 없던 기록에 base 만 적었다: %s (작업 「%s」, 다른 기록은 그대로다)" % (base, brief(state["title"])))
+            print("base 가 없던 기록에 base 만 적었다: %s (작업 「%s」, 다른 기록은 그대로다)" % (base, plain(state["title"])))
             return
         state = new_state(cwd, args[0], options, base)
         save(cwd, state)
-        print("작업을 시작했다: 「%s」 (범위: %s, base: %s)" % (brief(args[0]), "PR 까지" if state["scope"] == "pr" else "병합까지",
+        print("작업을 시작했다: 「%s」 (범위: %s, base: %s)" % (plain(args[0]), "PR 까지" if state["scope"] == "pr" else "병합까지",
                                                         base))
         print("기록 전체는 `job.py show`, 병합 조건에서 빠진 것은 `job.py check` 로 본다")
         return
@@ -1867,7 +1906,7 @@ def main(argv):
             path = os.path.join(work_folder(cwd, state), "report.md")
             with open(path, "w", encoding="utf-8") as f:
                 f.write(show(state, cwd, full=True) + "\n")
-            print("기록 전문을 썼다: " + path)
+            print(path)  # 경로 한 줄만 찍어 $(job.py show --save) 로 받은 값을 그대로 경로로 쓴다
         else:
             print(show(state, cwd))
         return
@@ -1924,13 +1963,13 @@ def main(argv):
         said = "green 을 기록했다: %s 통과 (커밋 %s)" % (name_of(state["red"]), at(state["green"]))
     elif cmd == "no-test":
         state["no_test"] = args[0]
-        said = "테스트 없음을 기록했다: " + brief(args[0])
+        said = "테스트 없음을 기록했다: " + plain(args[0])
     elif cmd == "evidence":
         paths = repo_paths(cwd, paths)  # 거부될 명령이 파일부터 복사하지 않게 경로 검사를 먼저 한다
         files, sources = need_files(cwd, state, args[1:])
         record = {"criterion": args[0], "files": files, "sources": sources, "paths": paths, **where(cwd)}
         put(state["evidence"], record, ("criterion", "sources"))
-        said = "증거를 기록했다: 「%s」 ← 파일 %d개 (%s)" % (brief(args[0]), len(record["files"]), taken(record))
+        said = "증거를 기록했다: 「%s」 ← 파일 %d개 (%s)" % (plain(args[0]), len(record["files"]), taken(record))
     elif cmd == "drop":
         if len(args) != ("--tried" not in options):
             sys.exit(usage("drop"))
@@ -1940,8 +1979,8 @@ def main(argv):
         else:
             kept = [e for e in state["evidence"] if e["criterion"] != args[0]]
             if len(kept) == len(state["evidence"]):
-                sys.exit("그 기준에 붙인 증거가 없다: " + args[0])
-            said = "지웠다: 「%s」의 증거 %d개" % (brief(args[0]), len(state["evidence"]) - len(kept))
+                sys.exit("그 기준에 붙인 증거가 없다: " + plain(args[0]))
+            said = "지웠다: 「%s」의 증거 %d개" % (plain(args[0]), len(state["evidence"]) - len(kept))
             state["evidence"] = kept
     elif cmd == "log":
         if refused(cwd, state, args[1]):
@@ -1956,7 +1995,7 @@ def main(argv):
             f.write("$ %s\n%s\n(종료 코드 %d)\n" % (redact(args[1]), out.rstrip("\n"), code))
         record = {"criterion": args[0], "files": [path], "cmd": args[1], "code": code, "paths": paths, **where(cwd)}
         put(state["evidence"], record, ("criterion", "cmd"))
-        said = "증거를 기록했다: 「%s」 ← %s → 종료 코드 %d (%s, 로그 %s)" % (brief(args[0]), name_of(record), code,
+        said = "증거를 기록했다: 「%s」 ← %s → 종료 코드 %d (%s, 로그 %s)" % (plain(args[0]), name_of(record), code,
                                                                   taken(record), path)
         if code:  # 실패한 명령은 원인을 알 만큼 끝을 보인다. 성공한 명령의 출력은 로그 파일에만 둔다
             said += ("\n종료 코드가 0 이 아니라 출력 끝(%d줄까지)을 붙인다. 전체는 로그 파일에 있다:\n%s" % (TAIL, tail_of(out))
@@ -1972,7 +2011,7 @@ def main(argv):
         said = "써 보기를 기록했다: %s (파일 %d개, %s)" % (name_of(record), len(record["files"]), taken(record))
     elif cmd == "try-na":
         state["try_na"] = args[0]
-        said = "써 보기 해당 없음을 기록했다: " + brief(args[0])
+        said = "써 보기 해당 없음을 기록했다: " + plain(args[0])
     elif cmd == "review":
         if not is_number(args[0]):
             sys.exit("남은 막는 지적 수는 0 이상의 정수다")
@@ -2111,7 +2150,7 @@ def main(argv):
         source, what = args
         written = add_mistake(cwd, state, source, what)
         state.setdefault("slips", []).append({"source": source, "what": what, "at": time.time(), **where(cwd)})
-        said = "%s(%s): %s" % ("실수 기록에 남겼다" if written else NOT_WRITTEN, source, brief(what))
+        said = "%s(%s): %s" % ("실수 기록에 남겼다" if written else NOT_WRITTEN, source, plain(what))
     elif cmd == "proposed":
         if len(args) != 2 or not args[0].isascii() or not args[0].isdigit() or not args[1].strip():
             sys.exit("제안 수는 0 이상의 정수고 요약은 비지 않는다\n" + usage("proposed"))
@@ -2139,7 +2178,7 @@ def main(argv):
             said += "\n실수 기록의 빈 pr 칸은 채우지 못했다(%s: %s). PR 기록에는 영향이 없다" % (type(e).__name__, e)
     elif cmd == "merged":
         state["merged"] = {"commit": args[0], "ci": args[1] if len(args) > 1 else ""}
-        said = "병합을 기록했다: " + args[0] + (" · " + args[1] if len(args) > 1 else "")
+        said = "병합을 기록했다: " + plain(args[0]) + (" · " + plain(args[1]) if len(args) > 1 else "")
     elif cmd == "review-files":
         folder = review_files(cwd, state, args[0])
         save(cwd, state)
