@@ -122,7 +122,7 @@ flowchart TD
 - **fade 를 깐 모든 세션에 걸리는 훅은 `ask_gate`, `destructive_gate`, `stdin_gate` 셋이다.**
 - 훅이 오류로 죽으면 막지 않고 평소 권한 흐름으로 넘긴다. 병합 훅이 명령 줄을 해석하지 못했는데 그 줄에 `gh pr merge` 가 명령으로 있으면, 따로 부르라고 막는다.
 - 무엇을 막고 무엇을 못 막는지는 각 훅 파일의 머리 설명에 있다. `job.py` 의 명령은 `job.py` 를 인자 없이 부르면 나온다.
-- 실수는 `~/.claude/fade/mistakes.jsonl` 에 쌓인다. `merge_gate`, `review_gate`, `permission_gate` 가 막을 때와 리뷰에서 고친 지적이 한 줄씩 남고, `hardener` 가 그 작업의 줄을 읽는다.
+- 실수는 `~/.claude/fade/mistakes.jsonl` 에 쌓인다. `merge_gate`, `review_gate`, `permission_gate`, `ask_gate` 가 막을 때와 리뷰에서 고친 지적이 한 줄씩 남고, `hardener` 가 그 작업의 줄을 읽는다.
 
 ## 설치
 
