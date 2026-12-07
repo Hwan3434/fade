@@ -157,6 +157,16 @@ class RedAtTest(Base):
         self.assertEqual(self.snapshot(), before)
         self.assertIsNone(self.state()["red"])
 
+    def test_테스트_명령이_출력을_다른_곳으로_돌려도_끝날_때까지_기다린다(self):
+        # 출력이 일찍 닫혀도 셸이 끝나기 전에 그룹째 죽이면, 통과할 테스트가 죽어 실패로(거짓 red) 기록된다
+        self.implement_and_test()
+        before = self.snapshot()
+        r = job(self.cwd, "red", "exec >/dev/null 2>&1; sleep 1; true", "--at=" + self.base, "--paths", "t.sh")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("실패하지 않는다", r.stderr)
+        self.assertIsNone(self.state()["red"])
+        self.assertEqual(self.snapshot(), before)
+
     def test_테스트_명령이_추적_파일을_고쳐도_버리고_돌아온다(self):
         self.implement_and_test()
         before = self.snapshot()

@@ -298,14 +298,19 @@ def run(cwd, command, mark=None):
     held = bool(LOCK) and not mark
     if held:
         release()
+    top = top_dir(cwd) if mark else None  # mark 는 최상위 기준으로 쓴다. 명령이 부른 폴더를 지워도 쓸 수 있게
     # stderr 를 stdout 에 합쳐 터미널에 찍힌 순서를 지킨다. 실패한 log 는 그 끝만 보이니 원인이 순서째 끝에 있어야 한다
     p = subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                          start_new_session=bool(mark))
     try:
         if mark:
-            write_mark(cwd, dict(mark, group=p.pid, started=started_at(p.pid)))
+            write_mark(top, dict(mark, group=p.pid, started=started_at(p.pid)))
         with p.stdout:
-            out = p.stdout.read()  # communicate 와 달리 셸을 거두지 않는다. 거두기 전이라 그룹 번호가 아직 우리 것이다
+            out = p.stdout.read()
+        if mark:
+            # 셸이 출력을 닫거나 돌리면(exec >log) 출력이 셸보다 먼저 끝난다. 셸이 끝날 때까지 기다리되 거두지는 않는다.
+            # 거두기 전이라 그룹 번호가 아직 우리 것이다
+            os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOWAIT)
     except BaseException:
         if not mark:
             p.kill()
@@ -317,7 +322,7 @@ def run(cwd, command, mark=None):
             kill_group(p.pid)  # 명령이 끝난 뒤 남긴 백그라운드 프로세스도 돌아온 브랜치를 고치지 못하게 한다
         p.wait()
         if mark:
-            write_mark(cwd, mark)  # 거둔 셸의 번호는 곧 다른 프로세스가 이어받을 수 있다. 남기지 않는다
+            write_mark(top, mark)  # 거둔 셸의 번호는 곧 다른 프로세스가 이어받을 수 있다. 남기지 않는다
     if held:
         hold(cwd)
     return p.returncode, redact(out)  # 기록 파일, 로그 파일, 세션에 찍는 출력 끝이 모두 여기서 받은 글이다
@@ -337,7 +342,9 @@ def write_mark(cwd, mark):
 
 def started_at(pid):
     """그 프로세스가 뜬 시각(ps 의 lstart). 없으면 빈 글."""
-    r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True)
+    # 글이 시간대와 로캘에 따라 달라진다. 적을 때와 견줄 때의 환경이 달라도 같은 글이 나오게 고정한다
+    r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
+                       env=dict(os.environ, LC_ALL="C", TZ="UTC"))
     return r.stdout.strip()
 
 
