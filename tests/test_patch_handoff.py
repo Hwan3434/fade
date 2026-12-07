@@ -37,7 +37,7 @@ class Base(unittest.TestCase):
         git(self.cwd, "add", GUARD)
         git(self.cwd, "commit", "-q", "-m", "실행 비트")
         git(self.cwd, "switch", "-q", "-c", "feat/x")
-        must(job(self.cwd, "start", "작업"))
+        must(job(self.cwd, "start", "--base=trunk", "작업"))
         self.drafts = tempfile.TemporaryDirectory()  # 보호 경로 밖에 둔 초안
         self.addCleanup(self.drafts.cleanup)
 
@@ -187,7 +187,7 @@ class DurableTest(unittest.TestCase):
         commit_file(main, GUARD, "print('guard')\n")
         wt = os.path.join(main, "wt")
         git(main, "worktree", "add", "-q", "-b", "feat/x", wt)
-        must(job(wt, "start", "작업"))
+        must(job(wt, "start", "--base=base", "작업"))
         with tempfile.TemporaryDirectory() as d:
             draft = os.path.join(d, "draft.py")
             with open(draft, "w", encoding="utf-8") as f:
