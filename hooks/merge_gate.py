@@ -256,7 +256,8 @@ def joined(command, assigned=None):
     return found
 
 
-GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+# git 의 전역 옵션 가운데 띄어 쓴 값을 받는 것. located 가 값째 뗀다
+GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"}
 PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 MERGE_VALUE_OPTIONS = {"-m", "-F", "-s", "-X", "--strategy", "--strategy-option", "--file"}
 RESERVED = {"!", "{", "if", "then", "elif", "else", "while", "until", "do"}
@@ -442,8 +443,35 @@ def into(found, dest):
     return state, wt, [wrong] if wrong else job.missing(state, wt)
 
 
+def git_words(seg):
+    """located 가 준 git 조각의 하위 명령과 그 뒤 낱말. 값 없는 전역 옵션(--no-pager, -P, --git-dir=x)을 뗀다.
+    git 조각이 아니면 빈 목록."""
+    if not seg or os.path.basename(seg[0]) != "git":
+        return []
+    rest = seg[1:]
+    while rest and rest[0].startswith("-"):
+        rest = rest[1:]
+    return rest
+
+
+def rebase_note(state):
+    """job 에서 rebase 를 거부할 때 덧붙이는 다른 길. 새 PreToolUse 훅(ask_gate)과 승인 창 훅이 같은 글을 쓴다."""
+    base = state.get("base") or "<base>"
+    return (" 이미 push 한 브랜치는 force push 없이 이력을 다시 쓸 수 없다. base 와의 충돌은 `git fetch origin %s` 뒤 "
+            "`git merge origin/%s` 로 풀고, 바뀐 HEAD 에서 green, 리뷰, 증거를 다시 한다. 묻고 멈추지 않는다." % (base, base))
+
+
+def rebases(command, cwd):
+    """명령 줄에 git rebase 조각이 있는가. 해석하지 못하면 False."""
+    try:
+        return any(git_words(seg)[:1] == ["rebase"] for _, seg in located(command, cwd))
+    except ValueError:
+        return False
+
+
 def git_targets(here, seg):
     """`git merge`·`git push` 조각이 작업 브랜치를 다른 브랜치로 들이는 job 마다 (기록, 워크트리, 빠진 것들)."""
+    seg = seg[:1] + git_words(seg)
     if len(seg) < 2 or os.path.basename(seg[0]) != "git" or seg[1] not in ("merge", "pull", "push"):
         return []
     values = PUSH_VALUE_OPTIONS if seg[1] == "push" else MERGE_VALUE_OPTIONS
