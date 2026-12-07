@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import DESTRUCTIVE, GATE, PERMISSION, commit_and_switch, commit_file, fake_gh, git_repo, hook, job, mistakes
+from helpers import DESTRUCTIVE, GATE, PERMISSION, commit_and_switch, commit_file, fake_gh, git_repo, hook, job, mistakes, saved
 
 GONE = ("human", "human-done", "resume", "attended", "contrasted", "hardened", "stop")
 
@@ -26,7 +26,7 @@ class Base(unittest.TestCase):
 
     def complete(self):
         """병합 조건을 모두 채운 작업."""
-        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        self.assertEqual(job(self.cwd, "start", "--base=main", "작업").returncode, 0)
         job(self.cwd, "red", "test -f done.txt")
         commit_file(self.cwd, "done.txt", "", "구현")
         job(self.cwd, "green")
@@ -56,7 +56,7 @@ class NumberTest(Base):
     """번호와 수를 받는 자리는 ² 같은 숫자 모양 글자를 traceback 없이 거부한다."""
 
     def test_숫자_모양_글자는_거부한다(self):
-        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        self.assertEqual(job(self.cwd, "start", "--base=main", "작업").returncode, 0)
         job(self.cwd, "slip", "user", "실수")
         for args in (("review", "²", "요약"), ("review", "0", "요약", "--dropped=²"), ("mark", "²", "x")):
             r = job(self.cwd, *args)
@@ -66,14 +66,14 @@ class NumberTest(Base):
 
 class GoneCommandsTest(Base):
     def test_지운_명령은_모르는_명령으로_거부한다(self):
-        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        self.assertEqual(job(self.cwd, "start", "--base=main", "작업").returncode, 0)
         for name in GONE:
             r = job(self.cwd, name, "1", "근거")
             self.assertNotEqual(r.returncode, 0, name)
             self.assertIn("모르는 명령: " + name, r.stderr, name)
 
     def test_start_는_사람_없음_옵션을_모른다(self):
-        r = job(self.cwd, "start", "작업", "--unattended")
+        r = job(self.cwd, "start", "--base=main", "작업", "--unattended")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("모르는 옵션: --unattended", r.stderr)
 
@@ -89,7 +89,7 @@ class OldRecordTest(Base):
     """옛 기록의 모르는 칸은 무시하고, 옛 멈춤은 답 없는 질문으로 승격한다."""
 
     def write_old(self, **extra):
-        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        self.assertEqual(job(self.cwd, "start", "--base=main", "작업").returncode, 0)
         with open(state_file(self.cwd), encoding="utf-8") as f:
             state = json.load(f)
         state.update({"unattended": True, "human": ["앱 화면은 사람이 본다"], "human_done": {},
@@ -102,10 +102,10 @@ class OldRecordTest(Base):
 
     def test_옛_칸이_든_기록도_show_와_check_가_돈다(self):
         self.write_old(stopped=None)
-        for args in (("show",), ("show", "--full"), ("check",)):
+        for args in (("show",), ("show", "--save"), ("check",)):
             r = job(self.cwd, *args)
             self.assertNotIn("Traceback", r.stderr, args)
-        out = job(self.cwd, "show", "--full").stdout
+        out = saved(self.cwd)
         self.assertEqual(out.splitlines()[0], "상태: 진행 중")
         for word in ("사람이 볼 것", "사람 없음", "대조", "hardener"):
             self.assertNotIn(word, out, word)
@@ -156,7 +156,7 @@ class StopQuestionTest(Base):
         self.assertEqual(self.gate()["permissionDecision"], "deny")
 
     def test_멈춤_질문은_실수_기록에_stop_으로_남고_그냥_질문은_남지_않는다(self):
-        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        self.assertEqual(job(self.cwd, "start", "--base=main", "작업").returncode, 0)
         before = len(mistakes())
         job(self.cwd, "ask", "A 와 B 중 무엇으로 할까")
         self.assertEqual(len(mistakes()), before)
@@ -169,7 +169,7 @@ class StopQuestionTest(Base):
         r = job(self.cwd, "ask", "--stop", "다른 PR 위에 딴 브랜치라 시작하지 못했다")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(job(self.cwd, "show").stdout.startswith("상태: 멈춤"))
-        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        self.assertEqual(job(self.cwd, "start", "--base=main", "작업").returncode, 0)
         self.assertEqual(job(self.cwd, "show").stdout.splitlines()[0], "상태: 진행 중")
 
 
@@ -199,7 +199,7 @@ class HumanTriedTest(Base):
     """tester 가 띄울 수 없으면 사람에게 써 봐 달라고 묻고, 받은 답을 써 보기로 남긴다."""
 
     def test_파일_없는_써_보기는_답을_받은_질문을_가리킬_때만_받는다(self):
-        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        self.assertEqual(job(self.cwd, "start", "--base=main", "작업").returncode, 0)
         r = job(self.cwd, "tried", "사람이 앱에서 눌러 봤다")
         self.assertNotEqual(r.returncode, 0)
         job(self.cwd, "ask", "--stop", "macOS 앱을 띄울 수 없다. 설정 화면을 눌러 보고 결과를 알려 달라")
@@ -233,7 +233,7 @@ class PermissionTest(Base):
         return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
 
     def test_병합된_기록이_있는_워크트리에서도_거부한다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         job(self.cwd, "merged", "abc1234", "CI 통과")
         self.assertEqual(self.ask()["decision"]["behavior"], "deny")
 
@@ -245,7 +245,6 @@ class SelfWorktreeTest(unittest.TestCase):
         self.repo = git_repo()
         self.addCleanup(self.repo.cleanup)
         self.main = os.path.realpath(self.repo.name)
-        subprocess.run(["git", "checkout", "-q", "-b", "main"], cwd=self.main, check=True)
         commit_file(self.main, "a.txt", "a\n", "처음")
         self.wt = os.path.join(self.main, ".claude", "worktrees", "x")
         subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/x", self.wt], cwd=self.main, check=True)

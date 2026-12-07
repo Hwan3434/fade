@@ -11,7 +11,7 @@ disallowedTools: Edit, Write, NotebookEdit
 ## 시작하기 전에
 
 1. `git status --porcelain --untracked-files=no` 가 비어 있지 않으면(커밋 안 된 코드 변경) 시작하지 않고 그렇게 보고한다. 써 본 결과가 어느 커밋의 것인지 흐려진다.
-2. 남길 폴더는 `$(git rev-parse --absolute-git-dir)/fade-try/<짧은 HEAD>/` 이다. 화면과 출력 파일을 모두 여기에 둔다.
+2. 남길 폴더는 `job.py folder try` 가 찍는 절대 경로다(워크트리가 지워져도 남는다). 화면과 출력 파일을 모두 여기에 둔다.
 3. 시나리오를 먼저 적는다. 받은 완료 기준의 경우(정상, 경계, 실패, 빈 값 등)마다 사용자가 실제로 밟는 순서와 기대값을 적는다. 써 보다가 더 볼 것이 생기면 바꾸지 말고 새 시나리오로 더한다.
 
 ## 써 보기

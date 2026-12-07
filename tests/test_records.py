@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 from helpers import (GATE, PERMISSION, ROOT, commit_and_switch, copied, fake_gh, flock_on, git_repo, hook, job, mistakes,
-                     must, spied_job)
+                     must, saved, spied_job)
 
 sys.path.insert(0, os.path.join(ROOT, "skills", "job"))
 import job as job_py  # noqa: E402  레포 자리를 알리는 함수를 바꿔 끼우는 단위 테스트가 쓴다
@@ -22,10 +22,8 @@ def git_dir(cwd):
 
 
 def try_file(cwd, name="out.txt"):
-    """tester 가 남기는 자리(git 폴더 안 fade-try/)의 파일."""
-    folder = os.path.join(git_dir(cwd), "fade-try")
-    os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, name)
+    """tester 가 남기는 자리(`job.py folder try`)의 파일."""
+    path = os.path.join(job(cwd, "folder", "try").stdout.strip(), name)
     open(path, "w").close()
     return path
 
@@ -38,7 +36,7 @@ class Base(unittest.TestCase):
         cls.addClassCleanup(origin.cleanup)
         cls.origin = origin.name
         commit_and_switch(cls.origin, "feat/x")
-        must(job(cls.origin, "start", "작업"))
+        must(job(cls.origin, "start", "--base=main", "작업"))
 
     def setUp(self):
         self.repo = copied(self.origin)
@@ -66,7 +64,7 @@ class MaskTest(Base):
 
     def show_with_home(self, home, text):
         job(self.cwd, "log", "기준", "echo " + text, env=dict(os.environ, HOME=home))
-        return job(self.cwd, "show", "--full", env=dict(os.environ, HOME=home)).stdout
+        return saved(self.cwd, env=dict(os.environ, HOME=home))
 
     def test_임시_폴더_이름에_든_사용자명을_가린다(self):
         out = self.show_with_home("/Users/fade-user", "/private/tmp/claude-501/-Users-fade-user-workspace-x/a.txt")
@@ -102,6 +100,10 @@ class RedactTest(Base):
         with open(os.path.join(git_dir(self.cwd), *parts), encoding="utf-8") as f:
             return f.read()
 
+    def log(self):
+        with open(os.path.join(job(self.cwd, "folder").stdout.strip(), "logs", "01.log"), encoding="utf-8") as f:
+            return f.read()
+
     def test_토큰_꼴만_가리고_비슷한_글은_그대로_둔다(self):
         same = ("Bearer token is missing", "bearer authentication", "Bearer $TOKEN", "Bearer <token>", "Bearer 뒤의 값",
                 "monkeyJumpingAroundHere", "eyJabc", "eyJ 로 시작하는 꼴",
@@ -124,7 +126,7 @@ class RedactTest(Base):
         r = job(self.cwd, "log", "기준", "printf 'token=eyJ%s\\nAuthorization: Bearer abcDEF%s\\n일반 문장: Bearer token is "
                 "missing\\n' " + JWT_REST + " 0123456789ghij; exit 3")
         self.assertEqual(r.returncode, 0, r.stderr)
-        log = self.read("fade-job-logs", "01.log")
+        log = self.log()
         for text in (log, r.stdout):  # 실패한 log 는 출력의 끝을 세션에도 찍는다
             self.assertIn("token=%s\nAuthorization: Bearer %s\n일반 문장: Bearer token is missing" % (HIDDEN, HIDDEN), text)
             self.assertNotIn(JWT, text)
@@ -145,13 +147,23 @@ class RedactTest(Base):
 
     def test_명령에_적은_토큰은_로그_파일과_내보내는_기록에서_가린다(self):
         self.assertEqual(job(self.cwd, "log", "기준", "echo Authorization: Bearer %s >/dev/null" % OPAQUE).returncode, 0)
-        log = self.read("fade-job-logs", "01.log")
+        log = self.log()
         self.assertIn("$ echo Authorization: Bearer %s >/dev/null" % HIDDEN, log)
         self.assertNotIn(OPAQUE, log)
-        for options in ((), ("--full",)):
-            out = job(self.cwd, "show", *options).stdout
+        for out in (job(self.cwd, "show").stdout, saved(self.cwd)):
             self.assertNotIn(OPAQUE, out)
         self.assertIn("명령 `echo Authorization: Bearer %s >/dev/null`" % HIDDEN, out)
+
+    def test_요약이_줄인_명령_이름에도_토큰과_홈_경로가_남지_않는다(self):
+        # 요약은 명령을 80자로 줄여 보인다. 줄인 뒤에 가리면 잘린 토큰과 홈 경로는 가림 꼴에 맞지 않아 앞부분이 남는다
+        home = "/Users/fade-user"
+        env = dict(os.environ, HOME=home)
+        job(self.cwd, "log", "토큰", "echo %s Bearer %s >/dev/null" % ("x" * 57, OPAQUE), env=env)  # 토큰이 70번째 글자부터
+        job(self.cwd, "log", "경로", "echo %s %s/a.txt" % ("x" * 61, home), env=env)  # /Users/fad 에서 잘린다
+        out = job(self.cwd, "show", env=env).stdout
+        self.assertIn("/Users/fad", job(self.cwd, "show").stdout)  # 홈이 다르면 가리지 않는다: 자르는 자리가 맞다
+        self.assertNotIn(OPAQUE[:7], out)
+        self.assertNotIn("/Users/fad", out)
 
     def test_show_는_써_보기_로그와_적은_글의_토큰을_가려_내보내고_그_파일은_고치지_않는다(self):
         # 써 보기 폴더의 파일은 tester 가 쓴다. job.py 는 경로만 받고, 내보낼 때만 가린다
@@ -159,14 +171,10 @@ class RedactTest(Base):
         with open(path, "w", encoding="utf-8") as f:
             f.write("token=%s\n" % JWT)
         self.assertEqual(job(self.cwd, "tried", "헤더 Authorization: Bearer %s 로 불러 봄" % OPAQUE, path).returncode, 0)
-        full = job(self.cwd, "show", "--full").stdout
+        full = saved(self.cwd)
         self.assertIn("token=" + HIDDEN, full)
         self.assertIn("Bearer %s 로 불러 봄" % HIDDEN, full)
-        said = job(self.cwd, "show", "--save").stdout.strip()
-        with open(said.split(": ", 1)[1], encoding="utf-8") as f:
-            saved = f.read()
-        self.assertIn("token=" + HIDDEN, saved)
-        for text in (full, saved, job(self.cwd, "show").stdout):
+        for text in (full, job(self.cwd, "show").stdout):
             self.assertNotIn(JWT, text)
             self.assertNotIn(OPAQUE, text)
         with open(path, encoding="utf-8") as f:
@@ -230,9 +238,9 @@ class TempRepoTest(Base):
             self.skipTest("/tmp 가 없다")
         d = tempfile.TemporaryDirectory(dir="/tmp")  # macOS 에서 /tmp 는 /private/tmp 를 가리키는 링크다
         self.addCleanup(d.cleanup)
-        subprocess.run(["git", "init", "-q", d.name], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", d.name], check=True)
         commit_and_switch(d.name, "feat/x")
-        job(d.name, "start", "작업")
+        job(d.name, "start", "--base=main", "작업")
         self.assertEqual(job(d.name, "slip", "user", "지적", env=self.no_log_env()).returncode, 0)
         self.assertFalse(os.path.exists(self.default_log()))
 
@@ -258,12 +266,12 @@ class TempRepoTest(Base):
         # 임시 폴더도 다른 레포의 .git 안도 아닌 자리는 이 체크아웃의 작업 폴더뿐이다. 그 자리여야 표시만으로 걸러진다
         outside = tempfile.TemporaryDirectory(dir=ROOT, prefix=".fade-test-")
         self.addCleanup(outside.cleanup)
-        subprocess.run(["git", "init", "-q", outside.name], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", outside.name], check=True)
         commit_and_switch(outside.name, "feat/x")
         if job_py.throwaway(outside.name):
             self.skipTest("이 체크아웃이 임시 폴더나 .git 안에 있어 표시 없이도 걸러진다")
         env = dict(self.no_log_env(), FADE_TRY_REPO=outside.name)
-        job(outside.name, "start", "작업", env=env)
+        job(outside.name, "start", "--base=main", "작업", env=env)
         r = job(outside.name, "slip", "user", "써 보기의 지적", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(os.path.exists(self.default_log()))
@@ -277,9 +285,9 @@ class TempRepoTest(Base):
                                 capture_output=True, text=True).stdout.strip()
         inside = tempfile.TemporaryDirectory(dir=common)
         self.addCleanup(inside.cleanup)
-        subprocess.run(["git", "init", "-q", inside.name], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", inside.name], check=True)
         commit_and_switch(inside.name, "feat/x")
-        job(inside.name, "start", "작업")
+        job(inside.name, "start", "--base=main", "작업")
         return inside.name
 
     def test_다른_레포의_git_폴더_안_레포는_기본_실수_기록에_쓰지_않는다(self):
@@ -570,7 +578,7 @@ class PrFillTest(Base):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--allow-empty", "-m", "x"],
                        cwd=other.name, check=True)
         subprocess.run(["git", "switch", "-q", "-C", "main"], cwd=other.name, check=True)
-        job(other.name, "start", "작업", env=env)
+        job(other.name, "start", "--base=main", "작업", env=env)
         job(other.name, "slip", "ci", "main 에서 찍힌 다른 줄", env=env)
         subprocess.run(["git", "switch", "-q", "-c", "feat/z"], cwd=other.name, check=True)
         job(other.name, "slip", "ci", "이 작업", env=env)
@@ -677,9 +685,9 @@ class TempFileTest(Base):
         for args in (("tried", "써 봄", path), ("evidence", "기준", path)):
             r = job(self.cwd, *args)
             self.assertNotEqual(r.returncode, 0, args)
-            self.assertIn("fade-try", r.stderr)
+            self.assertIn(job(self.cwd, "folder", "try").stdout.strip(), r.stderr)
 
-    def test_git_폴더_안_fade_try_의_파일은_받는다(self):
+    def test_써_보기_폴더의_파일은_받는다(self):
         self.assertEqual(job(self.cwd, "tried", "써 봄", try_file(self.cwd)).returncode, 0)
         self.assertEqual(job(self.cwd, "evidence", "기준", try_file(self.cwd, "b.txt")).returncode, 0)
 

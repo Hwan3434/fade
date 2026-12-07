@@ -29,7 +29,7 @@ class MergeGateTest(unittest.TestCase):
         return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
 
     def complete(self, door=True):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         job(self.cwd, "red", "test -f done.txt")
         open(os.path.join(self.cwd, "done.txt"), "w").close()
         job(self.cwd, "green")
@@ -47,7 +47,7 @@ class MergeGateTest(unittest.TestCase):
                               text=True).stdout.strip()
 
     def test_병합이_아닌_명령에는_말하지_않는다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         self.assertEqual(self.gate("gh pr merge 3")["permissionDecision"], "deny")  # 병합이면 막히는 기록이다
         self.assertIsNone(self.gate("gh pr view 3"))
         self.assertIsNone(self.gate("echo gh pr merge"))  # 인용된 글자는 명령이 아니다
@@ -56,7 +56,7 @@ class MergeGateTest(unittest.TestCase):
         self.assertIsNone(self.gate("gh pr merge 3 --squash"))
 
     def test_기록이_모자라면_막고_빠진_것을_알린다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         out = self.gate("gh pr merge 3 --squash")
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertIn("테스트", out["permissionDecisionReason"])
@@ -89,25 +89,25 @@ class MergeGateTest(unittest.TestCase):
         self.assertIsNone(self.gate("gh pr merge 3", ci_exit=1, ci_err="no checks reported on the 'x' branch"))
 
     def test_PR_까지만인_작업은_막는다(self):
-        job(self.cwd, "start", "작업", "--pr-only")
+        job(self.cwd, "start", "--base=main", "작업", "--pr-only")
         out = self.gate("gh pr merge 3 --squash")
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertIn("PR 까지만", out["permissionDecisionReason"])
 
     def test_다른_브랜치에서는_말하지_않는다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         commit_and_switch(self.cwd, "other")
         self.assertIsNone(self.gate("gh pr merge 3 --squash"))
 
     def test_시작한_뒤_브랜치를_바꿔도_그_뒤의_기록을_따라간다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         commit_and_switch(self.cwd, "feat/renamed")
         job(self.cwd, "no-test", "장치 없음")
         out = self.gate("gh pr merge 3 --squash")
         self.assertEqual(out["permissionDecision"], "deny")
 
     def test_병합이_기록된_작업은_더_막지_않는다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         job(self.cwd, "merged", "abc1234")
         self.assertIsNone(self.gate("gh pr merge 9 --squash"))
 
@@ -126,7 +126,7 @@ class MergeGateTest(unittest.TestCase):
         commit_and_switch(self.cwd, "feat/x")
         commit_file(self.cwd, "src/a.py", "a = 1\n")
         commit_file(self.cwd, "done.txt", "")
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         job(self.cwd, "red", "test -f missing.txt")
         commit_file(self.cwd, "missing.txt", "")
         job(self.cwd, "green")
@@ -190,7 +190,7 @@ class MergeGateTest(unittest.TestCase):
         self.assertIn("병합해도 되는가", out["permissionDecisionReason"])
 
     def test_막으면_실수_기록에_남긴다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         job(self.cwd, "pr", "https://github.com/o/r/pull/3")
         before = len(mistakes())
         self.assertEqual(self.gate("gh pr merge 3 --squash")["permissionDecision"], "deny")
@@ -207,24 +207,24 @@ class MergeGateTest(unittest.TestCase):
         self.assertEqual(len(mistakes()), before)
 
     def test_실수_기록을_쓸_수_없어도_막는다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         blocker = os.path.join(self.cwd, "file")
         open(blocker, "w").close()
         out = self.gate("gh pr merge 3 --squash", crash=True, FADE_MISTAKES=os.path.join(blocker, "mistakes.jsonl"))
         self.assertEqual(out["permissionDecision"], "deny")
 
     def test_여러_줄_명령의_뒷줄_병합도_본다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         self.assertEqual(self.gate("git push origin x\ngh pr merge 3 --squash")["permissionDecision"], "deny")
 
     def test_주석_뒤_다음_줄과_낱말_가운데_샵_뒤의_병합도_본다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         self.assertEqual(self.gate("git status # 설명\ngh pr merge 3 --squash")["permissionDecision"], "deny")
         self.assertEqual(self.gate("echo a#b; gh pr merge 3 --squash")["permissionDecision"], "deny")
         self.assertIsNone(self.gate("git status # gh pr merge 3 --squash"))
 
     def test_heredoc_본문의_글자는_명령이_아니다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         self.assertIsNone(self.gate("cat > notes.md <<'EOF'\ngh pr merge 3 --squash\nEOF"))
         self.assertIsNone(self.gate('git commit -m "$(cat <<EOF\ngh pr merge 3\nEOF\n)"'))
 

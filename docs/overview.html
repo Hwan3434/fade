@@ -446,10 +446,10 @@ a:hover { text-decoration-color: var(--ink); }
       <li class="card step"><span class="no">04</span><h3>직접 써 보기</h3><p>사용자처럼 써 보고 화면과 출력을 남겨요.</p><div class="meta"><code>job.py tried</code><span class="who">tester</span></div></li>
       <li class="card step"><span class="no">05</span><h3>코드 리뷰</h3><p>막는 지적이 0 이 될 때까지 되풀이해요.</p><div class="meta"><code>job.py review</code><span class="who">reviewer</span><span class="who">bug-reviewer</span></div></li>
       <li class="card step"><span class="no">06</span><h3>PR</h3><p>되돌릴 수 있는 변경인지 스스로 판정해요.</p><div class="meta"><code>job.py door</code></div></li>
-      <li class="card step"><span class="no">07</span><h3>검사 제안</h3><p>늦게 잡힌 것을 앞에서 잡을 검사를 찾아 새 이슈로 남겨요.</p><div class="meta"><code>job.py proposed</code><span class="who">hardener</span></div></li>
-      <li class="card step"><span class="no">08</span><h3>병합</h3><p>기록을 PR 댓글로 단 뒤 병합해요. 직전에 훅이 다시 봐요.</p><div class="meta"><span class="who">merge_gate</span></div></li>
+      <li class="card step"><span class="no">07</span><h3>검사 제안</h3><p>늦게 잡힌 것을 앞에서 잡을 검사를 찾아 제안마다 이슈로 남겨요. 열린 이슈와 같은 제안은 댓글만 달아요.</p><div class="meta"><code>job.py proposed</code><span class="who">hardener</span></div></li>
+      <li class="card step"><span class="no">08</span><h3>병합</h3><p>기록 요약을 PR 댓글로 단 뒤 병합해요. 직전에 훅이 다시 봐요.</p><div class="meta"><span class="who">merge_gate</span></div></li>
       <li class="card step"><span class="no">09</span><h3>대조</h3><p>레포가 둘 이상이면 마지막으로 병합한 워커가 완료 기준을 레포마다 맞춰 봐요.</p></li>
-      <li class="card step"><span class="no">10</span><h3>보고</h3><p>기록 댓글 주소와 남은 질문을 리드 세션에 넘겨요.</p></li>
+      <li class="card step"><span class="no">10</span><h3>보고</h3><p>요약 댓글 주소와 남은 질문을 리드 세션에 넘겨요.</p></li>
     </ol>
     <div class="notes">
       <div class="card note"><span class="label">고치면 다시 돌아요</span><p>증거, 써 보기, 리뷰에서 문제가 나오면 고친 뒤 3단계부터 다시 해요. 커밋이 바뀌면 낡은 기록은 <code>job.py check</code> 가 알려 주고, 남아 있으면 병합이 막혀요.</p></div>

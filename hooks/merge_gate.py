@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""base 로 들어가는 병합 직전에 job 기록을 본다. 막으면 실수 기록에 한 줄 남긴다.
+"""job 의 작업 브랜치를 합치는 병합 직전에 job 기록을 본다. 막으면 실수 기록에 한 줄 남긴다.
 
-보는 병합은 셋이다. `gh pr merge`(CI 와 PR 의 최신 커밋도 본다), base 를 체크아웃한 곳에서 작업 브랜치를 합치는
-`git merge`, 작업 브랜치를 base 로 보내는 `git push <원격> <src>:<base>`. 작업 브랜치에서 base 를 합치는 `git merge` 는
-보지 않는다(충돌 풀기). 기록은 세션의 현재 폴더만이 아니라 명령이 가리키는 폴더(같은 명령 줄의 cd, git -C)와
+보는 병합은 셋이다. `gh pr merge`(CI, PR 의 최신 커밋, PR 의 대상 브랜치도 본다), 다른 브랜치를 체크아웃한 곳에서 작업
+브랜치를 합치는 `git merge`, 작업 브랜치를 다른 브랜치로 보내는 `git push <원격> <src>:<dst>`. 합쳐지는 브랜치의 job 을
+먼저 찾고, 합치는 곳이 그 기록의 base 면 병합 조건을 보고, base 가 아니면 기록이 다 채워졌어도 막는다(base 는 작업마다
+start --base 로 적는다). 작업 브랜치 자신으로 보내는 push 는 병합이 아니다. job 기록이 없는 base 를 작업 브랜치로 합치는
+`git merge` 는 보지 않는다(충돌 풀기). 기록은 세션의 현재 폴더만이 아니라 명령이 가리키는 폴더(같은 명령 줄의 cd, git -C)와
 병합하는 브랜치가 체크아웃된 워크트리에서 찾는다. gh pr merge 는 PR 의 브랜치(headRefName)로 워크트리를 찾는다.
 job 기록이 있는 워크트리에서만 판정한다. 기록이 없는 곳이나 이 훅이 오류로 죽은 경우에는
 아무 판정도 내지 않고 Claude 의 평소 권한 흐름으로 넘긴다. 명령 줄을 해석하지 못하면 넘기되, 세션 폴더에 job 기록이
@@ -393,11 +395,6 @@ def git_out(cwd, *args):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def bases(cwd):
-    """base 로 칠 브랜치 이름들: main, master, 그 레포 origin 의 기본 브랜치. job.py 의 기록과 같은 판정을 쓴다."""
-    return job.base_names(cwd)
-
-
 def worktree_of(cwd, branch):
     """cwd 의 레포에서 branch 가 체크아웃된 워크트리 경로. 없으면 None. 원격 추적 이름(origin/x)도 x 로 찾는다."""
     if not branch or not os.path.isdir(cwd):
@@ -424,8 +421,29 @@ def job_at(cwd, merged_too=False):
     return state, cwd
 
 
+def wrong_base(state, dest):
+    """합치는 곳(dest)이 기록의 base 가 아니면 막는 글. base 가 없는 기록은 병합 조건(job.missing)이 막는다."""
+    base = state.get("base")
+    if not base or dest == base:
+        return None
+    return ("이 작업의 base 는 %s 이고 합치는 곳(%s)은 base 가 아니다. 계획서의 base 가 맞는지 보고 기록의 base 에 합친다"
+            % (base, dest))
+
+
+def into(found, dest):
+    """job (기록, 워크트리)을 dest 브랜치로 합칠 때의 (기록, 워크트리, 빠진 것들). 작업 브랜치 자신이나 브랜치가 아닌 곳이면 None.
+    자신은 지금 브랜치뿐이다. 앞 이름(branches)에는 base 가 아닌 main 처럼 작업을 시작한 브랜치가 들 수 있다."""
+    if not found or not dest:
+        return None
+    state, wt = found
+    if dest == state.get("branch"):
+        return None
+    wrong = wrong_base(state, dest)
+    return state, wt, [wrong] if wrong else job.missing(state, wt)
+
+
 def git_targets(here, seg):
-    """`git merge`·`git push` 조각이 base 로 들이는 작업 브랜치의 job (기록, 워크트리)들."""
+    """`git merge`·`git push` 조각이 작업 브랜치를 다른 브랜치로 들이는 job 마다 (기록, 워크트리, 빠진 것들)."""
     if len(seg) < 2 or os.path.basename(seg[0]) != "git" or seg[1] not in ("merge", "pull", "push"):
         return []
     values = PUSH_VALUE_OPTIONS if seg[1] == "push" else MERGE_VALUE_OPTIONS
@@ -437,17 +455,18 @@ def git_targets(here, seg):
         elif not a.startswith("-"):
             args.append(a)
     if seg[1] in ("merge", "pull"):
-        if job.branch(here) not in bases(here):
-            return []  # 작업 브랜치에서 base 를 합치는 것(충돌 풀기)은 보지 않는다
-        # pull 은 첫 인자가 원격이고 그 뒤가 합칠 브랜치다
-        found = [job_at(worktree_of(here, b)) for b in (args if seg[1] == "merge" else args[1:])]
+        # pull 은 첫 인자가 원격이고 그 뒤가 합칠 브랜치다. 체크아웃한 브랜치가 없으면(detached) 합치는 곳은 브랜치가 아니다
+        dest = job.branch(here)
+        found = [into(job_at(worktree_of(here, b)), dest) for b in (args if seg[1] == "merge" else args[1:])]
     else:
         found = []
         for spec in args[1:]:
             src, _, dst = spec.lstrip("+").partition(":")
+            if dst.startswith("refs/") and not dst.startswith("refs/heads/"):
+                continue  # 태그 같은 브랜치가 아닌 곳
             dst = dst[len("refs/heads/"):] if dst.startswith("refs/heads/") else dst
-            if dst and dst in bases(here):
-                found.append(job_at(here) if src in ("HEAD", "@", job.branch(here)) else job_at(worktree_of(here, src)))
+            src_job = job_at(here) if src in ("HEAD", "@", job.branch(here)) else job_at(worktree_of(here, src))
+            found.append(into(src_job, dst))
     return [f for f in found if f]
 
 
@@ -504,6 +523,21 @@ def ci_problem(cwd, merge_args):
     return "CI 가 실패했다. 원인을 고친 뒤 병합한다\n" + "\n".join(r.stdout.rstrip("\n").split("\n")[-10:])
 
 
+def base_problem(cwd, merge_args, state):
+    """PR 의 대상 브랜치(baseRefName)가 기록의 base 와 다르면 그 이유. 읽지 못하거나 기록에 base 가 없으면 None."""
+    target, repo = pr_target(merge_args)
+    try:
+        r = subprocess.run(["gh", "pr", "view", *target, *repo, "--json", "baseRefName", "-q", ".baseRefName"],
+                           cwd=cwd, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0 or not r.stdout.strip():
+        return None
+    wrong = wrong_base(state, r.stdout.strip())
+    return wrong and "%s. PR 의 대상 브랜치를 gh pr edit %s --base %s 로 바꾼 뒤 병합한다" % (
+        wrong, " ".join(target + repo) or "<PR>", state["base"])
+
+
 def head_problem(cwd, merge_args):
     """PR 의 최신 커밋이 검증한 로컬 HEAD 와 다르면 그 이유. gh 가 오류로 끝나거나 값을 못 읽으면 None."""
     target, repo = pr_target(merge_args)
@@ -538,12 +572,13 @@ def judge(here, seg, cwd):
         if not found:
             return []
         state, wt = found
-        return [(state, wt, job.missing(state, wt) + [p for p in (ci_problem(wt, seg[3:]), head_problem(wt, seg[3:])) if p])]
+        return [(state, wt, job.missing(state, wt) + [p for p in (base_problem(wt, seg[3:], state), ci_problem(wt, seg[3:]),
+                                                                  head_problem(wt, seg[3:])) if p])]
     if here is None:
         # 폴더를 알 수 없는 git merge·pull·push(셸 변수, 실패했을 수 있는 cd 뒤)는 세션 폴더에서 도는 것으로 본다.
         # 실패한 cd 뒤의 ; || 줄바꿈은 앞 폴더(세션 폴더)에서 돈다. 삭제 훅이 「앞 폴더일 수 있다」로 막는 것과 같다
         here = cwd
-    return [(state, wt, job.missing(state, wt)) for state, wt in git_targets(here, seg)]
+    return git_targets(here, seg)
 
 
 def main():
@@ -565,7 +600,8 @@ def main():
             return
         state, cwd, left = found[0]
         reason = "fade job 의 병합 조건이 채워지지 않았다.\n" + "\n".join("- " + m for m in left) + \
-                 "\n채운 뒤 `job.py check` 로 빠진 것이 없는지 보고 다시 병합한다. 채울 수 없으면 병합하지 않고 보고한다."
+                 "\n채운 뒤 `job.py check` 로 빠진 것이 없는지 보고 다시 병합한다. 합치는 곳이 base 가 아니라는 줄은 check 에 " \
+                 "나오지 않으니 기록의 base(`job.py show` 의 base 줄)에 합친다. 채울 수 없으면 병합하지 않고 보고한다."
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                              "permissionDecisionReason": reason}}, ensure_ascii=False), flush=True)
     job.add_mistake(cwd, state, "gate", "병합하려 했으나 막힘: " + "; ".join(left))  # 판정을 먼저 내보내 기록이 실패해도 막는다

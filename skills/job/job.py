@@ -6,7 +6,10 @@
 기록 전체는 show, 병합 전에 빠진 것은 check 에서만 나온다.
 답을 받지 못한 질문이 있으면 기록 명령 뒤에도 그 사실을 한 줄 덧붙인다.
 
-기록은 작업 중인 워크트리의 git 폴더 안 fade-job.json 한 파일이다. 커밋되지 않고 워크트리와 함께 사라진다.
+기록은 작업 중인 워크트리의 git 폴더 안 fade-job.json 한 파일이다. 커밋되지 않고 워크트리와 함께 사라진다(훅이 워크트리로
+작업을 찾는다). 증거 파일, log 의 로그, 리뷰어와 테스터의 보고, show --save 의 파일은 워크트리가 지워져도 남도록 작업 폴더에
+둔다. 작업 폴더는 워크트리들이 함께 쓰는 git 폴더 아래 fade-jobs/<작업 id>/ 이고 folder 가 찍는다. 작업 id 는 start 때
+정해 기록에 적으니, 도중에 브랜치 이름이 바뀌어도 같은 폴더다. 쌓인 작업 폴더는 지우지 않는다.
 병합 조건의 green 과 리뷰는 지금 커밋에서 찍힌 것만 친다. 증거와 써 보기는 지금 커밋에서 찍혔거나,
 기대는 경로(--paths)를 적었고 찍은 커밋 뒤로 그 경로가 바뀌지 않았으면 친다. 낡은 것이 하나라도 남으면 막는다.
 실수 기록은 작업과 레포를 넘어 모이는 한 파일(~/.claude/fade/mistakes.jsonl, 환경 변수 FADE_MISTAKES 로 바꾼다)이다.
@@ -16,16 +19,20 @@ ask --stop 과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 �
 있으면(테스트, 써 보기) FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 이 작업에서 붙인 줄의 빈 pr 칸을 채운다.
 돌린 명령의 출력(red, green, log), 로그 파일, show 가 내는 글, 실수 기록에 남기는 글에서는 토큰으로 보이는 꼴(eyJ 로 시작하는
 JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 파일에 적어 넣는 글(명령, 완료 기준, 써 본 것, 질문)과
-fade-try/ 의 파일은 고치지 않고, show 로 내보낼 때만 가린다. 이 두 꼴이 아닌 값(다른 이름의 헤더, --token 뒤의 값)은 가리지 못한다.
+작업 폴더에 붙인 파일은 고치지 않고, show 로 내보낼 때만 가린다. 이 두 꼴이 아닌 값(다른 이름의 헤더, --token 뒤의 값)은 가리지 못한다.
 
-  job.py start   <제목> [--pr-only]       작업을 시작한다. PR 까지만이면 --pr-only
+  job.py start   <제목> --base=<브랜치> [--pr-only]
+                                         작업을 시작한다. base 는 이 작업의 PR 이 들어갈 브랜치로, 계획서에 적힌 값을 그대로 준다.
+                                         GitHub 기본 브랜치로 짐작하지 않는다. 없으면 시작하지 않는다. 계획서에 base 가 없으면
+                                         ask --stop 으로 묻는다. 원격 origin 이 있으면 origin/<base>, 없으면 로컬 브랜치 <base> 가
+                                         있어야 한다(fetch 하지 않는다). 쌓기 검사, pr, 병합 훅이 모두 기록한 base 를 본다.
+                                         PR 까지만이면 --pr-only. base 가 없는 옛 기록이 있는 브랜치에서 돌리면 기록은 두고 base 만 적는다.
                                          origin/<base>..HEAD 에 이 작업이 아닌 PR 의 커밋이 있으면(다른 작업 브랜치 위에 땄다)
-                                         시작하지 않는다(check 와 같은 검사). base 는 origin/HEAD, 없으면 origin/main,
-                                         origin/master 다. fetch 하지 않되, 로컬 origin/HEAD 가 있으면 원격의 기본 브랜치를 한 번 물어
-                                         다르면 맞춘다(원격을 못 읽으면 로컬 값). 판정하지 못하면(원격 없음, gh 실패) 알림 한 줄만 낸다
+                                         시작하지 않는다(check 와 같은 검사). 판정하지 못하면(원격 없음, gh 실패) 알림 한 줄만 낸다
                                          옵션은 다른 인자의 앞뒤 어디에 써도 읽는다(--paths 는 뒤의 인자를 모두 경로로 받으니 맨 끝에 쓴다). 모르는 옵션(-- 로 시작하고 띄어쓰기가 없는 인자)은
                                          어느 명령에서든 받지 않는다. -- 로 시작하는 한 단어를 제목, 요약, 이유 같은 값으로 넣으려면
                                          그 앞에 -- 를 따로 둔다. 그 뒤의 인자는 모두 값이다 (job.py ask -- --x)
+                                         값 인자가 그 명령이 받는 수보다 많으면 버리지 않고 거부한다(evidence, tried 의 파일은 수가 없다)
   job.py scope   merge|pr                범위를 바꾼다 (사용자가 범위를 바꿨을 때)
   job.py red     <테스트 명령> [--at=<커밋> --paths <테스트 파일>...]
                                          명령을 돌려 실패할 때만 기록하고 실패 출력의 끝을 찍는다 (구현 전).
@@ -46,7 +53,10 @@ fade-try/ 의 파일은 고치지 않고, show 로 내보낼 때만 가린다. �
   job.py no-test <이유>                  레포에 테스트 실행 장치가 없을 때 red·green 대신 이유를 적는다
   job.py evidence <완료 기준> <파일>... [--paths <경로>...]
                                          스크린샷, 로그 같은 증거 파일을 기준에 붙인다. 이 레포 밖의 OS 임시 폴더에 있는
-                                         파일은 지워질 수 있어 받지 않는다(tried 도 같다). git 폴더 안 fade-try/ 에 둔다
+                                         파일은 지워질 수 있어 받지 않는다(tried 도 같다). `job.py folder try` 가 찍는 폴더에 둔다.
+                                         작업 폴더 밖의 파일(워크트리 안의 스냅샷 등)은 작업 폴더의 evidence/ 로 복사해 복사본을
+                                         가리킨다. 복사본 이름은 내용마다 달라 앞 기준의 복사본을 덮지 않고, 같은 원본 경로로
+                                         다시 붙이면 그 기준의 앞 증거를 바꾼다
   job.py log     <완료 기준> <명령> [--paths <경로>...]
                                          명령을 돌려 출력 전체를 파일로 남기고 증거로 붙인다. 출력은 종료 코드가 0 이 아닐 때만
                                          끝 40줄을 찍는다. 전체는 로그 파일에 있다. log 와 red 는 파이프(|, |&)가 든 명령
@@ -102,26 +112,33 @@ fade-try/ 의 파일은 고치지 않고, show 로 내보낼 때만 가린다. �
                                          리뷰에서 고친 막는 지적, CI 실패, 써 보기(tester)가 찾은 버그, 사용자 지적을 실수 기록에
                                          남긴다
   job.py mark    <줄 번호> <처리>         실수 기록 한 줄의 처리(handled)를 적는다. git 레포 밖에서도 돈다
-  job.py pr      <PR 주소>
+  job.py pr      <PR 주소>               PR 의 대상 브랜치(baseRefName)가 기록의 base 와 다르면 기록하지 않는다(gh pr edit --base 로
+                                         바꾼다). 대상 브랜치를 읽지 못하면(gh 실패, GitHub 이 아닌 원격) 알림 한 줄만 내고 기록한다
   job.py proposed <제안 수> <요약이나 남긴 이슈 주소>
                                          병합 앞에서 `fade:hardener` 가 낸 검사 제안의 수와 요약을 남긴다. 제안이 없으면 0 과
-                                         그 이유를 적는다. 기록이 없으면 병합을 막는다. fade 플러그인 자신의 레포(레포 루트의
+                                         그 이유를 적는다. 이슈와 댓글 주소(…/issues/<번호>, …#issuecomment-<번호>)는 몇 개든
+                                         공백으로 잇는다. 제안이 1개 이상이면 주소마다 올린 글을 gh 로 읽어(댓글 주소는 그 댓글만) OS 임시 폴더
+                                         경로(/tmp, /private/tmp, /var/folders, 이 기계의 임시 폴더 아래)가 있거나 읽지 못하면
+                                         기록하지 않는다. 기록이 없으면 병합을 막는다. fade 플러그인 자신의 레포(레포 루트의
                                          .claude-plugin/plugin.json 의 name 이 fade)에서는 병합 조건이 아니다. fade 훅
                                          (review_gate)은 이 작업을 시작한 뒤 `fade:hardener` 를 띄웠는지 세션 기록에서 본다
   job.py check                           병합 조건을 본다. 빠진 것을 모두 찍고, 있으면 종료 코드 1. 병합 조건에 더해,
                                          start 와 같이 다른 PR 의 커밋이 섞였는지 본다(병합 훅은 이것을 보지 않는다).
                                          이 작업의 PR 은 head 브랜치가 지금 브랜치나 앞 이름이거나 주소가 기록한 PR 인 것이다
   job.py merged  <병합 커밋> [<base CI 결과>]
-  job.py show [--full] [--save]          기록. 첫 줄은 상태다. 기본은 완료 기준마다 한 줄(이름, 종료 코드, 커밋)이다.
-                                         --full 이면 명령 전문, 파일 경로, 로그 내용도 붙인다. PR 의 기록 댓글에는 --full 을 단다.
-                                         --save 는 --full 의 출력을 찍지 않고 메인 체크아웃의 git 폴더 안 fade-job-reports/ 의
-                                         파일(워크트리가 지워져도 남는다)에 쓰고 그 절대 경로만 찍는다. PR 이 없거나 기록 댓글이
-                                         실패한 작업의 보고가 가리킨다
+  job.py show [--save]                   기록의 요약. 첫 줄은 상태다. 완료 기준마다 한 줄(이름, 무엇으로 확인했는지, 종료 코드,
+                                         커밋)이고 명령 출력과 파일 경로는 내지 않는다. PR 의 기록 댓글에는 이것만 단다.
+                                         --save 는 명령 전문, 파일 경로, 로그 내용까지 붙인 기록 전문을 찍지 않고 작업 폴더의
+                                         report.md(워크트리가 지워져도 남는다)에 쓰고 그 절대 경로만 찍는다. 보고가 이 파일을 가리킨다
+  job.py folder  [try|reports]           작업 폴더의 절대 경로를 찍는다(없으면 만든다). try 면 써 보기의 화면과 출력 파일을 둘
+                                         try/<짧은 HEAD>/, reports 면 리뷰어와 테스터의 보고가 남는 agent-reports/ 다.
+                                         작업 기록이 없으면 fade-jobs/no-job/ 이다. 기록은 바꾸지 않는다
 """
 import codecs
 import contextlib
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -134,11 +151,17 @@ import tempfile
 import time
 
 TAIL = 40
+SHOWN = 3  # show 요약이 기준마다 이름을 보이는 증거 수. 나머지는 「외 N개」로 줄여 증거가 수십 개여도 한 줄이 짧다
 # 명령마다 받는 옵션. 여기 없는 명령은 옵션을 받지 않는다. --paths 는 뒤에 경로들을 받는다
-OPTIONS = {"start": ("--pr-only",), "red": ("--at", "--paths"), "review": ("--minor", "--spec", "--dropped"), "show": ("--full", "--save"),
+OPTIONS = {"start": ("--pr-only", "--base"), "red": ("--at", "--paths"), "review": ("--minor", "--spec", "--dropped"), "show": ("--save",),
            "evidence": ("--paths",), "log": ("--paths",), "tried": ("--paths", "--from"), "drop": ("--tried",),
            "ask": ("--stop",)}
-VALUED = ("--dropped", "--from", "--at")  # --이름=값 꼴로 값을 받는 옵션. 나머지 옵션에 = 이 붙으면 모르는 옵션이다
+VALUED = ("--dropped", "--from", "--base", "--at")  # --이름=값 꼴로 값을 받는 옵션. 나머지 옵션에 = 이 붙으면 모르는 옵션이다
+# 명령마다 받는 값 인자 수의 상한. 넘치면 말없이 버리지 않고 거부한다. 파일을 여러 개 받는 evidence, tried 와
+# parse 를 거치지 않는 hooks 는 상한이 없다(뭉친 인자는 「없는 파일」로 드러난다)
+MOST = {"start": 1, "scope": 1, "red": 1, "green": 0, "no-test": 1, "log": 2, "drop": 1, "try-na": 1,
+        "review-files": 1, "review": 2, "door": 2, "ask": 1, "answered": 2, "slip": 2, "mark": 2, "pr": 1,
+        "proposed": 2, "check": 0, "merged": 2, "show": 0, "folder": 1}
 OPTION = re.compile(r"--\S+")  # 띄어쓰기가 든 글(「--pr-only 를 고친다」)은 옵션이 아니다
 COMMANDS = re.findall(r"^  job\.py (\S+)", __doc__, re.M)
 
@@ -159,6 +182,31 @@ def git_dir(cwd):
     return r.stdout.strip() if r.returncode == 0 else None
 
 
+def common_dir(cwd):
+    """워크트리들이 함께 쓰는 git 폴더(메인 체크아웃의 .git). 워크트리를 지워도 남는다."""
+    r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=cwd, capture_output=True,
+                       text=True)
+    return r.stdout.strip()
+
+
+def job_id(started, name=None):
+    """작업 폴더의 이름. 시작 시각(UTC)과 시작할 때의 브랜치(폴더 이름에 못 쓰는 글자는 -)다."""
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(started))
+    return stamp + ("-" + re.sub(r"[^A-Za-z0-9_.-]", "-", name) if name else "")
+
+
+def work_folder(cwd, state, *parts):
+    """작업 폴더(또는 그 안의 폴더)의 절대 경로. 없으면 만든다. 기록이 없으면 no-job 이다."""
+    path = os.path.join(common_dir(cwd), "fade-jobs", state["id"] if state else "no-job", *parts)
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def try_folder(cwd, state):
+    """써 보기의 화면과 출력 파일을 두는 폴더."""
+    return work_folder(cwd, state, "try", short(head(cwd)))
+
+
 def state_path(cwd):
     d = git_dir(cwd)
     return os.path.join(d, "fade-job.json") if d else None
@@ -177,6 +225,11 @@ def upgraded(state):
     답 없는 질문으로 바꾼다. 병합 훅과 승인 창 훅도 load 로 읽으니 같은 판정을 받는다."""
     state.setdefault("questions", [])
     state.setdefault("proposed", None)
+    # 작업 id 가 없는 옛 기록은 시작 시각으로만 정한다. save 가 바꾸는 칸(branch)에 기대면 도중에 폴더가 바뀐다
+    state.setdefault("id", job_id(state["started"]))
+    for e in state.get("evidence", []):  # 원본 경로(sources)가 없는 옛 증거는 적힌 파일이 원본이다. 다시 붙이면 바뀌게 한다
+        if "cmd" not in e:
+            e.setdefault("sources", [os.path.realpath(f) for f in e["files"]])
     if state.get("stopped"):
         ask_question(state, state["stopped"], stop=True)
     state.pop("stopped", None)
@@ -202,7 +255,7 @@ def save(cwd, state):
     # 앞 이름은 branches 에 남겨, 바꾸기 전에 찍힌 실수 기록의 줄도 이 작업의 줄로 본다
     now, old = branch(cwd), state.get("branch")
     # base 에서 시작해 브랜치를 딴 경우 base 이름은 남기지 않는다. base 의 다른 작업 줄까지 이 작업으로 보게 된다
-    if old and old != now and old not in base_names(cwd) and old not in state.setdefault("branches", []):
+    if old and old != now and old != state.get("base") and old not in state.setdefault("branches", []):
         state["branches"].append(old)
     state["branch"] = now
     p = state_path(cwd)
@@ -227,46 +280,24 @@ def release():
         LOCK.pop().close()
 
 
-def origin_head(cwd):
-    """로컬 refs/remotes/origin/HEAD 가 가리키는 브랜치(origin/<이름>). 없으면 None. base 를 읽는 곳은 모두 이것을 쓴다."""
-    r = subprocess.run(["git", "rev-parse", "--abbrev-ref", "refs/remotes/origin/HEAD"], cwd=cwd, capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 and r.stdout.startswith("origin/") else None
+def has_ref(cwd, ref):
+    return subprocess.run(["git", "rev-parse", "--verify", "-q", ref], cwd=cwd, capture_output=True).returncode == 0
 
 
-def sync_origin_head(cwd):
-    """원격(GitHub)의 기본 브랜치가 바뀌어도 클론의 로컬 origin/HEAD 는 예전 브랜치를 가리킨 채 남는다. 그러면 base 를
-    예전 브랜치로 잡아, 새 기본 브랜치에 이미 병합된 PR 의 커밋을 보고 다른 PR 위에 쌓았다고 막는다.
-    그래서 로컬 origin/HEAD 가 있을 때만 원격에 한 번 물어, 다르면 원격 값으로 맞춘다. 원격을 못 읽거나 그 원격 브랜치가
-    로컬에 없으면(fetch 하지 않는다) 바꾸지 않는다. 없는 origin/HEAD 는 만들지 않는다."""
-    local = origin_head(cwd)
-    if not local:
-        return
-    try:
-        r = subprocess.run(["git", "ls-remote", "--symref", "origin", "HEAD"], cwd=cwd, capture_output=True, text=True,
-                           timeout=20, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
-    except (OSError, subprocess.TimeoutExpired) as e:
-        print("원격의 기본 브랜치를 읽지 못했다(%s). 로컬 %s 를 base 로 본다" % (type(e).__name__, local), file=sys.stderr)
-        return
-    m = re.search(r"^ref: refs/heads/(\S+)\tHEAD$", r.stdout, re.M)
-    if r.returncode != 0 or not m:
-        print("원격의 기본 브랜치를 읽지 못했다. 로컬 %s 를 base 로 본다" % local, file=sys.stderr)
-        return
-    remote = "origin/" + m.group(1)
-    if remote == local:
-        return
-    if subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/remotes/" + remote], cwd=cwd,
-                      capture_output=True).returncode != 0:
-        print("원격의 기본 브랜치는 %s 인데 로컬에 없어 origin/HEAD(%s)를 바꾸지 않았다. git fetch origin 뒤 다시 하라"
-              % (remote, local), file=sys.stderr)
-        return
-    subprocess.run(["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/" + remote], cwd=cwd, check=True)
-    print("로컬 origin/HEAD 를 원격의 기본 브랜치에 맞췄다: %s → %s" % (local, remote), file=sys.stderr)
+def base_missing(cwd, base):
+    """start 가 받은 base 가 이 레포에 없으면 그 이유. 원격 origin 이 있으면 origin/<base>, 없으면 로컬 브랜치로 본다.
+    fetch 하지 않는다."""
+    if subprocess.run(["git", "remote", "get-url", "origin"], cwd=cwd, capture_output=True).returncode == 0:
+        if not has_ref(cwd, "refs/remotes/origin/" + base):
+            return ("origin/%s 이 없다(원격 추적 브랜치). base 이름이 계획서와 같은지 보고, 같으면 git fetch origin %s 뒤 "
+                    "start 를 다시 돌린다" % (base, base))
+    elif not has_ref(cwd, "refs/heads/" + base):
+        return "로컬 브랜치 %s 이 없다(원격 origin 이 없는 레포라 로컬 브랜치로 확인한다). base 이름이 계획서와 같은지 본다" % base
+    return None
 
 
-def base_names(cwd):
-    """base 로 칠 브랜치 이름: main, master, origin 의 기본 브랜치(병합 훅과 같다)."""
-    head = origin_head(cwd)
-    return {"main", "master"} | ({head[len("origin/"):]} if head else set())
+NO_BASE = ("base 가 없다. 계획서에 적힌 base 로 job.py start \"<제목>\" --base=<브랜치> 를 다시 돌린다. 계획서에 base 가 "
+           "없으면 짐작하지 말고(GitHub 기본 브랜치도 짐작이다) job.py ask --stop \"<base 를 묻는 질문>\" 으로 사용자에게 묻고 끝낸다")
 
 
 def branch(cwd):
@@ -555,7 +586,7 @@ def command_words(command):
     return words, tokens
 
 
-def refused(cwd, command):
+def refused(cwd, state, command):
     """log 와 red 가 받지 않는 명령이면 그 이유."""
     if unquoted_pipe(command):
         return ("파이프(| 나 |&)가 든 명령은 마지막 명령의 종료 코드만 남아 앞 명령의 실패를 가린다. 파이프 없이 명령을 "
@@ -566,8 +597,8 @@ def refused(cwd, command):
     for w in parsed[0]:
         path = os.path.expanduser(w)
         if os.path.isabs(path) and os.path.isfile(path) and under_temp(path):
-            return ("레포 밖 OS 임시 폴더의 스크립트(%s)는 지워질 수 있어 증거가 되지 못한다. 레포 안이나 git 폴더 안 "
-                    "fade-try/ 에 두고 부른다" % w)
+            return ("레포 밖 OS 임시 폴더의 스크립트(%s)는 지워질 수 있어 증거가 되지 못한다. 레포 안이나 작업 폴더(%s)에 "
+                    "두고 부른다" % (w, work_folder(cwd, state)))
     return None
 
 
@@ -599,18 +630,11 @@ def untracked(cwd):
     return names(cwd, "ls-files", "--others", "--exclude-standard")
 
 
-def worktree_files(cwd):
-    """워크트리 파일(추적하는 파일과 무시되지 않은 새 파일, .fade-review/ 는 빼고)마다 수정 시각과 크기. 없는 파일은 None.
-    review-files 와 review 사이에 리뷰를 맡긴 하위 에이전트가 파일을 고쳤는지 본다."""
-    top, out = top_dir(cwd), {}
-    for rel in names(cwd, "ls-files", "--cached", "--others", "--exclude-standard"):
-        if rel and not rel.startswith(".fade-review/"):
-            try:
-                st = os.stat(os.path.join(top, rel))
-                out[rel] = [st.st_mtime_ns, st.st_size]
-            except OSError:
-                out[rel] = None
-    return out
+def worktree_contents(cwd):
+    """커밋 전 변경이 있는 파일과 무시하지 않은 새 파일(.fade-review/ 는 빼고)마다 내용의 해시. 지운 파일은 빈 글.
+    여기 없는 추적 파일은 HEAD 의 내용과 같다. review-files 와 review 사이에 리뷰를 맡긴 하위 에이전트가 파일을 고쳤는지
+    본다. 수정 시각은 보지 않는다: 빌드 도구가 같은 내용으로 다시 쓴 파일은 리뷰가 본 것과 커밋될 것이 같다."""
+    return {r: h for r, h in pending(cwd).items() if not r.startswith(".fade-review/")}
 
 
 def changed_since(cwd, red):
@@ -684,7 +708,19 @@ def parse(cmd, args):
         if "--paths" in paths:
             sys.exit("--paths 는 한 번만 쓴다\n" + usage(cmd))
     options = [a for a in head if OPTION.fullmatch(a)]
-    return [a for a in head if a not in options] + tail, options, paths
+    values = [a for a in head if a not in options] + tail
+    if cmd == "start" and any(a.startswith("--base=") and not a[len("--base="):].strip() for a in head):
+        sys.exit(NO_BASE)  # 공백만 든 값(--base="  ")은 옵션 꼴이 아니라 값 인자로 읽힌다
+    extra = values[MOST[cmd]:] if cmd in MOST else []
+    if extra:
+        hint = ""
+        if any(a.startswith("--") and len(a.split()) > 1 for a in extra):
+            hint = ("\n-- 로 시작하고 띄어쓰기가 든 인자 하나가 들어왔다. zsh 는 따옴표 없는 변수($P)를 낱말로 나누지 않아 "
+                    "옵션과 그 뒤의 값이 인자 하나로 들어온다. 배열로 넘긴다: "
+                    'P=(--paths a b); job.py log "x" "y" "${P[@]}"')
+        sys.exit("받는 값은 %d개까지다. 남는 인자: %s. 띄어쓰기가 든 값은 따옴표로 묶어 하나로 준다%s\n%s"
+                 % (MOST[cmd], ", ".join(extra), hint, usage(cmd)))
+    return values, options, paths
 
 
 def repo_paths(cwd, paths):
@@ -740,15 +776,11 @@ def brief(text):
 
 
 def name_of(record):
-    """낡은 증거나 써 보기를 가리킬 짧은 이름."""
-    return "`%s`" % brief(record.get("what") or record.get("cmd") or ", ".join(os.path.basename(f) for f in record["files"]))
-
-
-def report_path(cwd):
-    """show --save 가 쓰는 파일. 워크트리와 브랜치가 지워져도 남도록 메인 체크아웃의 git 폴더 안에 둔다."""
-    r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=cwd,
-                       capture_output=True, text=True)
-    return os.path.join(r.stdout.strip(), "fade-job-reports", (branch(cwd) or "HEAD") + ".md")
+    """낡은 증거나 써 보기, 요약의 증거를 가리킬 짧은 이름. 명령이면 명령, 파일이면 파일 이름(복사본 이름의 해시 대신
+    원본 이름)이다. 줄이기 전에 가린다. 줄인 뒤에는 잘린 토큰과 홈 경로가 가림 꼴에 맞지 않아 앞부분이 PR 댓글에 남는다."""
+    name = (record.get("what") or record.get("cmd")
+            or ", ".join(os.path.basename(f) for f in record.get("sources") or record["files"]))
+    return "`%s`" % brief(redact(mask(name)))
 
 
 def put(records, new, same):
@@ -772,6 +804,46 @@ def under_temp(path):
     real = os.path.realpath(path)
     roots = {os.path.realpath(r) for r in (tempfile.gettempdir(), "/tmp", "/var/folders") if os.path.isdir(r)}
     return any(real == r or real.startswith(r + os.sep) for r in roots)
+
+
+ISSUE_URL = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+)/([\w.-]+)/issues/(\d+)(?:#issuecomment-(\d+))?")
+
+
+def temp_paths(text):
+    """글에 든 OS 임시 폴더 경로. 레포 밖 파일은 세션이 끝나면 지워지니 이슈에 남겨도 읽을 수 없다.
+    글자 그대로 찾는다(이슈는 다른 기계에서도 읽으니 이 기계에 그 폴더가 있는지는 보지 않는다).
+    `repo/tmp`, `https://host/tmp`, `~/tmp` 처럼 앞에 경로 글자가 붙은 것과 `/tmpl` 은 아니다. 한글 조사(`/tmp에`)나
+    쌍점(`초안:/tmp`)이 붙은 것은 경로다. 경로는 ASCII 경로 글자까지이고 끝의 구두점은 넣지 않는다."""
+    temp = tempfile.gettempdir()
+    roots = {"/tmp", "/private/tmp", "/var/folders", "/private/var/folders", temp, os.path.realpath(temp)}
+    alts = "|".join(re.escape(r.rstrip("/")) for r in sorted(roots, key=len, reverse=True))
+    found = re.findall(r"(?<![A-Za-z0-9_.~/])(?:%s)(?![A-Za-z0-9_-]|\.[A-Za-z0-9_])[A-Za-z0-9_./~+@=,:-]*" % alts, text)
+    return [p.rstrip(".,;:!?") for p in found]
+
+
+def posted_temp_paths(note):
+    """proposed 의 글에 든 이슈와 댓글 주소마다 올린 글을 gh 로 읽어 (주소, 임시 경로들)을 낸다. 댓글 주소는 그 댓글만
+    읽는다: 「다시 일어남」 댓글을 단 옛 이슈 본문은 이번에 올린 것이 아니다. 읽지 못하면 그 까닭으로 끝낸다."""
+    found = []
+    for m in ISSUE_URL.finditer(note):
+        owner, name, number, comment = m.groups()
+        path = "repos/%s/%s/issues/%s" % (owner, name, "comments/" + comment if comment else number)
+        try:
+            r = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            sys.exit("%s 를 읽지 못했다: gh 를 부르지 못했다(%s)" % (m.group(0), type(e).__name__))
+        body = None
+        if r.returncode == 0:
+            try:
+                body = json.loads(r.stdout).get("body") or ""  # 빈 본문은 null 로 온다
+            except (ValueError, AttributeError):
+                pass
+        if body is None:
+            sys.exit("%s 를 읽지 못했다: %s" % (m.group(0), (r.stderr.strip() or r.stdout.strip() or "gh api 실패")))
+        paths = temp_paths(body)
+        if paths:
+            found.append((m.group(0), paths))
+    return found
 
 
 @contextlib.contextmanager
@@ -969,6 +1041,9 @@ def missing(state, cwd):
     for q in open_questions(state):
         out.append("답을 받지 못한 질문 %d: %s. 답을 받으면 job.py answered %d \"<답>\" 으로 적는다"
                    % (q["id"], q["question"], q["id"]))
+    if not state.get("base"):
+        out.append("base: 기록에 없다(base 를 받기 전에 시작했거나 시작하지 못한 작업). 계획서의 base 로 job.py start "
+                   "\"<제목>\" --base=<브랜치> 를 돌려 적는다. 계획서에 base 가 없으면 짐작하지 말고 ask --stop 으로 묻는다")
     if state["scope"] == "pr":
         out.append("이번 작업은 PR 까지만이다. 병합하지 않는다")
     if not state["no_test"]:
@@ -1019,21 +1094,9 @@ def is_fade(cwd):
 GITHUB = re.compile(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$")
 
 
-def origin_base(cwd):
-    """비교할 원격 base: origin/HEAD 가 가리키는 브랜치, 없으면 origin/main, 없으면 origin/master. fetch 하지 않는다.
-    start 는 이것을 부르기 전에 sync_origin_head 로 로컬 origin/HEAD 를 원격에 맞춘다."""
-    head = origin_head(cwd)
-    if head:
-        return head
-    for ref in ("origin/main", "origin/master"):
-        if subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/remotes/" + ref], cwd=cwd,
-                          capture_output=True).returncode == 0:
-            return ref
-    return None
-
-
-def other_prs(cwd, mine, pr):
-    """origin/<base>..HEAD 의 커밋 가운데 이 작업이 아닌 PR 에 든 것. (base, [(커밋, PR 주소)], 판정 못 한 이유) 를 돌려준다.
+def other_prs(cwd, base, mine, pr):
+    """origin/<base>..HEAD 의 커밋 가운데 이 작업이 아닌 PR 에 든 것. base 는 기록의 base 다. fetch 하지 않는다.
+    (origin/<base>, [(커밋, PR 주소)], 판정 못 한 이유) 를 돌려준다.
     이 작업의 PR 은 head.ref 가 mine(지금 브랜치와 앞 이름들)에 들거나 주소가 pr 과 같은 것이다. base.ref 가 mine 에 드는
     PR 은 이 브랜치 위에 쌓인 것이라 치지 않는다. 닫혔거나 병합된 PR 도 다른 PR 이다. 아직 push 하지 않은 커밋은 GitHub 이 422 로 답하니 PR 이 없는 커밋이다."""
     url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=cwd, capture_output=True, text=True)
@@ -1042,9 +1105,9 @@ def other_prs(cwd, mine, pr):
     repo = GITHUB.search(url.stdout.strip())
     if not repo:
         return None, [], "origin 이 GitHub 레포가 아니다: " + url.stdout.strip()
-    base = origin_base(cwd)
-    if not base:
-        return None, [], "origin/HEAD, origin/main, origin/master 가 모두 없다"
+    base = "origin/" + base
+    if not has_ref(cwd, "refs/remotes/" + base):
+        return base, [], base + " 이 없다"
     shas = subprocess.run(["git", "rev-list", base + "..HEAD"], cwd=cwd, capture_output=True, text=True)
     if shas.returncode != 0:
         return base, [], "git rev-list %s..HEAD 실패: %s" % (base, shas.stderr.strip())
@@ -1063,7 +1126,7 @@ def other_prs(cwd, mine, pr):
             prs = json.loads(r.stdout)
             # 이 브랜치 위에 쌓인 PR(base 가 이 브랜치)도 이 커밋을 담지만, 쌓은 쪽은 그 PR 이다
             others = [p["html_url"] for p in prs if p["head"]["ref"] not in mine and p["html_url"] != pr
-                      and (p.get("base") or {}).get("ref") not in mine - base_names(cwd)]
+                      and (p.get("base") or {}).get("ref") not in mine - {base[len("origin/"):]}]
         except (ValueError, TypeError, KeyError) as e:
             return base, found, "gh api 의 답을 읽지 못했다(%s)" % type(e).__name__
         if others:
@@ -1071,9 +1134,9 @@ def other_prs(cwd, mine, pr):
     return base, found, None
 
 
-def stacked(cwd, mine, pr):
-    """다른 PR 위에 쌓은 브랜치면 막는 글을 돌려준다. 판정하지 못하면 stderr 에 알림 한 줄만 남기고 막지 않는다."""
-    base, found, unknown = other_prs(cwd, mine, pr)
+def stacked(cwd, base, mine, pr):
+    """다른 PR 위에 쌓은 브랜치면 (막는 글, origin/<base>) 를 돌려준다. 판정하지 못하면 stderr 에 알림 한 줄만 남기고 막지 않는다."""
+    base, found, unknown = other_prs(cwd, base, mine, pr)
     if unknown:
         print("다른 PR 위에 쌓은 브랜치인지 판정 못 함(%s). 막지 않는다" % unknown, file=sys.stderr)
     if not found:
@@ -1085,6 +1148,18 @@ def stacked(cwd, mine, pr):
             "(이미 병합됐어도) 이 PR 이 base 와 충돌한다"
             % (base, ", ".join("%s 의 커밋 %d개: %s" % (url, len(s), " ".join(s[:3]) + (" …" if len(s) > 3 else ""))
                                for url, s in urls.items())), base)
+
+
+def pr_base(cwd, pr):
+    """PR 의 대상 브랜치(baseRefName). (값, None) 이나 읽지 못했으면 (None, 이유)."""
+    try:
+        r = subprocess.run(["gh", "pr", "view", pr, "--json", "baseRefName", "-q", ".baseRefName"], cwd=cwd,
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, "gh 를 부르지 못했다(%s)" % type(e).__name__
+    if r.returncode != 0 or not r.stdout.strip():
+        return None, "gh pr view 실패: " + ((r.stderr.strip().split("\n") or [""])[-1] or "빈 답")
+    return r.stdout.strip(), None
 
 
 def file_lines(files):
@@ -1107,7 +1182,7 @@ def commits(records):
 
 
 def detail(record):
-    """--full 에서 증거나 써 보기 하나에 붙이는 괄호들."""
+    """기록 전문에서 증거나 써 보기 하나에 붙이는 괄호들."""
     return ((" (명령 `%s`, 종료 코드 %d)" % (record["cmd"], record["code"]) if record.get("cmd") else "")
             + (" (커밋 %s)" % at(record) if record.get("head") else "")
             + (" (기대는 경로 %s)" % ", ".join(record["paths"]) if record.get("paths") else ""))
@@ -1124,7 +1199,7 @@ def show(state, cwd, full=False):
     if open_:
         lines += ["답을 받지 못한 질문 (보고의 첫 줄인 기록 주소 다음에 번호째 다시 적는다):"] + open_
     lines += ["", "## 작업 기록 (fade job)", "", "- 작업: " + state["title"],
-              "- 범위: " + ("PR 까지" if state["scope"] == "pr" else "병합까지")]
+              "- 범위: " + ("PR 까지" if state["scope"] == "pr" else "병합까지"), "- base: " + (state.get("base") or "기록에 없다")]
     for q in questions:
         if q["answer"] is not None:
             lines.append("- 물은 것: %d. %s → %s" % (q["id"], q["question"], q["answer"]))
@@ -1148,8 +1223,11 @@ def show(state, cwd, full=False):
             lines += file_lines(e["files"])
         for c in [] if full else dict.fromkeys(e["criterion"] for e in state["evidence"]):
             group = [e for e in state["evidence"] if e["criterion"] == c]
-            codes = ", ".join(str(e["code"]) for e in group if e.get("cmd"))
-            lines.append("  - %s (증거 %d개%s, 커밋 %s)" % (c, len(group), ", 종료 코드 " + codes if codes else "", commits(group)))
+            codes = ", ".join(dict.fromkeys(str(e["code"]) for e in group if e.get("cmd")))
+            failed_first = sorted(group, key=lambda e: not (e.get("cmd") and e["code"]))  # 실패가 「외 N개」에 숨지 않게
+            names = ", ".join(name_of(e) for e in failed_first[:SHOWN]) + (" 외 %d개" % (len(group) - SHOWN) if len(group) > SHOWN else "")
+            lines.append("  - %s — %s (증거 %d개%s, 커밋 %s)" % (c, names, len(group), ", 종료 코드 " + codes if codes else "",
+                                                          commits(group)))
     if state["tried"]:
         lines.append("- 직접 써 보기:")
         for t in state["tried"]:
@@ -1177,7 +1255,7 @@ def show(state, cwd, full=False):
         lines.append("- 검사 제안: %d개 — %s" % (state["proposed"]["count"], state["proposed"]["note"]))
     if state["merged"]:
         lines.append("- 병합: " + state["merged"]["commit"] + (" · " + state["merged"]["ci"] if state["merged"]["ci"] else ""))
-    return redact(mask("\n".join(lines)))  # 기록에 적힌 명령 글과 fade-try/ 의 로그는 여기서 처음 가려진다
+    return redact(mask("\n".join(lines)))  # 기록에 적힌 명령 글과 작업 폴더의 로그는 여기서 처음 가려진다
 
 
 # hooks: 워커를 띄우기 전에 그 작업이 대상 레포의 확인 요구(PreToolUse 훅의 ask·deny, permissions.ask·deny)에 걸리는가.
@@ -1500,7 +1578,7 @@ def review_files(cwd, state, base):
                        ("bug.patch", bug)):
         with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
             f.write(text)
-    state["review_files"]["files"] = worktree_files(cwd)
+    state["review_files"]["contents"] = worktree_contents(cwd)
     print("base 와의 diff: 파일 %d개, 더한 줄 %d + 뺀 줄 %d = %d줄" % (len(rows), added, removed, added + removed))
     print("diff.patch: " + ("고친 부분만(명세 리뷰어가 본 %s 뒤의 diff)" % short(since) if since else "전체(base 와의 diff)"))
     print(stat.stdout.rstrip("\n"))
@@ -1571,26 +1649,43 @@ def answered_question(state, options):
     return n
 
 
-def need_files(cwd, paths):
+def need_files(cwd, state, paths):
+    """(기록할 파일들의 경로, 원본의 실제 경로들). 작업 폴더 밖의 파일은 워크트리와 함께 사라질 수 있어 작업 폴더의
+    evidence/ 로 복사하고 복사본을 돌려준다. 복사본 이름은 내용의 해시와 파일 이름이라, 같은 경로에 새로 찍은 파일을
+    다른 기준에 붙여도 앞 기준의 복사본을 덮지 않는다. 같은 증거인지는 원본 경로로 가른다(evidence 의 put)."""
     if not paths:
         sys.exit("파일이 하나도 없다. 화면이면 스크린샷, 명령이면 출력 파일의 경로를 준다")
-    mine = [top_dir(cwd), os.path.realpath(git_dir(cwd))]
+    work = os.path.realpath(work_folder(cwd, state))
+    mine = [top_dir(cwd), os.path.realpath(git_dir(cwd)), work]
     for p in paths:
         if not os.path.isfile(p):
             sys.exit("없는 파일: " + p)
         real = os.path.realpath(p)
         # 세션 임시 폴더는 지워질 수 있고 경로에 사용자 이름이 든다. 레포 자신이 임시 폴더에 있으면(테스트) 그 안은 받는다
         if under_temp(real) and not any(real.startswith(m + os.sep) for m in mine):
-            sys.exit("레포 밖 임시 폴더의 파일이다(지워질 수 있다): %s\n`$(git rev-parse --absolute-git-dir)/fade-try/` "
-                     "아래로 옮겨 붙인다" % p)
-    return [os.path.abspath(p) for p in paths]
+            sys.exit("레포 밖 임시 폴더의 파일이다(지워질 수 있다): %s\n이 폴더로 옮겨 붙인다: %s" % (p, try_folder(cwd, state)))
+    kept, sources = [], [os.path.realpath(p) for p in paths]
+    for real in sources:
+        if real.startswith(work + os.sep):
+            kept.append(real)
+            continue
+        with open(real, "rb") as f:
+            data = f.read()  # 한 번 읽은 내용으로 이름을 정하고 그대로 쓴다. 사이에 원본이 바뀌어도 이름과 내용이 맞는다
+        copy = os.path.join(work_folder(cwd, state, "evidence"),
+                            "%s-%s" % (hashlib.sha1(data).hexdigest()[:12], os.path.basename(real)))
+        with open(copy, "wb") as f:
+            f.write(data)
+        kept.append(copy)
+    return kept, sources
 
 
 NOT_WRITTEN = "임시 폴더나 다른 레포의 .git 안에 있는 레포라 실수 기록에 쓰지 않았다(FADE_MISTAKES 를 정하면 쓴다)"
 
 
-def new_state(cwd, title, options):
-    return {"title": title, "scope": "pr" if "--pr-only" in options else "merge", "started": time.time(),
+def new_state(cwd, title, options, base=None):
+    started = time.time()
+    return {"id": job_id(started, branch(cwd) or "HEAD"), "title": title, "scope": "pr" if "--pr-only" in options else "merge",
+            "base": base, "started": started,
             "branch": branch(cwd), "red": None, "green": None, "no_test": None, "evidence": [], "tried": [], "try_na": None,
             "questions": [], "review": None, "door": None, "pr": None, "proposed": None,
             "merged": None}
@@ -1621,7 +1716,7 @@ def main(argv):
         return
     if not git_dir(cwd):
         sys.exit("git 레포 안에서 돌린다")
-    if cmd not in ("show", "check"):
+    if cmd not in ("show", "check", "folder"):
         hold(cwd)  # 다시 읽기, 고치기, 저장 사이에 다른 job.py 가 끼지 못하게 한다(오래 도는 명령 동안은 run 이 놓는다)
         recover(cwd)
     elif os.path.exists(red_at_mark(cwd)):  # show, check 는 기다리지 않는다. 도는 red --at 이 HEAD 를 옮겨 두었다
@@ -1636,19 +1731,36 @@ def main(argv):
     state = load(cwd)
     if cmd == "start":
         # 시작을 거부당하고 stop 으로만 만든 기록(unstarted)은, base 위로 다시 딴 뒤의 start 가 덮는다
-        if state and not state["merged"] and not state.get("unstarted") and state.get("branch") == branch(cwd):
+        started = state and not state["merged"] and not state.get("unstarted") and state.get("branch") == branch(cwd)
+        if started and state.get("base"):
             sys.exit("이 브랜치에는 이미 시작한 작업이 있다: " + state["title"])
         if len(args) != 1 or not args[0].strip():
             sys.exit("작업 제목은 하나다\n" + usage("start"))
-        sync_origin_head(cwd)
-        stack = stacked(cwd, {branch(cwd)}, None)
+        base = next((o.split("=", 1)[1] for o in options if o.startswith("--base=")), "").strip()
+        if not base:
+            sys.exit(NO_BASE)
+        if base_missing(cwd, base):
+            sys.exit("%s\n시작하지 않았다" % base_missing(cwd, base))
+        stack = stacked(cwd, base, {branch(cwd), *(state.get("branches", []) if started else [])},
+                        state["pr"] if started else None)
         if stack:
             sys.exit("%s\n시작하지 않았다. %s 에서 브랜치를 다시 따라. 다시 딸 수 없으면 `job.py ask --stop \"<이유와 물을 것>\"` "
                      "으로 남기고 끝내라" % stack)
-        state = new_state(cwd, args[0], options)
+        if started:  # base 를 받기 전에 시작한 작업. 다른 기록은 그대로 두고 base 만 적는다
+            state["base"] = base
+            save(cwd, state)
+            print("base 가 없던 기록에 base 만 적었다: %s (작업 「%s」, 다른 기록은 그대로다)" % (base, brief(state["title"])))
+            return
+        state = new_state(cwd, args[0], options, base)
         save(cwd, state)
-        print("작업을 시작했다: 「%s」 (범위: %s)" % (brief(args[0]), "PR 까지" if state["scope"] == "pr" else "병합까지"))
+        print("작업을 시작했다: 「%s」 (범위: %s, base: %s)" % (brief(args[0]), "PR 까지" if state["scope"] == "pr" else "병합까지",
+                                                        base))
         print("기록 전체는 `job.py show`, 병합 조건에서 빠진 것은 `job.py check` 로 본다")
+        return
+    if cmd == "folder":  # 기록이 없어도(try 스킬만 쓰는 tester) 폴더를 알린다
+        if args[:1] not in ([], ["try"], ["reports"]):
+            sys.exit(usage(cmd))
+        print(try_folder(cwd, state) if args == ["try"] else work_folder(cwd, state, *(["agent-reports"] if args else [])))
         return
     if state is None and cmd == "ask" and "--stop" in options:  # start 가 거부한 작업도 멈춤을 남겨 병합을 막고 보고하게 한다
         state = dict(new_state(cwd, "(시작하지 못한 작업)", ()), unstarted=True)
@@ -1661,13 +1773,12 @@ def main(argv):
         sys.exit(usage(cmd))
     if cmd == "show":
         if "--save" in options:
-            path = report_path(cwd)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
+            path = os.path.join(work_folder(cwd, state), "report.md")
             with open(path, "w", encoding="utf-8") as f:
                 f.write(show(state, cwd, full=True) + "\n")
             print("기록 전문을 썼다: " + path)
         else:
-            print(show(state, cwd, full="--full" in options))
+            print(show(state, cwd))
         return
     # 기록 명령은 무엇을 기록했는지(said)만 찍는다. 기록 전체는 show, 빠진 것은 check 가 낸다
     if cmd == "scope":
@@ -1676,10 +1787,8 @@ def main(argv):
         state["scope"] = args[0]
         said = "범위를 바꿨다: " + ("PR 까지" if args[0] == "pr" else "병합까지")
     elif cmd == "red":
-        if len(args) != 1:  # 따옴표 없이 친 명령의 뒷말이 말없이 버려지지 않게 한다
-            sys.exit("테스트 명령은 따옴표로 묶어 하나로 준다: job.py red \"%s\"" % " ".join(args))
-        if refused(cwd, args[0]):
-            sys.exit(refused(cwd, args[0]))
+        if refused(cwd, state, args[0]):
+            sys.exit(refused(cwd, state, args[0]))
         on = [o.split("=", 1)[1] for o in options if o.startswith("--at=")]
         if "--at" in options or (on and not on[0].strip()) or (paths is not None and not on):
             sys.exit("구현 없는 커밋에 테스트를 얹으려면 --at=<커밋> 과 --paths <테스트 파일>... 를 함께 준다\n" + usage("red"))
@@ -1726,8 +1835,10 @@ def main(argv):
         state["no_test"] = args[0]
         said = "테스트 없음을 기록했다: " + brief(args[0])
     elif cmd == "evidence":
-        record = {"criterion": args[0], "files": need_files(cwd, args[1:]), "paths": repo_paths(cwd, paths), **where(cwd)}
-        put(state["evidence"], record, ("criterion", "files"))
+        paths = repo_paths(cwd, paths)  # 거부될 명령이 파일부터 복사하지 않게 경로 검사를 먼저 한다
+        files, sources = need_files(cwd, state, args[1:])
+        record = {"criterion": args[0], "files": files, "sources": sources, "paths": paths, **where(cwd)}
+        put(state["evidence"], record, ("criterion", "sources"))
         said = "증거를 기록했다: 「%s」 ← 파일 %d개 (%s)" % (brief(args[0]), len(record["files"]), taken(record))
     elif cmd == "drop":
         if len(args) != ("--tried" not in options):
@@ -1742,14 +1853,13 @@ def main(argv):
             said = "지웠다: 「%s」의 증거 %d개" % (brief(args[0]), len(state["evidence"]) - len(kept))
             state["evidence"] = kept
     elif cmd == "log":
-        if refused(cwd, args[1]):
-            sys.exit(refused(cwd, args[1]))
+        if refused(cwd, state, args[1]):
+            sys.exit(refused(cwd, state, args[1]))
         paths = repo_paths(cwd, paths)
         code, out = run(cwd, args[1])
         state = load(cwd) or state
         need_clean(cwd, paths)  # 명령이 그 경로를 고쳤으면 지금 커밋의 내용으로 찍힌 증거가 아니다
-        logs = os.path.join(git_dir(cwd), "fade-job-logs")
-        os.makedirs(logs, exist_ok=True)
+        logs = work_folder(cwd, state, "logs")
         path = os.path.join(logs, "%02d.log" % (len([f for f in os.listdir(logs) if f.endswith(".log")]) + 1))
         with open(path, "w", encoding="utf-8") as f:
             f.write("$ %s\n%s\n(종료 코드 %d)\n" % (redact(args[1]), out.rstrip("\n"), code))
@@ -1762,8 +1872,9 @@ def main(argv):
                      if out.strip() else "\n종료 코드가 0 이 아니고, 명령이 아무것도 찍지 않았다")
     elif cmd == "tried":
         asked = answered_question(state, options)
-        files = need_files(cwd, args[1:]) if args[1:] or not asked else []
-        record = {"what": args[0], "files": files, "paths": repo_paths(cwd, paths), **where(cwd)}
+        paths = repo_paths(cwd, paths)
+        files = need_files(cwd, state, args[1:])[0] if args[1:] or not asked else []
+        record = {"what": args[0], "files": files, "paths": paths, **where(cwd)}
         if asked:
             record["from"] = asked
         put(state["tried"], record, ("what",))
@@ -1776,9 +1887,12 @@ def main(argv):
             sys.exit("남은 막는 지적 수는 0 이상의 정수다")
         made, minor, spec, now = state.get("review_files") or {}, "--minor" in options, "--spec" in options, head(cwd)
         note, prev = " ".join(args[1:2]), state.get("review") or {}
-        if made.get("files") is not None and made.get("head") == now:
-            files = worktree_files(cwd)
-            moved = sorted(r for r in set(made["files"]) | set(files) if made["files"].get(r) != files.get(r))
+        if made.get("head") == now and "files" in made and "contents" not in made:
+            sys.exit("리뷰 입력 기록이 옛 모양(파일마다 수정 시각과 크기)이라 review-files 뒤에 내용이 바뀌었는지 볼 수 없다. "
+                     "review-files 부터 다시 리뷰한다")
+        if made.get("contents") is not None and made.get("head") == now:
+            files = worktree_contents(cwd)
+            moved = sorted(r for r in set(made["contents"]) | set(files) if made["contents"].get(r) != files.get(r))
             if moved:
                 listed = ", ".join(moved[:10]) + (" 외 %d개" % (len(moved) - 10) if len(moved) > 10 else "")
                 sys.exit("review-files 뒤에 워크트리 파일이 바뀌었다: %s. 리뷰는 바뀌기 전의 파일을 본 것이다. 누가 무엇을 "
@@ -1879,9 +1993,21 @@ def main(argv):
     elif cmd == "proposed":
         if len(args) != 2 or not args[0].isascii() or not args[0].isdigit() or not args[1].strip():
             sys.exit("제안 수는 0 이상의 정수고 요약은 비지 않는다\n" + usage("proposed"))
+        bad = posted_temp_paths(args[1]) if int(args[0]) else []  # 0개면 올린 글이 없다. 이유에 든 주소는 참고다
+        if bad:
+            sys.exit("올린 글에 OS 임시 폴더 경로가 있어 기록하지 않았다. 그 폴더는 세션이 끝나면 지워진다. 경로 대신 초안과 "
+                     "재현 입력의 내용을 붙이고(길면 접기 블록), 초안 안의 것까지 임시 폴더 경로는 모두 `<임시 폴더>` 로 "
+                     "바꾸고 무엇을 가리키는지 말로 적어 이슈를 고친 뒤 다시 기록한다\n" + "\n".join("- %s: %s" % (url, ", ".join(paths)) for url, paths in bad))
         state["proposed"] = {"count": int(args[0]), "note": args[1], "at": time.time(), **where(cwd)}
         said = "검사 제안을 기록했다: %d개" % int(args[0])
     elif cmd == "pr":
+        target, unread = pr_base(cwd, args[0])
+        if state.get("base") and target and target != state["base"]:
+            sys.exit("PR 의 대상 브랜치는 %s 인데 이 작업의 base 는 %s 이다. 기록하지 않았다. gh pr edit %s --base %s 로 대상 "
+                     "브랜치를 바꾼 뒤 job.py pr 을 다시 돌린다" % (target, state["base"], args[0], state["base"]))
+        if state.get("base") and unread:
+            print("PR 의 대상 브랜치를 읽지 못해 base(%s)와 대조하지 못했다(%s). 기록은 한다" % (state["base"], unread),
+                  file=sys.stderr)
         state["pr"] = args[0]
         save(cwd, state)  # PR 기록이 먼저다. 실수 기록 채우기가 실패해도 PR 은 남는다
         said = "PR 을 기록했다: " + args[0]
@@ -1900,7 +2026,7 @@ def main(argv):
         return
     elif cmd == "check":
         left = missing(state, cwd)
-        stack = stacked(cwd, {branch(cwd), *state.get("branches", [])}, state["pr"])
+        stack = state.get("base") and stacked(cwd, state["base"], {branch(cwd), *state.get("branches", [])}, state["pr"])
         if stack:
             left.append("%s. %s 에서 브랜치를 다시 따고 이 작업의 커밋만 옮긴다" % stack)
         print("\n".join("- " + m for m in left) if left else "병합 조건을 모두 채웠다")

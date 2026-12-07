@@ -100,16 +100,16 @@ flowchart TD
 | `reviewer` | 구현자의 보고를 믿지 않고 계획서와 diff 를 대조한다. 읽기만 한다 |
 | `bug-reviewer` | 리뷰할 diff 를 끝 줄까지 읽고 정확성 버그만 찾는다. 읽기만 한다 |
 | `tester` | 결과물을 사용자처럼 써 보고 보고만 한다. 고치지 않는다 |
-| `hardener` | 병합 앞에서, 늦게 잡힌 것마다 그 레포의 어느 검사가 더 앞에서 잡을 수 있었는지 찾아 돌려서 확인한 것만 제안한다. 제안만 한다 |
+| `hardener` | 병합 앞에서, 늦게 잡힌 것마다 그 레포의 어느 검사가 더 앞에서 잡을 수 있었는지 찾아 돌려서 확인한 것만 제안한다. 최신 base 의 검사와 열린 제안 이슈에 이미 있는 것은 다시 내지 않는다. 제안만 한다 |
 
 ## 구조
 
 | 파일 | 지키는 것 |
 |---|---|
-| `skills/job/job.py` | 작업 기록. 테스트의 실패와 통과는 명령을 직접 돌려 확인한 것만 남긴다. 기록은 워크트리의 git 폴더에 있어 커밋되지 않는다. 돌린 명령의 출력과 내보내는 기록(`show`)에서는 토큰으로 보이는 꼴(JWT, `Bearer` 뒤의 값)을 가린다 |
+| `skills/job/job.py` | 작업 기록. 테스트의 실패와 통과는 명령을 직접 돌려 확인한 것만 남긴다. 기록은 워크트리의 git 폴더에 있어 커밋되지 않는다. 증거 파일과 로그는 워크트리가 지워져도 남는 작업 폴더(`job.py folder`)에 둔다. 돌린 명령의 출력과 내보내는 기록(`show`)에서는 토큰으로 보이는 꼴(JWT, `Bearer` 뒤의 값)을 가린다 |
 | `hooks/merge_gate.py` | 병합 직전에 그 작업의 기록과 CI 를 본다. 빠진 것이 있으면 막는다 |
 | `hooks/review_gate.py` | 리뷰를 기록하기 직전에 `bug-reviewer` 의 하위 에이전트 기록을 찾아 diff 를 실제로 끝까지 읽었는지 본다. 검사 제안을 기록하기 직전에는 `hardener` 를 띄웠는지 본다 |
-| `hooks/agent_report.py` | `reviewer`, `bug-reviewer`, `tester` 가 끝나며 낸 보고 글을 그 작업의 git 폴더(`fade-agent-reports`)에 남긴다. 토큰으로 보이는 꼴만 가리고 나머지는 그대로다. 막지 않는다 |
+| `hooks/agent_report.py` | `reviewer`, `bug-reviewer`, `tester` 가 끝나며 낸 보고 글을 그 작업의 작업 폴더(`job.py folder reports`. 워크트리가 지워져도 남는다)에 남긴다. 토큰으로 보이는 꼴만 가리고 나머지는 그대로다. 막지 않는다 |
 | `hooks/permission_gate.py` | `job` 기록이 있는 워크트리에서 승인 창이 뜨면 기다리지 않고 거부한다. 막힌 일이 꼭 필요하면 `job.py ask --stop` 으로 멈춘다 |
 | `hooks/stash_gate.py` | `job` 이 도는 워크트리에서 stash 를 새로 만드는 명령(`git stash`, `git stash push`, `git stash save`)을 막는다. stash 목록은 레포의 모든 워크트리가 함께 써서, 남으면 어느 세션 것인지 가릴 수 없다. 보기와 꺼내기, 끝난 작업(병합을 기록했거나, PR 까지만인데 PR 을 올린 것), 사람이 터미널에서 직접 치는 명령은 막지 않는다 |
 | `hooks/destructive_gate.py` | 홈 폴더 삭제, 기본 브랜치 force push 같은 되돌릴 수 없는 명령 몇 가지와, 세션의 현재 폴더가 든 워크트리를 지우는 명령을 막는다 |

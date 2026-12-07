@@ -4,7 +4,7 @@ import os
 import subprocess
 import unittest
 
-from helpers import commit_and_switch, git_repo, job
+from helpers import commit_and_switch, git_repo, job, saved
 
 
 class QuestionTest(unittest.TestCase):
@@ -13,7 +13,7 @@ class QuestionTest(unittest.TestCase):
         self.addCleanup(self.repo.cleanup)
         self.cwd = self.repo.name
         commit_and_switch(self.cwd, "feat/x")
-        self.assertEqual(job(self.cwd, "start", "작업").returncode, 0)
+        self.assertEqual(job(self.cwd, "start", "--base=main", "작업").returncode, 0)
 
     def show(self, *extra):
         r = job(self.cwd, "show", *extra)
@@ -44,9 +44,9 @@ class QuestionTest(unittest.TestCase):
         self.assertEqual(out[1], "")
         self.assertNotIn("답을 받지 못한 질문", "\n".join(out))
 
-    def test_full_에도_같은_첫머리가_나온다(self):
+    def test_save_파일에도_같은_첫머리가_나온다(self):
         job(self.cwd, "ask", "배포도 할까")
-        self.assertEqual(self.show("--full")[2], "1. 배포도 할까")
+        self.assertEqual(saved(self.cwd).splitlines()[2], "1. 배포도 할까")
 
     def test_없는_번호나_빈_답은_받지_않는다(self):
         job(self.cwd, "ask", "배포도 할까")

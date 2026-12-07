@@ -25,7 +25,7 @@ class Base(unittest.TestCase):
         commit_file(self.cwd, "impl.py", "x = 0\n", "base")
         commit_file(self.cwd, "t.sh", "true\n", "옛 테스트")
         self.base = self.git("rev-parse", "HEAD")
-        must(job(self.cwd, "start", "작업"))
+        must(job(self.cwd, "start", "--base=main", "작업"))
 
     def git(self, *args):
         return subprocess.run(GIT + list(args), cwd=self.cwd, capture_output=True, text=True, check=True).stdout.strip()
@@ -354,7 +354,7 @@ class ReviewTest(unittest.TestCase):
         self.cwd = self.repo.name
         self.env = dict(os.environ, FADE_MISTAKES=os.path.join(self.cwd, ".git", "mistakes.jsonl"))
         commit_and_switch(self.cwd, "feat/x")
-        must(job(self.cwd, "start", "작업"))
+        must(job(self.cwd, "start", "--base=main", "작업"))
         with open(os.path.join(self.cwd, "t.sh"), "w") as f:
             f.write("grep -q 'x = 1' impl.py\n")
         must(job(self.cwd, "red", "sh t.sh"))

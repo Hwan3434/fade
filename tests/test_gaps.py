@@ -7,14 +7,14 @@ import tempfile
 import unittest
 
 import helpers
-from helpers import GATE, PERMISSION, commit_and_switch, commit_file, gh_calls, git_repo, hook, job
+from helpers import GATE, PERMISSION, commit_and_switch, commit_file, gh_calls, git_repo, hook, job, saved
 
 GIT = ["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid"]
 
 
-def fake_gh(dirpath, branch="feat/x", head=""):
-    """PR 의 브랜치와 최신 커밋을 답하고 CI 는 통과했다고 답하는 가짜 gh."""
-    return helpers.fake_gh(dirpath, head=head, branch=branch)
+def fake_gh(dirpath, branch="feat/x", head="", base=None):
+    """PR 의 브랜치와 최신 커밋(base 를 주면 대상 브랜치도)을 답하고 CI 는 통과했다고 답하는 가짜 gh."""
+    return helpers.fake_gh(dirpath, head=head, branch=branch, base=base)
 
 
 class Repo(unittest.TestCase):
@@ -24,11 +24,10 @@ class Repo(unittest.TestCase):
         self.repo = git_repo()
         self.addCleanup(self.repo.cleanup)
         self.main = os.path.realpath(self.repo.name)
-        subprocess.run(["git", "checkout", "-q", "-b", "main"], cwd=self.main, check=True)
         commit_file(self.main, "a.txt", "a\n", "처음")
         self.wt = os.path.join(self.main, ".claude", "worktrees", "x")
         subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/x", self.wt], cwd=self.main, check=True)
-        self.assertEqual(job(self.wt, "start", "작업").returncode, 0)
+        self.assertEqual(job(self.wt, "start", "--base=main", "작업").returncode, 0)
         self.bin = tempfile.TemporaryDirectory()
         self.addCleanup(self.bin.cleanup)
         self.outside = tempfile.TemporaryDirectory()  # git 레포가 아닌 폴더
@@ -46,9 +45,9 @@ class Repo(unittest.TestCase):
         job(self.wt, "door", "two-way", "스크립트만")
         job(self.wt, "proposed", "0", "늦게 잡힌 것이 없다")
 
-    def gate(self, command, cwd, branch="feat/x"):
+    def gate(self, command, cwd, branch="feat/x", base=None):
         fake_gh(self.bin.name, branch, head=subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.wt, capture_output=True,
-                                                           text=True).stdout.strip())
+                                                           text=True).stdout.strip(), base=base)
         env = dict(os.environ, PATH=self.bin.name + os.pathsep + os.environ["PATH"])
         payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cwd, "tool_input": {"command": command}}
         r = hook(GATE, json.dumps(payload), env=env)
@@ -145,6 +144,100 @@ class GitMergeTest(Repo):
         self.assertIsNone(self.gate("git push -u origin HEAD", self.wt))
 
 
+class DevelopBaseTest(Repo):
+    """base 가 develop 인 작업. 병합 훅은 합쳐지는 브랜치의 job 을 먼저 찾고, 합치는 곳이 그 기록의 base 인지로 판정한다."""
+
+    WRONG = "이 작업의 base 는 develop"
+
+    def setUp(self):
+        self.repo = git_repo()
+        self.addCleanup(self.repo.cleanup)
+        self.main = os.path.realpath(self.repo.name)
+        commit_file(self.main, "a.txt", "a\n", "처음")
+        subprocess.run(["git", "branch", "develop"], cwd=self.main, check=True)
+        self.wt = os.path.join(self.main, ".claude", "worktrees", "x")
+        subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/x", self.wt, "develop"], cwd=self.main, check=True)
+        self.assertEqual(job(self.wt, "start", "--base=develop", "작업").returncode, 0)
+        self.bin = tempfile.TemporaryDirectory()
+        self.addCleanup(self.bin.cleanup)
+        self.outside = tempfile.TemporaryDirectory()
+        self.addCleanup(self.outside.cleanup)
+
+    def on_develop(self):
+        subprocess.run(["git", "switch", "-q", "develop"], cwd=self.main, check=True)
+
+    def test_develop_을_체크아웃한_곳에서_합치면_기록을_본다(self):
+        self.on_develop()
+        self.assertIn("테스트", self.denied("git merge --ff-only feat/x", self.main))
+        self.complete()
+        self.assertIsNone(self.gate("git merge --ff-only feat/x", self.main))
+
+    def test_develop_으로_push_하면_기록을_본다(self):
+        self.assertIn("테스트", self.denied("git push origin HEAD:develop", self.wt))
+        self.complete()
+        self.assertIsNone(self.gate("git push origin HEAD:refs/heads/develop", self.wt))
+
+    def test_기록의_base_가_아닌_곳으로_합치면_기록을_다_채워도_막는다(self):
+        self.complete()
+        for command, cwd in (("git push origin HEAD:main", self.wt), ("git push origin feat/x:release", self.wt),
+                             ("git merge --ff-only feat/x", self.main), ("git -C %s merge feat/x" % self.main, self.wt)):
+            reason = self.denied(command, cwd)
+            self.assertIn(self.WRONG, reason, command)
+
+    def test_PR_의_대상_브랜치가_기록과_다르면_gh_pr_merge_를_막는다(self):
+        self.complete()
+        out = self.gate("gh pr merge 3 --squash", self.wt, base="main")
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn(self.WRONG, out["permissionDecisionReason"])
+        self.assertIn("gh pr edit", out["permissionDecisionReason"])
+        self.assertIsNone(self.gate("gh pr merge 3 --squash", self.wt, base="develop"))
+        self.assertIsNone(self.gate("gh pr merge 3 --squash", self.wt))  # 대상 브랜치를 읽지 못하면 대조하지 않는다
+
+    def test_작업_브랜치_자신으로_push_하는_것은_병합이_아니다(self):
+        for command in ("git push origin HEAD:feat/x", "git push origin feat/x:refs/heads/feat/x", "git push -u origin HEAD"):
+            self.assertIsNone(self.gate(command, self.wt), command)
+
+    def test_병합이_기록된_작업은_다른_곳으로_다시_합쳐도_보지_않는다(self):
+        job(self.wt, "merged", "abc1234")
+        self.assertIsNone(self.gate("git push origin HEAD:main", self.wt))
+        self.assertIsNone(self.gate("git merge feat/x", self.main))
+
+
+    def test_앞_이름에_든_다른_브랜치로_합쳐도_자기_자신으로_보지_않는다(self):
+        # base 가 아닌 main 에서 시작해 브랜치를 딴 기록은 앞 이름(branches)에 main 이 남는다
+        self.complete()
+        path = os.path.join(job_dir(self.wt), "fade-job.json")
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+        state["branches"] = ["main"]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        self.assertIn(self.WRONG, self.denied("git push origin HEAD:main", self.wt))
+        self.assertIn(self.WRONG, self.denied("git merge --ff-only feat/x", self.main))
+
+
+class UnstartedTest(Repo):
+    """start 가 거부된 뒤 ask --stop 으로 생긴 기록에는 base 가 없다. 이 기록은 병합을 막으려고 만드니 어디로 합쳐도 막는다."""
+
+    def setUp(self):
+        self.repo = git_repo()
+        self.addCleanup(self.repo.cleanup)
+        self.main = os.path.realpath(self.repo.name)
+        self.wt = os.path.join(self.main, ".claude", "worktrees", "x")
+        subprocess.run(["git", "worktree", "add", "-q", "-b", "feat/x", self.wt], cwd=self.main, check=True)
+        self.assertNotEqual(job(self.wt, "start", "작업").returncode, 0)  # base 가 없어 거부된다
+        self.assertEqual(job(self.wt, "ask", "--stop", "base 를 모른다").returncode, 0)
+        self.bin = tempfile.TemporaryDirectory()
+        self.addCleanup(self.bin.cleanup)
+
+    def test_시작하지_못한_기록도_병합을_막는다(self):
+        for command, cwd in (("gh pr merge 3 --squash", self.wt), ("git push origin HEAD:main", self.wt),
+                             ("git merge feat/x", self.main), ("gh pr merge 3 --squash", self.main)):
+            reason = self.denied(command, cwd)
+            self.assertIn("base 를 모른다", reason, command)
+            self.assertIn("base: 기록에 없다", reason, command)
+
+
 class OtherFolderTest(Repo):
     """세션의 현재 폴더가 아니라 명령이 가리키는 폴더와 PR 의 브랜치로 기록을 찾는다."""
 
@@ -162,6 +255,7 @@ class OtherFolderTest(Repo):
     def test_병합_훅은_브랜치와_CI_와_최신_커밋을_병합하는_PR_과_저장소로_묻는다(self):
         self.denied("gh pr merge 3 --repo o/r --squash", self.main)
         self.assertEqual(gh_calls(self.bin.name), ["pr view 3 --repo o/r --json headRefName -q .headRefName",
+                                                   "pr view 3 --repo o/r --json baseRefName -q .baseRefName",
                                                    "pr checks 3 --repo o/r",
                                                    "pr view 3 --repo o/r --json headRefOid -q .headRefOid"])
 
@@ -210,7 +304,7 @@ class TestFirstTest(unittest.TestCase):
         self.cwd = self.repo.name
         commit_and_switch(self.cwd, "feat/x")
         commit_file(self.cwd, "impl.py", "x = 0\n")
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
 
     def write(self, name, text):
         with open(os.path.join(self.cwd, name), "w") as f:
@@ -258,14 +352,14 @@ class TestFirstTest(unittest.TestCase):
 
 
 class RedOutputTest(unittest.TestCase):
-    """red 는 실패 출력의 끝을 보여 준다. show --full 은 앞서 기록한 실패의 출력도 보여 줘 문법 오류와 진짜 red 가 갈린다."""
+    """red 는 실패 출력의 끝을 보여 준다. show --save 파일은 앞서 기록한 실패의 출력도 보여 줘 문법 오류와 진짜 red 가 갈린다."""
 
     def setUp(self):
         self.repo = git_repo()
         self.addCleanup(self.repo.cleanup)
         self.cwd = self.repo.name
         commit_and_switch(self.cwd, "feat/x")
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
 
     def test_red_는_실패_출력의_끝을_찍는다(self):
         # 출력이 명령 글과 다르게 printf 로 찍는다. red 는 명령도 되찍기 때문이다
@@ -281,11 +375,11 @@ class RedOutputTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("따옴표", r.stderr)
 
-    def test_show_full_은_앞서_기록한_실패의_출력도_보인다(self):
+    def test_show_save_는_앞서_기록한_실패의_출력도_보인다(self):
         # 출력이 명령 글과 다르게 printf 로 찍는다. 기본 출력에도 명령은 나오기 때문이다
         job(self.cwd, "red", "printf 'Syn%sError: invalid syntax\\n' tax; exit 1")
         job(self.cwd, "red", "printf 'Assertion%sError: 구현 없음\\n' ''; exit 1")
-        full = job(self.cwd, "show", "--full").stdout
+        full = saved(self.cwd)
         self.assertIn("SyntaxError: invalid syntax", full)
         self.assertIn("AssertionError: 구현 없음", full)
         self.assertNotIn("SyntaxError", job(self.cwd, "show").stdout)  # 기본 출력은 짧게 둔다

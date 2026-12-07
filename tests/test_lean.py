@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import ROOT, commit_and_switch, commit_file, copied, git_repo, job, must
+from helpers import ROOT, commit_and_switch, commit_file, copied, git_repo, job, must, saved
 
 GIT = ["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid"]
 
@@ -25,7 +25,7 @@ class Base(unittest.TestCase):
         commit_and_switch(cls.origin, "feat/x")
         commit_file(cls.origin, "src/a.py", "a = 1\n")
         commit_file(cls.origin, "src/b.py", "b = 1\n")
-        must(job(cls.origin, "start", "작업"))
+        must(job(cls.origin, "start", "--base=main", "작업"))
 
     def setUp(self):
         self.repo = copied(self.origin)
@@ -35,11 +35,8 @@ class Base(unittest.TestCase):
         self.addCleanup(self.out.cleanup)
 
     def shot(self, name="shot.png"):
-        # 증거 파일은 tester 가 남기는 자리(git 폴더 안 fade-try/)에 둔다. 레포 밖 임시 폴더의 파일은 받지 않는다
-        folder = os.path.join(subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=self.cwd,
-                                             capture_output=True, text=True).stdout.strip(), "fade-try")
-        os.makedirs(folder, exist_ok=True)
-        path = os.path.join(folder, name)
+        # 증거 파일은 작업 폴더(`job.py folder`)에 둔다. 레포 밖 임시 폴더의 파일은 받지 않는다
+        path = os.path.join(job(self.cwd, "folder").stdout.strip(), name)
         open(path, "w").close()
         return path
 
@@ -203,7 +200,7 @@ class EvidencePathsTest(Base):
     def test_절대_경로로_적어도_레포_기준으로_남는다(self):
         r = job(self.cwd, "log", "기준 1", "echo 1", "--paths", os.path.join(self.cwd, "src", "a.py"))
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("기대는 경로 src/a.py", job(self.cwd, "show", "--full").stdout)
+        self.assertIn("기대는 경로 src/a.py", saved(self.cwd))
 
     def test_레포_밖_경로는_거부한다(self):
         self.assertNotEqual(job(self.cwd, "log", "기준 1", "echo 1", "--paths", self.out.name).returncode, 0)
@@ -274,7 +271,7 @@ class TriedPathsTest(Base):
         job(self.cwd, "tried", "새 방식", self.shot())
         out = self.check()
         self.assertNotIn("직접 써 보기", out)
-        self.assertNotIn("옛 방식", job(self.cwd, "show", "--full").stdout)
+        self.assertNotIn("옛 방식", saved(self.cwd))
 
 
 class ReviewBase(Base):
@@ -422,30 +419,77 @@ class ShowTest(Base):
         job(self.cwd, "evidence", "기준 2", self.shot("화면.png"))
         job(self.cwd, "tried", "명령으로 써 봄", self.shot("try.png"), "--paths", "src/a.py")
 
-    def test_기본_출력은_기준마다_한_줄이고_명령과_파일_경로가_없다(self):
+    def test_기본_출력은_기준마다_한_줄이고_무엇으로_확인했는지만_보인다(self):
         self.fill()
         out = job(self.cwd, "show").stdout
         head = subprocess.run(["git", "rev-parse", "--short=7", "HEAD"], cwd=self.cwd, capture_output=True,
                               text=True).stdout.strip()
         line = [x for x in out.splitlines() if "기준 1" in x]
         self.assertEqual(len(line), 1, out)
-        for word in ("증거 2개", "종료 코드 0, 3", "커밋 " + head):
+        for word in ("`echo 경우=A`", "`echo 경우=B; exit 3`", "증거 2개", "종료 코드 0, 3", "커밋 " + head):
             self.assertIn(word, line[0])
-        for word in ("echo 경우", ".log", "화면.png", "try.png", "src/a.py"):
+        [line] = [x for x in out.splitlines() if "기준 2" in x]
+        self.assertIn("`화면.png`", line)  # 파일이면 파일 이름만
+        for word in (".log", "fade-try", self.cwd, "try.png", "src/a.py"):
             self.assertNotIn(word, out)
-        self.assertIn("기준 2", out)
         self.assertIn("명령으로 써 봄", out)
 
-    def test_full_은_명령_전문과_로그_경로와_기대는_경로를_낸다(self):
+    def test_요약은_로그와_출력의_크기와_증거_수에_따라_늘지_않는다(self):
+        """기록이 큰 작업도 PR 댓글로 다는 요약은 일정한 크기다. 한 job 의 전문이 77만 자가 되어 댓글이 실패했다."""
+        def size(cwd):
+            out = job(cwd, "show").stdout
+            self.assertNotIn("출2력", out)  # 명령 출력은 한 줄도 나오지 않는다. 명령 글에는 「출%g력」만 있다
+            self.assertNotIn(".log", out)
+            return len(out)
+
+        def record(cwd, n):  # 같은 명령, 출력 줄 수만 다르다
+            env = dict(os.environ, N=str(n))
+            job(cwd, "red", "seq -f '출%g력' 1 $N; exit 1", env=env)
+            job(cwd, "log", "기준 1", "seq -f '출%g력' 1 $N", env=env)
+
+        other = copied(self.origin)
+        self.addCleanup(other.cleanup)
+        record(other.name, 3)
+        record(self.cwd, 3000)
+        small = size(other.name)
+        self.assertEqual(size(self.cwd), small)
+        for i in range(30):  # 증거 수십 개, 명령마다 긴 글
+            job(self.cwd, "log", "기준 1", "echo %d %s; seq -f '출%%g력' 1 300" % (i, "x" * 200))
+        many = size(self.cwd)
+        self.assertLess(many - small, 400)
+        [line] = [x for x in job(self.cwd, "show").stdout.splitlines() if "기준 1" in x]
+        self.assertIn("외 28개", line)
+        self.assertIn("증거 31개, 종료 코드 0,", line)  # 같은 종료 코드는 한 번만
+        self.assertNotIn("0, 0", line)
+        job(self.cwd, "scope", "pr")  # PR 까지만인 작업: 범위 글만 바뀐다
+        scoped = size(self.cwd)
+        self.assertLess(abs(scoped - many), 5)
+        job(self.cwd, "ask", "--stop", "멈춘 이유")  # 멈춘 작업: 상태 줄과 질문만 는다
+        self.assertLess(size(self.cwd) - scoped, 100)
+
+    def test_실패한_증거는_외_N개에_숨지_않고_앞에_보인다(self):
+        for i in range(4):
+            job(self.cwd, "log", "기준 1", "echo 통과 %d" % i)
+        job(self.cwd, "log", "기준 1", "echo 실패; exit 2")
+        [line] = [x for x in job(self.cwd, "show").stdout.splitlines() if "기준 1" in x]
+        self.assertTrue(line.startswith("  - 기준 1 — `echo 실패; exit 2`, `echo 통과 0`"), line)
+        self.assertIn("외 2개", line)
+
+    def test_show_full_은_모르는_옵션이다(self):
+        r = job(self.cwd, "show", "--full")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("모르는 옵션: --full", r.stderr)
+
+    def test_save_파일은_명령_전문과_로그_경로와_기대는_경로를_낸다(self):
         self.fill()
-        out = job(self.cwd, "show", "--full").stdout
+        out = saved(self.cwd)
         for word in ("echo 경우=A", "echo 경우=B; exit 3", "01.log", "02.log", "화면.png", "try.png", "src/a.py"):
             self.assertIn(word, out)
 
-    def test_기본_출력이_full_보다_짧다(self):
+    def test_기본_출력이_save_파일보다_짧다(self):
         self.fill()
         short = job(self.cwd, "show").stdout.splitlines()
-        full = job(self.cwd, "show", "--full").stdout.splitlines()
+        full = saved(self.cwd).splitlines()
         self.assertLess(len(short), len(full))
         self.assertEqual(len([x for x in short if x.startswith("  - ")]), 3)  # 기준 둘과 써 보기 하나
 
@@ -459,8 +503,18 @@ class RepoTest(unittest.TestCase):
 
 
 class ReviewChangedTest(ReviewBase):
-    """리뷰를 맡긴 하위 에이전트가 「읽기만」을 어기고 워크트리 파일을 고쳤다 되돌린 일이 있었다. review-files 와 review
-    사이에 워크트리 파일이 바뀌면 리뷰를 받지 않는다."""
+    """리뷰를 맡긴 하위 에이전트가 「읽기만」을 어기고 워크트리 파일을 고친 일이 있었다. review-files 와 review 사이에
+    워크트리 파일의 내용이 바뀌면 리뷰를 받지 않는다. 시뮬레이터 빌드처럼 같은 내용으로 다시 쓰는 도구가 수정 시각만
+    바꾼 것은 리뷰가 본 것과 커밋될 것이 같으니 받는다."""
+
+    def write(self, rel, text):
+        with open(os.path.join(self.cwd, rel), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def bump_mtime(self, rel):
+        path = os.path.join(self.cwd, rel)
+        st = os.stat(path)
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
 
     def test_review_files_뒤에_추적하는_파일이_바뀌면_받지_않는다(self):
         commit_file(self.cwd, "src/big.py", lines(20))
@@ -471,16 +525,58 @@ class ReviewChangedTest(ReviewBase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("src/a.py", r.stderr)
 
-    def test_크기가_같고_수정_시각만_바뀌어도_받지_않는다(self):
-        # 실제로 난 일은 고쳤다 되돌린 것이다. 내용과 크기는 같고 수정 시각만 다르다
+    def test_추적하는_파일의_수정_시각만_바뀌면_받는다(self):
         commit_file(self.cwd, "src/big.py", lines(20))
         self.review_files()
-        path = os.path.join(self.cwd, "src", "a.py")
-        st = os.stat(path)
-        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+        self.bump_mtime("src/a.py")
+        r = job(self.cwd, "review", "0", "버그 축만")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_커밋_전_변경이_있는_파일을_같은_내용으로_다시_써도_받는다(self):
+        commit_file(self.cwd, "src/big.py", lines(20))
+        self.write("src/a.py", "a = 2\n")
+        self.write("src/new.py", "n = 1\n")
+        self.review_files()
+        for rel, text in (("src/a.py", "a = 2\n"), ("src/new.py", "n = 1\n")):
+            self.write(rel, text)
+            self.bump_mtime(rel)
+        r = job(self.cwd, "review", "0", "버그 축만")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_커밋_전_변경이_있는_파일의_내용이_바뀌면_받지_않는다(self):
+        commit_file(self.cwd, "src/big.py", lines(20))
+        self.write("src/a.py", "a = 2\n")
+        self.review_files()
+        self.write("src/a.py", "a = 3\n")
         r = job(self.cwd, "review", "0", "버그 축만")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("src/a.py", r.stderr)
+
+    def test_커밋_전_변경을_HEAD_의_내용으로_되돌려도_받지_않는다(self):
+        # 리뷰는 커밋 전 변경이 든 내용을 봤다. 되돌리면 커밋될 것이 리뷰가 본 것과 다르다
+        commit_file(self.cwd, "src/big.py", lines(20))
+        self.write("src/a.py", "a = 2\n")
+        self.review_files()
+        self.write("src/a.py", "a = 1\n")
+        r = job(self.cwd, "review", "0", "버그 축만")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("src/a.py", r.stderr)
+
+    def test_옛_모양_기록이면_죽지_않고_review_files_부터_다시_하라고_한다(self):
+        commit_file(self.cwd, "src/big.py", lines(20))
+        self.review_files()
+        with open(self.state(), encoding="utf-8") as f:
+            state = json.load(f)
+        made = state["review_files"]
+        made.pop("contents", None)
+        made["files"] = {"src/a.py": [1, 6], "src/b.py": [2, 6], "src/big.py": None}
+        with open(self.state(), "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False)
+        r = job(self.cwd, "review", "0", "버그 축만")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("review-files", r.stderr)
+        self.assertNotIn("src/a.py", r.stderr)  # 파일이 바뀐 것이 아니라 기록의 모양이 옛것이다
 
     def test_추적하던_파일을_지워도_받지_않는다(self):
         commit_file(self.cwd, "src/big.py", lines(20))

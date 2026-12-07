@@ -1,6 +1,6 @@
+import glob
 import json
 import os
-import subprocess
 import unittest
 
 from helpers import ROOT, commit_and_switch, git_repo, hook, job
@@ -14,9 +14,6 @@ class AgentReportTest(unittest.TestCase):
         self.repo = git_repo()
         self.addCleanup(self.repo.cleanup)
         self.cwd = self.repo.name
-        git_dir = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=self.cwd, capture_output=True,
-                                 text=True, check=True).stdout.strip()
-        self.folder = os.path.join(git_dir, "fade-agent-reports")
 
     def send(self, payload, crash=False):
         """훅을 부른다. 어느 경우에도 stdout 은 비어 있어야 한다. 한글이 \\u 꼴이 아닌 글자 그대로 들어가게 보낸다."""
@@ -48,34 +45,36 @@ class AgentReportTest(unittest.TestCase):
         return self.send(payload)
 
     def saved(self):
-        """남은 보고 파일들의 {이름: 내용}. 폴더가 없으면 None."""
-        if not os.path.isdir(self.folder):
+        """작업 폴더들에 남은 보고 파일들의 {이름: 내용}. 보고 폴더가 하나도 없으면 None."""
+        folders = glob.glob(os.path.join(self.cwd, ".git", "fade-jobs", "*", "agent-reports"))
+        if not folders:
             return None
         found = {}
-        for name in os.listdir(self.folder):
-            with open(os.path.join(self.folder, name), encoding="utf-8", newline="") as f:
-                found[name] = f.read()
+        for folder in folders:
+            for name in os.listdir(folder):
+                with open(os.path.join(folder, name), encoding="utf-8", newline="") as f:
+                    found[name] = f.read()
         return found
 
     def test_넘긴_보고를_글자_그대로_남긴다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         self.handback()
         self.assertEqual(self.saved(), {"01-reviewer-a1b2c3.md": REPORT})
 
     def test_보고에_든_토큰은_가리고_나머지는_글자_그대로_남긴다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         seen = "\n응답 헤더: Authorization: Bearer %s\ntoken=%s"
         self.handback(text=REPORT + seen % ("abcDEF0123456789ghij", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln"))
         self.assertEqual(self.saved(), {"01-reviewer-a1b2c3.md": REPORT + seen % ("[토큰 가림]", "[토큰 가림]")})
 
     def test_Agent_완료는_text_조각을_이어_남긴다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         texts = ("시나리오 1: 통과", "시나리오 2: 실패\n기대값 3, 실제값 4")
         self.completed(texts=texts)
         self.assertEqual(self.saved(), {"01-tester-d4e5f6.md": "\n\n".join(texts)})
 
     def test_Agent_완료의_text_가_아닌_조각은_담지_않는다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         self.send({"hook_event_name": "PostToolUse", "tool_name": "Agent", "cwd": self.cwd,
                    "tool_input": {"subagent_type": "fade:bug-reviewer"},
                    "tool_response": {"status": "completed", "agentId": "b9",
@@ -83,7 +82,7 @@ class AgentReportTest(unittest.TestCase):
         self.assertEqual(self.saved(), {"01-bug-reviewer-b9.md": "버그 없음"})
 
     def test_아직_끝나지_않은_Agent_호출은_남기지_않는다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         # 실제로 본 꼴(Claude Code 2.1.332): 뒤에서 도는 에이전트를 띄운 직후의 PostToolUse
         self.send({"hook_event_name": "PostToolUse", "tool_name": "Agent", "cwd": self.cwd,
                    "tool_input": {"description": "리뷰", "prompt": "본다", "subagent_type": "fade:reviewer"},
@@ -93,14 +92,14 @@ class AgentReportTest(unittest.TestCase):
         self.assertIsNone(self.saved())
 
     def test_다른_에이전트의_보고는_남기지_않는다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         for agent in ("fade:hardener", "Explore", "reviewer", "fade:reviewer2", None):
             self.handback(agent=agent)
             self.completed(agent=agent)
         self.assertIsNone(self.saved())
 
     def test_테스터가_띄운_다른_에이전트의_완료를_테스터의_보고로_남기지_않는다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         self.completed(agent="Explore", caller="fade:tester")
         self.assertIsNone(self.saved())
 
@@ -110,19 +109,19 @@ class AgentReportTest(unittest.TestCase):
         self.assertIsNone(self.saved())
 
     def test_다른_브랜치에서는_남기지_않는다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         commit_and_switch(self.cwd, "other")
         self.handback()
         self.assertIsNone(self.saved())
 
     def test_넘긴_보고를_남긴_에이전트의_Agent_완료는_또_남기지_않는다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         self.handback(agent="fade:tester", agent_id="d4e5f6")
         self.completed(agent="fade:tester", agent_id="d4e5f6", texts=("보고를 넘겼다.",))
         self.assertEqual(self.saved(), {"01-tester-d4e5f6.md": REPORT})
 
     def test_다른_에이전트의_보고는_다음_순번으로_남긴다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         self.handback()
         self.handback(agent="fade:bug-reviewer", agent_id="b7", text="버그 없음")
         self.completed()
@@ -130,17 +129,17 @@ class AgentReportTest(unittest.TestCase):
                                         "03-tester-d4e5f6.md": REPORT})
 
     def test_비었거나_글이_아닌_보고와_파일_이름으로_못_쓰는_에이전트_id_는_남기지_않는다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         for text in ("", None, ["글"], {"text": "글"}):
             self.handback(text=text)
         self.completed(texts=())
         for agent_id in ("../x", "a/b", "", None):
             self.handback(agent_id=agent_id)
         self.assertIsNone(self.saved())
-        self.assertNotIn("x.md", os.listdir(os.path.dirname(self.folder)))
+        self.assertEqual(glob.glob(os.path.join(self.cwd, ".git", "**", "x.md"), recursive=True), [])
 
     def test_꼴이_다른_입력에서는_죽은_줄만_stderr_에_남기고_막지_않는다(self):
-        job(self.cwd, "start", "작업")
+        job(self.cwd, "start", "--base=main", "작업")
         for payload in ({"hook_event_name": "PostToolUse", "tool_name": "SubagentHandback", "cwd": self.cwd,
                          "agent_type": "fade:reviewer", "agent_id": "a1", "tool_input": "글"}, "{깨진"):
             r = self.send(payload, crash=True)
