@@ -11,7 +11,8 @@ from helpers import commit_and_switch, commit_file, copied, git_repo, job, must
 FULL = {"start": ["제목"], "scope": ["merge"], "red": ["false"], "green": [], "no-test": ["이유"], "log": ["기준", "true"],
         "try-na": ["이유"], "review": ["0", "요약"], "review-files": ["main"], "door": ["two-way", "이유"],
         "ask": ["질문"], "answered": ["1", "답"], "slip": ["user", "실수"], "mark": ["1", "처리"], "pr": ["주소"],
-        "proposed": ["0", "요약"], "merged": ["abc", "CI 통과"], "show": [], "check": [], "drop": ["기준"]}
+        "proposed": ["0", "요약"], "merged": ["abc", "CI 통과"], "show": [], "check": [], "drop": ["기준"],
+        "folder": ["try"]}
 
 
 class ExtraArgsTest(unittest.TestCase):
@@ -40,9 +41,7 @@ class ExtraArgsTest(unittest.TestCase):
         return json.loads(self.state_bytes())
 
     def shot(self, name):
-        folder = os.path.join(self.git_dir, "fade-try")
-        os.makedirs(folder, exist_ok=True)
-        path = os.path.join(folder, name)
+        path = os.path.join(job(self.cwd, "folder", "try").stdout.strip(), name)
         open(path, "w").close()
         return path
 
@@ -55,7 +54,7 @@ class ExtraArgsTest(unittest.TestCase):
         self.assertIn('P=(--paths a b); job.py log "x" "y" "${P[@]}"', r.stderr)
         self.assertEqual(self.state_bytes(), before)
         self.assertFalse(os.path.exists(os.path.join(self.cwd, "ran.txt")))  # 명령을 돌리지 않았다
-        self.assertFalse(os.path.exists(os.path.join(self.git_dir, "fade-job-logs")))
+        self.assertFalse(os.path.exists(os.path.join(job(self.cwd, "folder").stdout.strip(), "logs")))
 
     def test_상한이_있는_명령은_값_인자가_하나_넘치면_거부한다(self):
         before = self.state_bytes()

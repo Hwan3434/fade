@@ -35,11 +35,8 @@ class Base(unittest.TestCase):
         self.addCleanup(self.out.cleanup)
 
     def shot(self, name="shot.png"):
-        # 증거 파일은 tester 가 남기는 자리(git 폴더 안 fade-try/)에 둔다. 레포 밖 임시 폴더의 파일은 받지 않는다
-        folder = os.path.join(subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=self.cwd,
-                                             capture_output=True, text=True).stdout.strip(), "fade-try")
-        os.makedirs(folder, exist_ok=True)
-        path = os.path.join(folder, name)
+        # 증거 파일은 작업 폴더(`job.py folder`)에 둔다. 레포 밖 임시 폴더의 파일은 받지 않는다
+        path = os.path.join(job(self.cwd, "folder").stdout.strip(), name)
         open(path, "w").close()
         return path
 
