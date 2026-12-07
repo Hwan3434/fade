@@ -13,7 +13,9 @@ USER_ASK = ["Bash(%s push --force:*)" % HELPER, "Bash(%s push -f:*)" % HELPER,
             "Bash(%s push --force-with-lease:*)" % HELPER, "Bash(git reset --hard:*)", "Bash(git rebase:*)",
             "Bash(git clean:*)", "Bash(git stash drop:*)", "Bash(git filter-branch:*)", "Bash(git -C * reset --hard *)",
             "Bash(git -C * rebase *)", "Bash(git -C * clean *)", "Bash(git -C * stash drop *)"]
-USER_DENY = ["Bash(git push:*)", "Bash(git pull:*)", "Bash(git add -A:*)", "Bash(git add .:*)", "Bash(git add --all:*)"]
+USER_DENY = ["Bash(git push:*)", "Bash(git pull:*)", "Bash(git add -A:*)", "Bash(git add .:*)", "Bash(git add --all:*)"] + [
+    "Bash(%s push %s origin %s:*)" % (HELPER, flag, branch)
+    for flag in ("--force", "-f", "--force-with-lease") for branch in ("main", "master")]
 
 
 class AskGateTest(unittest.TestCase):
@@ -79,9 +81,61 @@ class AskGateTest(unittest.TestCase):
                         "git rebase-helper x", "echo git reset --hard"):
             self.assertIsNone(self.gate(command), command)
 
-    def test_deny_규칙은_다시_견주지_않는다(self):
-        self.user(ask=[], deny=["Bash(git push:*)"])
-        self.assertIsNone(self.gate("%s push origin feat/x" % HELPER))
+    def denies(self, command, **kw):
+        out = self.gate(command, **kw)
+        self.assertIsNotNone(out, command)
+        self.assertEqual(out["permissionDecision"], "deny", command)
+        return out["permissionDecisionReason"]
+
+    def test_deny_규칙은_규칙에_없는_전역_옵션을_떼고_다시_견준다(self):
+        settings = self.user(deny=USER_DENY)
+        for command, rule in (("git -c user.name=x add -A", "Bash(git add -A:*)"),
+                              ("git -c a=b add .", "Bash(git add .:*)"),
+                              ("git -C %s push origin feat/x" % self.cwd, "Bash(git push:*)"),
+                              ("git -c user.name=x pull origin main", "Bash(git pull:*)")):
+            reason = self.denies(command)
+            self.assertIn(rule, reason, command)
+            self.assertIn(settings, reason, command)
+            self.assertIn("permissions.deny", reason, command)
+
+    def test_규칙에_적힌_전역_옵션만_붙은_명령은_deny_에_걸리지_않는다(self):
+        self.user(deny=USER_DENY)
+        for command in ("%s push origin feat/x" % HELPER, "%s pull origin feat/x" % HELPER,
+                        "git -C %s -c credential.helper='!gh auth git-credential' push origin feat/x" % self.cwd,
+                        "%s -c user.name=x push origin feat/x" % HELPER):
+            self.assertIsNone(self.gate(command), command)
+
+    def test_credential_helper_를_붙이고_옵션_순서를_바꾼_기본_브랜치_force_push_는_deny_다(self):
+        self.user(deny=USER_DENY)
+        reason = self.denies("%s push -q --force origin main" % HELPER)
+        self.assertIn("Bash(%s push --force origin main:*)" % HELPER, reason)
+        self.denies("%s push origin main -f" % HELPER)
+        self.assertEqual(self.gate("%s push -q --force origin feat/x" % HELPER)["permissionDecision"], "ask")
+
+    def test_deny_와_ask_에_다_걸리면_deny_가_이긴다(self):
+        self.user(deny=["Bash(git rebase -i:*)"])  # ask 에는 git rebase:* 가 있다
+        reason = self.denies("git -c a=b rebase -i HEAD~2")
+        self.assertIn("Bash(git rebase -i:*)", reason)
+        self.asks("git -c a=b rebase origin/main")
+
+    def test_allow_에_적힌_전역_옵션도_명령의_일부로_남긴다(self):
+        self.write(os.path.join(self.cwd, ".claude", "settings.json"),
+                   {"permissions": {"allow": ["Bash(git -c core.editor=true commit:*)"], "deny": ["Bash(git commit:*)"]}})
+        self.denies("git -c a=b commit --allow-empty -m x")
+        self.assertIsNone(self.gate("git -c core.editor=true commit --allow-empty -m y"))
+
+    def test_git_이_아닌_deny_규칙도_감싼_명령과_환경_변수를_떼고_견준다(self):
+        self.user(ask=[], deny=["Bash(npm publish:*)"])
+        self.denies("env CI=1 npm publish --tag next")
+        self.assertIsNone(self.gate("npm publishx"))
+
+    def test_deny_규칙이_없거나_설정_파일이_깨졌으면_지금과_같다(self):
+        self.user(deny=[])
+        self.assertIsNone(self.gate("git -c a=b push origin feat/x"))
+        self.asks("git -c a=b rebase x")
+        self.write(os.path.join(self.config, "settings.json"), "{깨진")
+        self.assertIsNone(self.gate("git -c a=b push origin feat/x"))
+        self.write(os.path.join(self.config, "settings.json"), {"permissions": {"deny": "Bash(git push:*)"}})
         self.assertIsNone(self.gate("git -c a=b push origin feat/x"))
 
     def test_ask_규칙이나_설정_파일이_없거나_깨졌으면_아무것도_내지_않는다(self):
@@ -221,9 +275,29 @@ class AskGateJobTest(unittest.TestCase):
         self.assertEqual(rows[0]["source"], "permission")
         self.assertIn("git -c a=b rebase origin/main", rows[0]["what"])
 
-    def test_job_기록이_없는_폴더에서는_ask_다(self):
+    def test_job_기록이_없는_폴더에서_띄운_세션은_ask_다(self):
+        self.env["CLAUDE_PROJECT_DIR"] = self.main  # 메인 체크아웃의 리드 세션
         out = self.gate("git -c a=b rebase origin/main", self.main)
         self.assertEqual(out["permissionDecision"], "ask")
+
+    def test_세션을_띄운_폴더에_job_기록이_있으면_cwd_가_다른_폴더여도_deny_다(self):
+        other = git_repo()
+        self.addCleanup(other.cleanup)
+        for cwd in (self.main, other.name):
+            out = self.gate("git -c a=b rebase origin/main", cwd)
+            self.assertEqual(out["permissionDecision"], "deny", cwd)
+            self.assertIn("git merge origin/main", out["permissionDecisionReason"], cwd)
+
+    def test_job_에서_deny_에_걸리면_job_거부_문구로_거부하고_실수_기록에_남긴다(self):
+        before = len(mistakes())
+        out = self.gate("git -c a=b push origin feat/x", self.wt)
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("Bash(git push:*)", out["permissionDecisionReason"])
+        self.assertIn("job.py ask --stop", out["permissionDecisionReason"])
+        rows = mistakes()[before:]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["source"], "permission")
+        self.assertIn("git -c a=b push origin feat/x", rows[0]["what"])
 
 
 class PermissionGateRebaseTest(unittest.TestCase):
@@ -245,6 +319,19 @@ class PermissionGateRebaseTest(unittest.TestCase):
             message = self.message(command)
             self.assertIn("git fetch origin main", message, command)
             self.assertIn("git merge origin/main", message, command)
+
+    def test_세션을_띄운_폴더에_job_기록이_있으면_cwd_가_다른_폴더여도_거부한다(self):
+        other = git_repo()
+        self.addCleanup(other.cleanup)
+        payload = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "cwd": other.name,
+                   "tool_input": {"command": "git rebase origin/main"}}
+        self.assertEqual(hook(PERMISSION, json.dumps(payload)).stdout.strip(), "")  # 세션 폴더를 모르면 지금과 같다
+        lead = dict(os.environ, CLAUDE_PROJECT_DIR=other.name)  # job 기록이 없는 폴더에서 띄운 세션
+        self.assertEqual(hook(PERMISSION, json.dumps(payload), env=lead).stdout.strip(), "")
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=self.cwd)
+        out = json.loads(hook(PERMISSION, json.dumps(payload), env=env).stdout)["hookSpecificOutput"]
+        self.assertEqual(out["decision"]["behavior"], "deny")
+        self.assertIn("git merge origin/main", out["decision"]["message"])
 
     def test_rebase_가_아닌_거부에는_붙이지_않는다(self):
         for command in ("git reset --hard x", 'git commit -m "git rebase 이야기"'):
