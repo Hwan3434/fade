@@ -110,18 +110,19 @@ Subagents the skills launch. Only `hardener` fixes its model: choosing which che
 | `hooks/merge_gate.py` | Right before a merge, checks that work's record and CI. Blocks if anything is missing |
 | `hooks/review_gate.py` | Right before a review is recorded, finds the `bug-reviewer` subagent transcript and checks that it really read the diff to the end. Right before check proposals are recorded, checks that `hardener` was launched |
 | `hooks/agent_report.py` | Saves the final report of `reviewer`, `bug-reviewer` and `tester` in that work's job folder (`job.py folder reports`, which outlives the worktree), as written except that anything shaped like a token is masked. Never blocks |
-| `hooks/permission_gate.py` | In a worktree with a `job` record, refuses an approval prompt instead of waiting on it. If the blocked step is needed, the job stops with `job.py ask --stop` |
+| `hooks/permission_gate.py` | In a worktree with a `job` record, refuses an approval prompt instead of waiting on it. If the blocked step is needed, the job stops with `job.py ask --stop`. When it refuses a rebase, it adds the way out: merge the base to resolve the conflict |
 | `hooks/stash_gate.py` | In a worktree with a running `job`, blocks commands that create a new stash (`git stash`, `git stash push`, `git stash save`). The stash list is shared by every worktree of the repository, so a leftover entry cannot be traced to a session. Viewing and restoring, a finished job (recorded as merged, or PR-only with its PR opened), and commands a person types in their own terminal are not blocked |
+| `hooks/ask_gate.py` | Matches the Bash rules in the settings' `permissions.ask` again with git's global options (`-c`, `-C`, `--no-pager` and the like) removed and option order ignored, so commands that slip past the plain prefix match, such as `git -c user.name=x rebase` or `git reset -q --hard`, still ask for confirmation. The rules are read from the user and project settings files (shared and local) where Claude Code reads them, not listed separately. Managed settings are not read. Deny rules are not matched again. In a worktree with a `job` record it refuses instead of asking, and a refused rebase comes with the way out: merge the base |
 | `hooks/destructive_gate.py` | Blocks a few irreversible commands, such as deleting the home folder or force-pushing to the default branch, and any command that deletes the worktree holding the session's current folder |
 | `hooks/stdin_gate.py` | Blocks a `cat > file` that has no file to read, no input redirect and no pipe, so it reads only standard input, and says to write with a heredoc or the Write tool. The Bash tool cannot feed that input, so the command either hangs until the timeout or leaves an empty file. Commands with parentheses, braces or backticks outside heredoc bodies, and everything after a loop or an if starts, are not judged |
 | `bin/` | The entry point that lets `job.py` be called without a path |
 | `tests/` | Tests for all of the above. Run on every PR. `python3 tests/run.py` runs each module in its own process, in parallel (`-v` for verbose output) |
 
 - `merge_gate`, `review_gate`, `stash_gate`, `permission_gate` and `agent_report` act only in a worktree that has a `job` record. Where `job` is not used, they do nothing.
-- **Two hooks apply to every session with fade installed: `destructive_gate` and `stdin_gate`.**
+- **Three hooks apply to every session with fade installed: `ask_gate`, `destructive_gate` and `stdin_gate`.**
 - If a hook crashes, it does not block and hands over to the normal permission flow. When the merge hook cannot parse a command line that has `gh pr merge` in command position, it blocks and asks for the merge to be run on its own.
 - What each hook blocks and cannot block is in the header comment of its file. Calling `job.py` with no arguments lists its commands.
-- Mistakes pile up in `~/.claude/fade/mistakes.jsonl`. A line is added when `merge_gate`, `review_gate` or `permission_gate` blocks and for each finding fixed in review, and `hardener` reads the lines of that work.
+- Mistakes pile up in `~/.claude/fade/mistakes.jsonl`. A line is added when `merge_gate`, `review_gate`, `permission_gate` or `ask_gate` blocks and for each finding fixed in review, and `hardener` reads the lines of that work.
 
 ## Install
 

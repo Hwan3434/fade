@@ -51,6 +51,8 @@ def main():
     message = ("fade job 이라 승인을 기다리지 않고 거부했다: " + what + ". 형태를 바꿔 다시 시도하지 않는다. "
                "완료 기준을 채우는 데 꼭 필요한 일이면 `job.py ask --stop \"<막힌 자리와 이유, 사람에게 물을 것>\"` 으로 남기고 "
                "보고한 뒤 끝낸다. 필요하지 않은 곁가지(정리, 미리 보기, 병합 뒤 단계)면 그 일을 빼고 진행하고 보고에 적는다.")
+    if command and merge_gate.rebases(command, data.get("cwd") or os.getcwd()):
+        message += merge_gate.rebase_note(state)
     if any(isinstance((data.get("tool_input") or {}).get(k), str) for k in ("file_path", "notebook_path")):
         message += (" 레포의 훅이나 설정이 사람 확인을 요구하는 파일(보호 경로)을 고치는 일이면, 고친 내용을 보호 경로 밖의 "
                     "초안 파일에 쓰고 `job.py ask --stop \"<바뀌는 내용 요약>\" --patch <레포 경로> <초안 파일>` 로 넘겨 "
