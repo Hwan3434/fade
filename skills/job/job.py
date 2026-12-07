@@ -1749,13 +1749,18 @@ def include(path):
     return "--include=" + re.sub(r"([\\*?\[])", r"\\\1", path)
 
 
+def patch_files(cwd, patch):
+    """패치가 바꾸는 레포 경로들. 패치를 읽지 못하면 빈 목록."""
+    r = subprocess.run(["git", "apply", "--numstat", "-z", patch], cwd=top_dir(cwd), capture_output=True, text=True)
+    return [line.split("\t", 2)[2] for line in r.stdout.split("\0") if line.count("\t") >= 2] if r.returncode == 0 else []
+
+
 def patch_split(cwd, patch):
     """패치가 바꾸는 파일을 (적용된 것, 남은 것, 패치 전도 뒤도 아닌 것)으로 가른다. 패치를 읽지 못하면 None.
     적용 판정 자체는 patch_applied 가 패치 전체로 한다. 이것은 판정이 서지 않을 때 지금 상태에 맞는 길을 고르는 데만 쓴다."""
     top = top_dir(cwd)
-    r = subprocess.run(["git", "apply", "--numstat", "-z", patch], cwd=top, capture_output=True, text=True)
-    files = [line.split("\t", 2)[2] for line in r.stdout.split("\0") if line.count("\t") >= 2]
-    if r.returncode != 0 or not files:
+    files = patch_files(cwd, patch)
+    if not files:
         return None
     done, left, off = [], [], []
     for f in files:
@@ -1778,8 +1783,9 @@ def patch_refusal(cwd, q, declined):
         return ("패치가 지금 워크트리 내용과 맞지 않는다: %s\n패치 전도 패치 뒤도 아닌 파일: %s\n답을 적지 않았다. base 병합이나 "
                 "다른 고침이 패치의 바뀐 줄이나 그 문맥을 바꿔, 이 패치로는 적용했는지도 적용하지 않았는지도 판정할 수 없다. "
                 "워커가 지금 워크트리 내용에서 초안을 다시 따서 `job.py ask --stop \"<요약>\" --patch <레포 경로> <초안 파일>...` "
-                "로 다시 묻는다. 그 새 질문이 이 패치와 같은 파일을 바꾸면 이 질문(%d번)은 「새 질문으로 바뀜」으로 닫힌다"
-                % (patch, ", ".join(off), q["id"]))
+                "로 다시 묻는다. 그 새 질문이 이 패치와 같은 파일을 바꾸면 이 질문(%d번)은 「새 질문 <번호>번으로 바뀜」으로 닫힌다. "
+                "사람이 적용한 뒤 손으로 더 고쳐 맞지 않게 됐다면(다시 딸 초안이 지금 내용과 같다) 사람이 그 파일을 패치 전이나 "
+                "패치 뒤 그대로로 맞춘 뒤 다시 적는다" % (patch, ", ".join(off), q["id"]))
     if declined:
         if left:  # 일부 적용: 적용된 파일만 되돌린다. 패치째 되돌리면 남은 파일에서 걸려 아무것도 되돌리지 못한다
             return ("패치가 일부만 적용돼 있다: %s\n적용된 파일: %s, 남은 파일: %s\n답을 적지 않았다. 적용하지 않기로 했으면 사람이 "
@@ -1798,7 +1804,7 @@ def replace_patch_questions(cwd, state, new):
     """새 패치 질문이 같은 파일을 바꾸면, 지금 내용과 맞지 않아 답할 길이 없는 앞 패치 질문을 「새 질문으로 바뀜」으로 닫는다.
     아무 새 패치로나 닫으면 답 없이 닫는 길이 되니, 앞 패치의 어느 파일이 패치 전도 뒤도 아니고(정방향, 역방향 판정이 둘 다
     서지 않는다) 새 패치가 그 앞 패치와 같은 파일을 하나 이상 바꿀 때만 닫는다. 닫은 질문 번호들을 돌려준다."""
-    changed = set(patch_split(cwd, new["patch"])[1])  # 막 만든 패치라 모든 파일이 「남은 것」이다
+    changed = set(patch_files(cwd, new["patch"]))
     closed = []
     for q in state["questions"]:
         if q["id"] >= new["id"] or not q.get("patch") or q["answer"] is not None or q.get("closed"):
@@ -1806,8 +1812,8 @@ def replace_patch_questions(cwd, state, new):
         split = patch_split(cwd, q["patch"])
         if split is None or not split[2] or not changed & set(split[0] + split[1] + split[2]):
             continue
-        q["closed"] = "새 질문 %d번으로 바뀜(패치가 지금 내용과 맞지 않았다%s)" % (
-            new["id"], "; 이 패치에서 이미 적용돼 있던 파일: " + ", ".join(split[0]) if split[0] else "")
+        q["closed"] = "새 질문 %d번으로 바뀜(패치가 지금 내용과 맞지 않았다. 맞지 않던 파일: %s%s)" % (
+            new["id"], ", ".join(split[2]), "; 이 패치에서 이미 적용돼 있던 파일: " + ", ".join(split[0]) if split[0] else "")
         closed.append(q["id"])
     return closed
 

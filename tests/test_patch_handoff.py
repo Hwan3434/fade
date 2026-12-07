@@ -309,6 +309,7 @@ class BaseMergeTest(Base):
                 self.assertIsNone(old["answer"])
                 self.assertIn("새 질문", old["closed"])
                 self.assertIn(str(q2["id"]), old["closed"])
+                self.assertIn(LONG, old["closed"])  # 맞지 않던 파일을 남긴다
                 show = must(job(self.cwd, "show")).stdout
                 self.assertIn("닫은 질문: %d." % q1["id"], show)
                 self.assertNotEqual(job(self.cwd, "answered", str(q1["id"]), "적용했다").returncode, 0)
@@ -396,6 +397,7 @@ class PartialTest(Base):
         self.apply(patch)
         r = job(self.cwd, "answered", str(q["id"]), "안 한다", "--declined")
         self.assertNotEqual(r.returncode, 0)
+        self.assertFalse([c for c in commands(r.stderr) if any(a.startswith("--include=") for a in c)], r.stderr)
         self.run_commands(r.stderr)
         self.assertEqual(job(self.cwd, "answered", str(q["id"]), "안 한다", "--declined").returncode, 0)
 
@@ -403,6 +405,7 @@ class PartialTest(Base):
         q, patch = self.hand_three()
         r = job(self.cwd, "answered", str(q["id"]), "적용했다")
         self.assertNotEqual(r.returncode, 0)
+        self.assertFalse([c for c in commands(r.stderr) if any(a.startswith("--include=") for a in c)], r.stderr)
         self.run_commands(r.stderr)
         self.assertEqual(job(self.cwd, "answered", str(q["id"]), "적용했다").returncode, 0)
 
