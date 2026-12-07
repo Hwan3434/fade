@@ -47,7 +47,7 @@ class JobTest(unittest.TestCase):
         inner = '"%s" "%s" evidence "%s" "%s"' % (sys.executable, JOB, "도는 동안 남긴 증거", self.shot())
         self.assertEqual(job(self.cwd, "log", "기준", inner).returncode, 0)
         self.assertEqual(job(self.cwd, "red", inner.replace("도는 동안", "red 가 도는 동안") + " && false").returncode, 0)
-        criteria = [l.split(" (")[0] for l in job(self.cwd, "show").stdout.splitlines() if l.startswith("  - ")]
+        criteria = [l.split(" — ")[0] for l in job(self.cwd, "show").stdout.splitlines() if l.startswith("  - ")]
         self.assertEqual(sorted(criteria), sorted(["  - 기준", "  - 도는 동안 남긴 증거", "  - red 가 도는 동안 남긴 증거"]))
 
     def test_여럿을_함께_돌려도_기록이_사라지지_않는다(self):
