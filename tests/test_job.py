@@ -481,14 +481,14 @@ class JobTest(unittest.TestCase):
         self.assertIn("\n60\n", text)
 
     def test_show_는_홈_경로를_물결표로_줄인다(self):
-        home = os.path.join(self.cwd, "home")
-        os.makedirs(home)
-        shot = os.path.join(home, "s.png")
-        open(shot, "w").close()
         self.start()
+        shot = os.path.join(job(self.cwd, "folder").stdout.strip(), "s.png")
+        open(shot, "w").close()
         job(self.cwd, "evidence", "기준", shot)
+        home = os.path.realpath(self.cwd)
         out = saved(self.cwd, env=dict(os.environ, HOME=home))
-        self.assertIn("~/s.png", out)
+        self.assertIn("~/.git/fade-jobs/", out)
+        self.assertIn("/s.png", out)
         self.assertNotIn(home, out)
 
     def test_증거마다_찍은_커밋을_적는다(self):
