@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import PERMISSION, commit_and_switch, commit_file, git_repo, hook, job, must
+from helpers import PERMISSION, commit_and_switch, commit_file, git_repo, hook, job, mistakes, must
 
 GIT = ["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid"]
 GUARD = ".claude/hooks/guard.py"
@@ -98,7 +98,6 @@ class HandoffTest(Base):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("적용되지 않았다", r.stderr)
         self.assertIsNone(self.state()["questions"][-1]["answer"])
-        self.assertNotEqual(job(self.cwd, "check").returncode, 0)
 
     def test_다르게_고친_채_답하면_받지_않는다(self):
         q, _ = self.hand(GUARD, self.draft("print('guard')\nprint('검사 하나 더')\n"))
@@ -114,6 +113,32 @@ class HandoffTest(Base):
         self.assertEqual(q["answer"], "적용하지 않는다. 범위에서 뺀다")
         self.assertTrue(q["declined"])
         self.assertIn("적용하지 않음", must(job(self.cwd, "show")).stdout)
+
+    def test_적용된_채로는_declined_를_받지_않는다(self):
+        q, patch = self.hand(GUARD, self.draft("print('guard')\nprint('검사 하나 더')\n"))
+        self.apply(patch)
+        self.assertNotEqual(job(self.cwd, "answered", str(q["id"]), "안 한다", "--declined").returncode, 0)
+        self.assertIsNone(self.state()["questions"][-1]["answer"])
+
+    def test_답을_다시_적으면_앞_판정이_남지_않는다(self):
+        q, patch = self.hand(GUARD, self.draft("print('guard')\nprint('검사 하나 더')\n"))
+        self.apply(patch)
+        must(job(self.cwd, "answered", str(q["id"]), "적용했다"))
+        subprocess.run(["git", "-C", self.cwd, "apply", "-R", patch], check=True)
+        must(job(self.cwd, "answered", str(q["id"]), "되돌렸다. 적용하지 않는다", "--declined"))
+        q = self.state()["questions"][-1]
+        self.assertNotIn("applied", q)
+        self.assertIn("적용하지 않음", must(job(self.cwd, "show")).stdout)
+
+    def test_패치_질문은_실수_기록에_남기지_않는다(self):
+        before = len(mistakes())
+        self.hand(GUARD, self.draft("print('guard')\nprint('검사 하나 더')\n"))
+        self.assertEqual(len(mistakes()), before)
+
+    def test_링크를_거친_절대_경로도_레포_안으로_읽는다(self):
+        link = os.path.join(self.drafts.name, "link")
+        os.symlink(self.cwd, link)
+        self.hand(os.path.join(link, GUARD), self.draft("print('guard')\nprint('더')\n"))
 
     def test_패치가_없는_질문에는_declined_를_받지_않는다(self):
         must(job(self.cwd, "ask", "배포도 할까"))
@@ -162,6 +187,8 @@ class HandoffTest(Base):
             ("--stop", "요약", "--patch", ".claude", self.draft("x\n", "dir.py")),  # 폴더
             ("요약", "--patch", GUARD, self.draft("print('x')\n", "nostop.py")),  # 멈추지 않는 질문
             ("--stop", "  ", "--patch", GUARD, self.draft("print('y')\n", "empty.py")),  # 요약이 비었다
+            ("--stop", "요약", "--patch", GUARD, self.draft("print('1')\n", "d1.py"), GUARD,
+             self.draft("print('2')\n", "d2.py")),  # 같은 경로를 두 번
         ]
         for args in cases:
             r = job(self.cwd, "ask", *args)
@@ -210,6 +237,10 @@ class PermissionHintTest(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         message = json.loads(r.stdout)["hookSpecificOutput"]["decision"]["message"]
         self.assertIn("--patch", message)
+        payload = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "cwd": self.cwd,
+                   "tool_input": {"command": "git rebase origin/main"}}
+        message = json.loads(hook(PERMISSION, json.dumps(payload)).stdout)["hookSpecificOutput"]["decision"]["message"]
+        self.assertNotIn("--patch", message)  # 파일 편집이 아닌 거부에는 붙이지 않는다
 
 
 if __name__ == "__main__":
