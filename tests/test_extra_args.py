@@ -51,10 +51,54 @@ class ExtraArgsTest(unittest.TestCase):
         r = job(self.cwd, "log", "기준", "echo 돌았다 > ran.txt", "--paths src/a.py src/b.py")
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("--paths src/a.py src/b.py", r.stderr)
-        self.assertIn('P=(--paths a b); job.py log "x" "y" "${P[@]}"', r.stderr)
+        self.assertIn('P=(--paths src/a.py src/b.py); job.py log ... "${P[@]}"', r.stderr)
+        self.assertNotIn("받는 값은", r.stderr)  # 넘침과 뭉친 옵션이 함께 걸리면 뭉친 옵션의 안내를 낸다
         self.assertEqual(self.state_bytes(), before)
         self.assertFalse(os.path.exists(os.path.join(self.cwd, "ran.txt")))  # 명령을 돌리지 않았다
         self.assertFalse(os.path.exists(os.path.join(job(self.cwd, "folder").stdout.strip(), "logs")))
+
+    def test_상한_안에_든_뭉친_옵션도_거부하고_리뷰를_기록하지_않는다(self):
+        # zsh 의 P="--spec --dropped=1"; job.py review 0 $P 와 같은 입력
+        before = self.state_bytes()
+        r = job(self.cwd, "review", "0", "--spec --dropped=1")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn('P=(--spec --dropped=1); job.py review ... "${P[@]}"', r.stderr)
+        self.assertIn("job.py review ... -- '--spec --dropped=1'", r.stderr)  # 값으로 넣는 길
+        self.assertEqual(self.state_bytes(), before)
+
+    def test_log_는_뭉친_paths_를_명령으로_돌리지_않고_거부한다(self):
+        before = self.state_bytes()
+        r = job(self.cwd, "log", "기준", "--paths src/a.py")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn('P=(--paths src/a.py); job.py log ... "${P[@]}"', r.stderr)
+        self.assertEqual(self.state_bytes(), before)
+        self.assertFalse(os.path.exists(os.path.join(job(self.cwd, "folder").stdout.strip(), "logs")))
+
+    def test_start_는_값을_받는_옵션이_첫_낱말인_뭉친_인자도_거부한다(self):
+        # 지금도 base 없음으로 거부되니 종료 코드가 아니라 안내를 본다
+        r = job(self.cwd, "start", "--base=main --pr-only")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn('P=(--base=main --pr-only); job.py start ... "${P[@]}"', r.stderr)
+        self.assertIn("job.py start ... -- '--base=main --pr-only'", r.stderr)
+
+    def test_넘친_뭉친_인자의_안내도_그_명령과_그_인자로_낸다(self):
+        # 옵션이 없는 명령이라 뭉친 옵션 거부에는 걸리지 않고 넘침으로 거부된다
+        r = job(self.cwd, "green", "--paths a b")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("남는 인자: --paths a b", r.stderr)
+        self.assertIn('P=(--paths a b); job.py green ... "${P[@]}"', r.stderr)
+        # 그 명령이 받지 않는 이름도 넘치면 같은 꼴의 안내를 붙인다
+        r = job(self.cwd, "review", "0", "요약", "--bogus a")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn('P=(--bogus a); job.py review ... "${P[@]}"', r.stderr)
+
+    def test_대시_두_개_뒤의_뭉친_인자와_받지_않는_옵션_이름의_글은_값으로_받는다(self):
+        r = job(self.cwd, "review", "0", "--", "--spec --dropped=1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.state()["review"]["note"], "--spec --dropped=1")
+        r = job(self.cwd, "review", "0", "--minorly 고쳤다")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.state()["review"]["note"], "--minorly 고쳤다")
 
     def test_상한이_있는_명령은_값_인자가_하나_넘치면_거부한다(self):
         before = self.state_bytes()
