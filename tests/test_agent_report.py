@@ -108,8 +108,15 @@ class AgentReportTest(unittest.TestCase):
         self.completed()
         self.assertIsNone(self.saved())
 
-    def test_다른_브랜치에서는_남기지_않는다(self):
+    def test_병합이_기록되지_않은_작업은_다른_브랜치로_옮겨도_남긴다(self):
         job(self.cwd, "start", "--base=main", "작업")
+        commit_and_switch(self.cwd, "other")
+        self.handback()
+        self.assertEqual(self.saved(), {"01-reviewer-a1b2c3.md": REPORT})
+
+    def test_병합이_기록된_작업은_다른_브랜치에서_남기지_않는다(self):
+        job(self.cwd, "start", "--base=main", "작업")
+        job(self.cwd, "merged", "abc1234")
         commit_and_switch(self.cwd, "other")
         self.handback()
         self.assertIsNone(self.saved())
