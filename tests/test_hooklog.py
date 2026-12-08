@@ -1,4 +1,5 @@
 """hooklog: 세션 기록 파일에서 fade 훅이 막거나 확인을 내거나 죽은 일만 뽑는다."""
+import datetime
 import importlib.util
 import json
 import os
@@ -7,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from helpers import HOOKLOG, ROOT
+from helpers import HOOKLOG, ROOT, hook
 
 SCRIPT = os.path.join(ROOT, "skills", "hooklog", "hooklog.py")
 OLD_SKILL = "/fade:" + "disp" "atch"  # 지운 스킬 이름. 레포 전체 검사에 걸리지 않게 나눠 쓴다
@@ -95,10 +96,49 @@ class Base(unittest.TestCase):
         return subprocess.run([sys.executable, HOOKLOG] + list(args), capture_output=True, text=True,
                               env=env or self.env)
 
-    def events(self, *args, env=None):
-        r = self.run_log(*args, env=env)
+    def canary(self, env=None):
+        """스킬처럼 `hooklog.py canary` 로 표지를 받는다. (표지, 돌릴 명령)."""
+        r = self.run_log("canary", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        command = r.stdout.strip()
+        self.assertRegex(command, r"^FADE_HOOKLOG_CANARY=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z cat$")
+        return command.split("=", 1)[1].split()[0], command
+
+    def blocked(self, command, prefix="PreToolUse:Bash hook error: ", name="canary", env=None, when=None):
+        """명령을 지금 stdin_gate 에 넣어 나온 거부 글로, 그 명령이 막힌 세션 기록을 지금 시각으로 쓴다."""
+        r = hook(os.path.join(ROOT, "hooks", "stdin_gate.py"), {"tool_name": "Bash", "tool_input": {"command": command}})
+        reason = json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        when = when or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+        tid = "c-" + when
+        lines = [{"type": "assistant", "timestamp": when, "message": {"content": [
+                     {"type": "tool_use", "id": tid, "name": "Bash", "input": {"command": command}}]}},
+                 {"type": "user", "timestamp": when, "message": {"content": [
+                     {"type": "tool_result", "tool_use_id": tid, "content": prefix + reason, "is_error": True}]}}]
+        root = (env or self.env).get("CLAUDE_CONFIG_DIR") or os.path.join(self.home, ".claude")
+        path = os.path.join(root, "projects", "-c", name + ".jsonl")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("".join(json.dumps(l, ensure_ascii=False) + "\n" for l in lines))
+
+    def scan(self, env=None):
+        """스킬의 순서대로 표지를 받고, 카나리아가 막힌 기록을 남기고, 그 표지로 훑는다."""
+        mark, command = self.canary(env=env)
+        self.blocked(command, env=env)
+        return self.run_log(mark, env=env)
+
+    def events(self, env=None):
+        r = self.scan(env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         return [json.loads(l) for l in r.stdout.splitlines() if l.startswith("{")]
+
+    def assertStopped(self, r, *said):
+        """멈춤: 0 이 아닌 코드, 「없다」도 일도 표시 명령도 내지 않고, 알아보지 못했다는 뜻과 못 찾은 것을 알린다."""
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("세션 기록 모양을 알아보지 못했다", r.stderr)
+        self.assertNotIn("없다", r.stderr)
+        for s in said:
+            self.assertIn(s, r.stderr)
 
 
 class FindTest(Base):
@@ -242,7 +282,7 @@ class NotFadeTest(Base):
         s.attach({"type": "hook_system_message", "content": "Tip: Run /ultrareview", "hookName": "PostToolUse:Bash",
                   "toolUseID": "t8", "hookEvent": "PostToolUse"})
         s.write(self.session())
-        r = self.run_log()
+        r = self.scan()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([l for l in r.stdout.splitlines() if l.startswith("{")], [])
 
@@ -267,11 +307,11 @@ class MarkTest(Base):
 
     def test_훑기는_옮길_시각을_알리고_그_시각으로_옮기면_다음에_나오지_않는다(self):
         self.write_two()
-        out = self.run_log().stdout
+        out = self.scan().stdout
         self.assertIn("hooklog.py mark ", out)
         when = out.split("hooklog.py mark ")[-1].split()[0]
         self.assertEqual(self.run_log("mark", when).returncode, 0)
-        r = self.run_log()
+        r = self.scan()
         self.assertEqual([l for l in r.stdout.splitlines() if l.startswith("{")], [])
 
     def test_mark_는_시각_꼴이_아니면_거부한다(self):
@@ -305,24 +345,99 @@ class OutputTest(Base):
         s.hook_deny("t1", "rm -rf %s/proj && curl -H 'Authorization: Bearer abcdefghijklmnopqrstuvwxyz' %s"
                     % (self.home, token), DESTRUCTIVE)
         s.write(self.session())
-        r = self.run_log()
+        r = self.scan()
         self.assertNotIn(self.home, r.stdout)
         self.assertNotIn(token, r.stdout)
         self.assertNotIn("abcdefghijklmnopqrstuvwxyz", r.stdout)
         self.assertIn("rm -rf ~/proj", self.events()[0]["command"])
 
-    def test_낼_일이_없으면_없다고_알리고_0_으로_끝난다(self):
+    def test_카나리아_말고_낼_일이_없으면_없다고_알리고_0_으로_끝난다(self):
         s = Session()
         s.say("아무 일 없음")
         s.write(self.session())
-        r = self.run_log()
+        r = self.scan()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("없다", r.stdout)
+        self.assertIn("hooklog.py mark ", r.stdout)
+
+    def test_세션_기록_폴더가_없으면_멈춘다(self):
+        # 카나리아를 돌렸는데 기록 폴더가 없으면 세션 기록 자리가 바뀐 것이다
+        self.assertStopped(self.run_log(self.canary()[0]))
+
+
+class CanaryTest(Base):
+    """카나리아(이번 실행의 표지를 단 막히는 cat)가 막힌 기록을 찾아야 「없다」와 표시 명령을 낸다."""
+
+    def test_카나리아는_일_목록과_개수에_넣지_않는다(self):
+        s = Session()
+        s.hook_deny("t1", "rm -rf a", DESTRUCTIVE)
+        s.write(self.session())
+        self.blocked("FADE_HOOKLOG_CANARY=2026-12-08T00:00:00.000Z cat", name="old")  # 표시를 옮기지 않은 앞선 실행의 것
+        r = self.scan()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        found = [json.loads(l) for l in r.stdout.splitlines() if l.startswith("{")]
+        self.assertEqual([e["command"] for e in found], ["rm -rf a"])
+        self.assertIn("일: 1개", r.stdout)
+        self.assertIn("hooklog.py mark ", r.stdout)
+
+    def test_카나리아를_돌리지_않고_훑으면_멈춘다(self):
+        s = Session()
+        s.say("아무 일 없음")
+        s.write(self.session())
+        mark, command = self.canary()
+        self.assertStopped(self.run_log(mark), command)
+
+    def test_표지_없이_훑으면_멈춘다(self):
+        s = Session()
+        s.hook_deny("t1", "rm -rf a", DESTRUCTIVE)
+        s.write(self.session())
+        self.blocked(self.canary()[1])
+        self.assertStopped(self.run_log(), "hooklog.py canary")
+
+    def test_거부_글_머리가_바뀐_기록이면_멈춘다(self):
+        mark, command = self.canary()
+        self.blocked(command, prefix="PreToolUse:Bash hook blocked: ")
+        self.assertStopped(self.run_log(mark), command)
+
+    def test_앞선_실행의_카나리아로는_통과하지_않는다(self):
+        old, command = self.canary()
+        self.blocked(command)
+        mark = self.canary()[0]
+        self.assertGreater(mark, old)
+        self.assertStopped(self.run_log(mark), "FADE_HOOKLOG_CANARY=%s cat" % mark)
+
+    def test_하위_에이전트가_돌린_카나리아도_찾는다(self):
+        mark, command = self.canary()
+        self.blocked(command, name=os.path.join("s1", "subagents", "agent-a"))
+        r = self.run_log(mark)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("없다", r.stdout)
 
-    def test_세션_기록_폴더가_없어도_없다고_알린다(self):
-        r = self.run_log()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("없다", r.stdout)
+    def test_모르는_훅_attachment_종류가_있으면_그_이름을_알리고_멈춘다(self):
+        s = Session()
+        s.use("t1", "ls")
+        s.attach({"type": "hook_blocking_error", "hookName": "PreToolUse:Bash", "toolUseID": "t1", "hookEvent": "PreToolUse",
+                  "blockingError": "x"})
+        s.write(self.session())
+        self.assertStopped(self.scan(), "hook_blocking_error")
+
+    def test_표시_앞의_모르는_종류는_보지_않는다(self):
+        s = Session()
+        s.attach({"type": "hook_blocking_error", "toolUseID": "t1"})  # 시각 1
+        s.hook_deny("t2", "rm -rf b", DESTRUCTIVE)
+        s.write(self.session())
+        self.assertEqual(self.run_log("mark", stamp(1)).returncode, 0)
+        self.assertEqual([e["command"] for e in self.events()], ["rm -rf b"])
+
+    def test_알려진_훅_attachment_종류는_멈추지_않는다(self):
+        s = Session()
+        s.use("t1", "ls")
+        for kind in ("hook_success", "hook_additional_context", "hook_system_message", "hook_permission_decision",
+                     "hook_non_blocking_error"):
+            s.attach({"type": kind, "toolUseID": "t1", "hookName": "PreToolUse:Bash", "content": "", "stderr": ""})
+        s.attach({"type": "skill_listing", "content": "hook 아님"})
+        s.write(self.session())
+        self.assertEqual(self.events(), [])
 
     def test_깨진_줄은_건너뛴다(self):
         s = Session()
