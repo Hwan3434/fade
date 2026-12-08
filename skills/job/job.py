@@ -98,7 +98,9 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
                                          축 리뷰어 없이 받는다. git 이 --write-tree 를 모르면(2.38 전) base 와의 전체를 담고 알린다.
                                          리뷰 입력은 커밋 하나다. 추적하는 파일에 커밋 전 변경(워크트리, 인덱스, 서브모듈이
                                          가리키는 커밋, 서브모듈 안의 추적 파일)이 있으면 아무것도 쓰지 않고 거부하며 그 경로를
-                                         앞 10개까지 알린다. 먼저 커밋한다. 추적하지 않는 새 파일은 막지 않는다
+                                         앞 10개까지 알린다. 먼저 커밋한다. 추적하지 않는 새 파일은 막지 않는다.
+                                         직접 써 보기 기록(tried, try-na)이 없으면 「직접 써 보기 기록이 없다」로 시작하는 한
+                                         줄을 알린다(거부하지 않는다). tried(써 볼 것이 없으면 try-na)를 남기고 다시 돈 뒤에 명세 리뷰어를 띄운다
   job.py review  <남은 막는 지적 수> [<요약>] [--spec | --minor] [--dropped=<수>]
                                          코드 리뷰 결과. 지금 커밋에서 남은 막는 지적이 0 이어야 병합한다.
                                          review-files 뒤에 워크트리 파일(추적하지 않는 새 파일 포함)의 내용이 바뀌었거나, 지금
@@ -1969,6 +1971,11 @@ def review_files(cwd, state, given):
               % (label or base, unread_marks))
     if fetch_note:
         print(fetch_note)
+    # check 의 「직접 써 보기: 기록이 없다」와 같은 판정이다(빈 이유의 try-na 도 기록이 없는 것으로 본다).
+    # 낡은 tried 는 show.txt 에 드러나지 않으니 여기서 알리지 않고 check 가 잡는다
+    if not state["tried"] and not state["try_na"]:
+        print("직접 써 보기 기록이 없다. 명세 리뷰어는 show.txt 로 완료 기준을 대조하니, 지금 띄우면 이것을 막는 지적으로 낸다. "
+              "tester 의 보고를 job.py tried 로 남기고(써 볼 것이 없으면 try-na) review-files 를 다시 돈다")
     if any(os.path.basename(n) == ".gitattributes" for n in whole):
         print("이 브랜치가 .gitattributes 를 바꿨다. 리뷰에서 뺄 파일은 base 의 표시로만 정하니, 이 브랜치에서 더한 표시는 "
               "병합된 뒤의 작업부터 듣는다. 그 변경 자체는 bug.patch 에 든다")
