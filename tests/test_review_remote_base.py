@@ -164,5 +164,15 @@ class RemoteBaseTest(unittest.TestCase):
         self.assertNotIn("받아 오지 못했다", out)
 
 
+    def test_브랜치_이름에_붙인_리비전_식은_받은_그대로_견준다(self):
+        self.push_other("b.txt")
+        self.branch()
+        commit(self.cwd, "y.txt", "y\n", "작업 둘")
+        out, files, _ = self.review_files("feat/x~1")  # 이 브랜치의 첫 커밋 뒤 y.txt 만
+        self.assertEqual(files, ["y.txt"], out)
+        self.assertNotIn("견줌", out.splitlines()[0])
+        self.assertNotIn("받아 오지 못했다", out)
+
+
 if __name__ == "__main__":
     unittest.main()

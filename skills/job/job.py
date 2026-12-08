@@ -86,7 +86,8 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
                                          그것과 견주고 첫 줄에 「(origin/<base> 과 견줌)」을 붙인다(로컬 base 브랜치는 낡기 쉽다).
                                          받아 오지 못하면 이미 있는 origin/<base> 와, 그것도 없으면 로컬 브랜치와 견주고 한 줄
                                          알린다. 원격 추적 이름(origin/main, upstream/main), refs/ 로 시작하는 이름(로컬 브랜치를
-                                         꼭 쓰려면 refs/heads/<base>), 커밋은 받은 그대로 견준다
+                                         꼭 쓰려면 refs/heads/<base>), 커밋, main~1 같은 식은 받은 그대로 견준다. 로컬에도
+                                         origin/<base> 로도 없는 이름은 받아 오지 않는다.
                                          앞서 본 커밋 뒤에 base 를 merge 했으면 두 diff 는 그 커밋에 merge 가 들인 base 쪽
                                          부모를 git merge-tree --write-tree 로 합친 트리와 HEAD 의 차이다. base 쪽 다른 PR 의
                                          변경은 들지 않고, 충돌을 푼 줄은 더한 줄로, 충돌 표시(<<<<<<< 등)는 지운 줄로 나온다.
@@ -1754,7 +1755,10 @@ def compared_base(cwd, base):
     if base.startswith("refs/") or has_ref(cwd, "refs/remotes/" + base):
         return as_given
     remote = "refs/remotes/origin/" + base
-    if not (has_ref(cwd, "refs/heads/" + base) or has_ref(cwd, remote)):
+    # 브랜치인지는 ref 이름 그대로 가린다. rev-parse 는 refs/heads/main~1 도 main 의 부모로 풀어 식을 브랜치로 잘못 본다
+    exact = subprocess.run(["git", "show-ref", "--verify", "-q", "refs/heads/" + base], cwd=cwd).returncode == 0 or \
+        subprocess.run(["git", "show-ref", "--verify", "-q", remote], cwd=cwd).returncode == 0
+    if not exact:
         return as_given
     if subprocess.run(["git", "remote", "get-url", "origin"], cwd=cwd, capture_output=True).returncode != 0:
         return as_given
