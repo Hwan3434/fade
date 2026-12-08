@@ -78,14 +78,13 @@ class ReviewFilesRefusesTest(Base):
         self.assertNotIn("Traceback", r.stderr)
         for name in names:
             self.assertIn(name, r.stderr)
-        self.assertIn("커밋", r.stderr)
+        self.assertIn("커밋할 것은 커밋하고 남기지 않을 것은 되돌린 뒤", r.stderr)
 
     def test_워크트리의_커밋_전_변경이_있으면_거부하고_리뷰_폴더도_기록도_건드리지_않는다(self):
         write(self.path("src/a.py"), "a = 2\n")
         before = self.state_bytes()
         r = self.review_files()
         self.assertRefused(r, "src/a.py")
-        self.assertIn("되돌린", r.stderr)  # 남기지 않을 것은 되돌린 뒤 다시 돈다
         self.assertFalse(os.path.exists(self.path(".fade-review")))
         self.assertEqual(self.state_bytes(), before)
 
@@ -200,6 +199,12 @@ class SubmoduleTest(unittest.TestCase):
         self.base = git(self.outer, "rev-parse", "HEAD")
         commit_file(self.outer, "a.py", "a = 1\n")
 
+    def assertRefused(self, r, *words):
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertNotIn("Traceback", r.stderr)
+        for word in words:
+            self.assertIn(word, r.stderr)
+
     def move_lib(self):
         """원본에 커밋을 하나 더 만들고 서브모듈이 그것을 가리키게 한다(바깥 레포에는 커밋하지 않는다). 새 커밋을 돌려준다."""
         git(self.src, "commit", "-q", "--allow-empty", "-m", "다음")
@@ -209,23 +214,29 @@ class SubmoduleTest(unittest.TestCase):
     def test_review_files_뒤에_서브모듈이_가리키는_커밋이_바뀌면_review_를_받지_않는다(self):
         self.assertEqual(job(self.outer, "review-files", self.base).returncode, 0)
         self.move_lib()
-        r = job(self.outer, "review", "0", "버그 축만")
-        self.assertNotEqual(r.returncode, 0, r.stdout)
-        self.assertIn("lib", r.stderr)
+        self.assertRefused(job(self.outer, "review", "0", "버그 축만"), "lib")
+
+    def test_다른_커밋에서_만든_리뷰_입력이_있어도_서브모듈이_가리키는_커밋이_바뀌어_있으면_review_를_받지_않는다(self):
+        # review-files 뒤 내용 비교는 같은 커밋에서만 하니, 이 거부는 커밋 전 변경을 보는 검사만 판정한다
+        self.assertEqual(job(self.outer, "review-files", self.base).returncode, 0)
+        commit_file(self.outer, "a.py", "a = 2\n")
+        self.move_lib()
+        self.assertRefused(job(self.outer, "review", "0", "버그 축만"), "커밋 전 변경(워크트리, 인덱스, 서브모듈)이 있다: lib.")
+
+    def test_서브모듈을_가리라는_설정이_있어도_가리키는_커밋이_바뀌면_거부한다(self):
+        git(self.outer, "config", "submodule.lib.ignore", "all")
+        self.move_lib()
+        self.assertRefused(job(self.outer, "review-files", self.base), "있다: lib.")
 
     def test_서브모듈이_가리키는_커밋이_바뀌어_있으면_review_files_가_거부한다(self):
         self.move_lib()
-        r = job(self.outer, "review-files", self.base)
-        self.assertNotEqual(r.returncode, 0, r.stdout)
-        self.assertIn("lib", r.stderr)
+        self.assertRefused(job(self.outer, "review-files", self.base), "있다: lib.")
         self.assertFalse(os.path.exists(os.path.join(self.outer, ".fade-review")))
 
     def test_서브모듈_안의_추적_파일만_고쳐도_거부하고_서브모듈에서_커밋하거나_되돌리라고_한다(self):
         write(os.path.join(self.lib, "t.txt"), "바뀜\n")
-        r = job(self.outer, "review-files", self.base)
-        self.assertNotEqual(r.returncode, 0, r.stdout)
-        self.assertIn("lib", r.stderr)
-        self.assertIn("서브모듈에서 커밋하거나 되돌", r.stderr)
+        self.assertRefused(job(self.outer, "review-files", self.base), "있다: lib.",
+                           "서브모듈(lib) 안의 변경은 서브모듈에서 커밋하거나 되돌린다")
 
     def test_서브모듈_안에_추적하지_않는_파일만_있으면_review_files_가_돈다(self):
         write(os.path.join(self.lib, "new.txt"), "새 파일\n")
@@ -233,9 +244,9 @@ class SubmoduleTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_contents_는_서브모듈_경로를_가리키는_커밋으로_적는다(self):
-        self.assertEqual(job_py.contents(self.outer, ["lib"]), {"lib": git(self.lib, "rev-parse", "HEAD")})
-        moved = self.move_lib()
-        self.assertEqual(job_py.contents(self.outer, ["lib"]), {"lib": moved})
+        self.assertEqual(job_py.contents(self.outer, ["lib"]), {"lib": git(self.src, "rev-parse", "HEAD")})
+        self.move_lib()
+        self.assertEqual(job_py.contents(self.outer, ["lib"]), {"lib": git(self.src, "rev-parse", "HEAD")})
 
     def test_서브모듈_폴더가_비어_있으면_빈_글로_적는다(self):
         # git worktree add 로 만든 워크트리는 서브모듈 폴더가 비어 있다. 거기서 git 을 부르면 바깥 레포의 HEAD 가 나온다

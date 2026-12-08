@@ -349,8 +349,11 @@ def dirty(cwd):
 def uncommitted(cwd):
     """추적하는 파일에 커밋 전 변경(워크트리, 인덱스, 서브모듈이 가리키는 커밋, 서브모듈 안의 추적 파일)이 있는 경로(레포 기준)와,
     그 가운데 안의 추적 파일이 바뀐 서브모듈 경로. 스크린샷 같은 추적하지 않는 파일은 빼고, 서브모듈 안의 것도 보지 않는다."""
-    r = subprocess.run(["git", "status", "--porcelain=v2", "-z", "--untracked-files=no"], cwd=cwd, capture_output=True,
-                       text=True)
+    # 레포가 .gitmodules 나 설정으로 서브모듈을 가려도(ignore=all 등) 본다. git 이 실패하면 변경이 없는 것으로 보지 않는다
+    r = subprocess.run(["git", "status", "--porcelain=v2", "-z", "--untracked-files=no", "--ignore-submodules=none"],
+                       cwd=cwd, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit("커밋 전 변경을 보지 못했다(git status 실패): " + r.stderr.strip())
     paths, inner, rows = [], [], iter(r.stdout.split("\0"))
     for row in rows:
         # 1: 바뀐 것, 2: 이름을 바꾼 것(다음 칸이 옛 경로), u: 병합 충돌. 경로 앞의 칸 수가 다르다
@@ -360,6 +363,8 @@ def uncommitted(cwd):
         sub, path = row.split(" ")[2], row.split(" ", fields)[fields]
         if row[0] == "2":
             next(rows, None)
+        if sub.startswith("S..") and row[2] == ".":  # 서브모듈 안에 추적하지 않는 파일만 있다(S..U)
+            continue
         paths.append(path)
         if sub.startswith("S") and sub[2] == "M":
             inner.append(path)
