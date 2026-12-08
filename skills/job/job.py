@@ -57,7 +57,8 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
                                          파일이 없으면 받지 않는다(구현이 red 전에 이미 있었거나 레포 밖이 바뀌었다).
                                          구현이 red 전에 커밋돼 있었거나 테스트만 고쳐 통과시킨 것은 어느 파일이 테스트인지
                                          레포마다 달라 가르지 못한다
-  job.py no-test <이유>                  레포에 테스트 실행 장치가 없을 때 red·green 대신 이유를 적는다
+  job.py no-test <이유>                  레포에 테스트 실행 장치가 없을 때 red·green 대신 이유를 적는다.
+                                         빈 이유(공백만 든 것도)는 받지 않는다
   job.py evidence <완료 기준> <파일>... [--paths <경로>...]
                                          스크린샷, 로그 같은 증거 파일을 기준에 붙인다. 이 레포 밖의 OS 임시 폴더에 있는
                                          파일은 지워질 수 있어 받지 않는다(tried 도 같다). `job.py folder try` 가 찍는 폴더에 둔다.
@@ -75,7 +76,7 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
                                          바뀌지 않는 동안 뒤 커밋에서도 유효하고, 적지 않으면 찍은 커밋에서만 유효하다.
                                          같은 기준의 같은 명령(evidence 는 같은 파일, tried 는 같은 글)으로 다시 남기면 앞의 것을 바꾼다
   job.py drop    <완료 기준> | --tried    그 기준에 붙인 증거를, --tried 면 써 보기를 모두 지운다
-  job.py try-na  <이유>                  써 볼 화면도 명령도 없는 작업일 때
+  job.py try-na  <이유>                  써 볼 화면도 명령도 없는 작업일 때. 빈 이유(공백만 든 것도)는 받지 않는다
   job.py review-files <base>             버그 축이 볼 bug.patch(앞 리뷰가 없으면 base 와의 전체, 있으면 그 리뷰의
                                          커밋 뒤)를 쓰고, 명세 리뷰어를 띄울지 판단할 재료를 알린다. 첫 줄은 base 와의 diff 의 파일 수와 줄 수
                                          (더한 줄 + 뺀 줄), 셋째 줄부터는 파일마다 더한 줄, 뺀 줄, 경로다. 명세 리뷰어에게 줄 show
@@ -2328,6 +2329,9 @@ def main(argv):
             "merged": 1}
     if len(args) < need.get(cmd, 0):
         sys.exit(usage(cmd))
+    # 빈 이유를 받으면 「기록했다」고 알리면서 check 와 review-files 는 기록이 없는 것으로 봐 말이 어긋난다
+    if cmd in ("try-na", "no-test") and not args[0].strip():
+        sys.exit("이유를 적어 다시 부른다. 빈 이유(공백만 든 것도)는 받지 않는다\n" + usage(cmd))
     if cmd == "show":
         if "--save" in options:
             path = os.path.join(work_folder(cwd, state), "report.md")

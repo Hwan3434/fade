@@ -79,6 +79,18 @@ class MergeGateTest(unittest.TestCase):
         self.assertEqual(job(self.cwd, "review", "0", "사소한 지적 둘을 고침", "--minor").returncode, 0)
         self.assertIsNone(self.gate("gh pr merge 3 --squash"))
 
+    def test_빈_이유로_저장된_옛_try_na_는_써_보기_기록이_없는_것으로_막는다(self):
+        self.complete()
+        path = os.path.join(job_dir(self.cwd), "fade-job.json")
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+        state["tried"], state["try_na"] = [], ""  # try-na 가 빈 이유를 받던 때의 옛 기록
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False)
+        out = self.gate("gh pr merge 3 --squash")
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("직접 써 보기: 기록이 없다", out["permissionDecisionReason"])
+
     def test_CI_가_돌고_있거나_실패하면_막는다(self):
         self.complete()
         self.assertEqual(self.gate("gh pr merge 3", ci_exit=8)["permissionDecision"], "deny")

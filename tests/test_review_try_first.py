@@ -1,7 +1,9 @@
 """review-files 는 직접 써 보기 기록(tried, try-na)이 없으면 한 줄 알린다. 명세 리뷰어는 show.txt 로 완료 기준을
 대조하니, 써 보기를 남기기 전에 띄우면 「직접 써 보기 미충족」을 막는 지적으로 내고 리뷰를 한 번 더 돌게 된다.
 알리기만 하고 거부하지 않는다(버그 축 리뷰어는 써 보기 기록 없이도 돌 수 있다)."""
+import json
 import os
+import subprocess
 import unittest
 
 from helpers import commit_and_switch, commit_file, git_repo, job, must
@@ -32,7 +34,15 @@ class ReviewTryFirstTest(unittest.TestCase):
         self.assertEqual(len(self.notices(self.review_files())), 1)
 
     def test_빈_이유의_try_na_는_기록이_없는_것으로_보고_알린다(self):
-        must(job(self.cwd, "try-na", ""))
+        # try-na 는 이제 빈 이유를 받지 않으니, 받던 때 저장된 옛 기록을 기록 파일에 직접 만든다
+        git_dir = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=self.cwd, capture_output=True,
+                                 text=True, check=True).stdout.strip()
+        path = os.path.join(git_dir, "fade-job.json")
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+        state["try_na"] = ""
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False)
         self.assertEqual(len(self.notices(self.review_files())), 1)
 
     def test_tried_가_있으면_알리지_않는다(self):
