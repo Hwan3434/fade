@@ -66,7 +66,7 @@ An explainer page that spells out the same structure is at [docs/overview.html](
 - Guarding a repo (static checks, hooks, lint, tests) is that repo's job. fade holds only how a job works on top of it.
 - That way of working is also guarded by structure rather than prose. `job.py` records only what it confirmed by running the command itself, and right before a merge a hook checks that record and CI.
 - A rule that a check can enforce is taken out of the skills and sent to a check. The repo's checks come first, and what differs per person belongs to that person's settings.
-- Values that differ per repo or per person (base branch, merge method, branch names, model) are not written down. The repo's rules and the person's settings decide them. The one model written down is `hardener`'s.
+- Values that differ per repo or per person (base branch, merge method, branch names, model) are not written down. The repo's rules and the person's settings decide them. No model is written down.
 - Adding a line requires a failure it prevents, confirmed in a real session. The same goes for hooks.
 - The hooks are a guardrail against mistakes, not a security boundary. They do not catch commands hidden in `bash -c` or a script, and do not try to.
 - It only works properly in a repo that has its checks in place.
@@ -82,7 +82,7 @@ An explainer page that spells out the same structure is at [docs/overview.html](
 
 | Skill | What it does |
 |---|---|
-| `job` | The smallest unit of work. Takes one plan and carries it through test-first, implementation, evidence, trying it by hand, code review, PR, check proposals, merge, the cross-repo check, and report, on its own. It settles open choices with the recommended option and records them in the PR body, and leaves a question only when it stops. If you narrow the scope ("up to the PR only"), it does only that much |
+| `job` | The smallest unit of work. Takes one plan and carries it through test-first, implementation, evidence, trying it by hand, code review, PR, merge, the cross-repo check, and report, on its own. It settles open choices with the recommended option and records them in the PR body, and leaves a question only when it stops. If you narrow the scope ("up to the PR only"), it does only that much |
 | `take` | Takes anything (a ticket, an error, a conversation, a planning doc), files an issue in each affected repo, reads the code to split it into one plan per repo, and starts a job session (a worker) in a worktree of each repo that runs through to merge. The job that merges last checks the whole cross-repo result |
 | `try` | Uses the result the way a user would and leaves screens and logs |
 | `harden` | Blocks a mistake the AI made with a check (lint, test, hook, permission setting) instead of prose in the instructions |
@@ -93,14 +93,13 @@ The detailed order is in each skill's `SKILL.md`.
 
 ## Agents
 
-Subagents the skills launch. Only `hardener` fixes its model: choosing which check blocks a mistake is a judgment call, so it runs on Opus even when the session model is lower. The rest follow the session model.
+Subagents the skills launch. None fixes its model; they follow the session model.
 
 | Agent | What it does |
 |---|---|
 | `reviewer` | Does not trust the implementer's report; checks the plan against the diff. Read-only |
 | `bug-reviewer` | Reads the diff under review to its last line and looks only for correctness bugs. Read-only |
 | `tester` | Uses the result like a user and only reports. Does not fix |
-| `hardener` | Before the merge, asks which check in that repo could have caught each late-caught problem earlier, and proposes only the checks it ran and confirmed. Skips anything already in the latest base branch or in an open proposal issue. Proposes only |
 
 ## Structure
 
@@ -108,7 +107,7 @@ Subagents the skills launch. Only `hardener` fixes its model: choosing which che
 |---|---|
 | `skills/job/job.py` | The work record. Test failure and pass are recorded only when confirmed by running the command itself. The record lives in the worktree's git folder, so it is never committed. Evidence files and logs go to the job folder (`job.py folder`), which outlives the worktree. In the output of commands it runs and in the record it prints (`show`), anything shaped like a token (a JWT, the value after `Bearer`) is masked |
 | `hooks/merge_gate.py` | Right before a merge, checks that work's record and CI. Blocks if anything is missing. Right before a PR is opened (`gh pr create`), fetches the base and checks whether HEAD conflicts with it; if so, it blocks and names the conflicting files and the way out: merge the base. CI does not run on a conflicting PR. If the base cannot be fetched or git cannot tell, it does not block |
-| `hooks/review_gate.py` | Right before a review is recorded, finds the `bug-reviewer` subagent transcript and checks that it really read the diff to the end. Right before check proposals are recorded, checks that `hardener` was launched |
+| `hooks/review_gate.py` | Right before a review is recorded, finds the `bug-reviewer` subagent transcript and checks that it really read the diff to the end |
 | `hooks/agent_report.py` | Saves the final report of `reviewer`, `bug-reviewer` and `tester` in that work's job folder (`job.py folder reports`, which outlives the worktree), as written except that anything shaped like a token is masked. Never blocks |
 | `hooks/permission_gate.py` | When the work touches a worktree with a `job` record, or the session was started in one (even after `cd` to another folder), refuses an approval prompt instead of waiting on it. If the blocked step is needed, the job stops with `job.py ask --stop`. When it refuses a rebase, it adds the way out: merge the base to resolve the conflict |
 | `hooks/stash_gate.py` | In a worktree with a running `job`, blocks commands that create a new stash (`git stash`, `git stash push`, `git stash save`). The stash list is shared by every worktree of the repository, so a leftover entry cannot be traced to a session. Viewing and restoring, a finished job (recorded as merged, or PR-only with its PR opened), and commands a person types in their own terminal are not blocked |
@@ -123,7 +122,6 @@ Subagents the skills launch. Only `hardener` fixes its model: choosing which che
 - **Three hooks apply to every session with fade installed: `ask_gate`, `destructive_gate` and `stdin_gate`.**
 - If a hook crashes, it does not block and hands over to the normal permission flow. When the merge hook cannot parse a command line that has `gh pr merge` in command position, it blocks and asks for the merge to be run on its own.
 - What each hook blocks and cannot block is in the header comment of its file. Calling `job.py` with no arguments lists its commands.
-- Mistakes pile up in `~/.claude/fade/mistakes.jsonl`. A line is added when `merge_gate`, `review_gate`, `permission_gate` or `ask_gate` blocks and for each finding fixed in review, and `hardener` reads the lines of that work.
 
 ## Install
 
@@ -139,7 +137,7 @@ To turn it off, disable the plugin. A single hook cannot be turned off on its ow
 
 ## Credits
 
-- [mattpocock/skills](https://github.com/mattpocock/skills): `grill`, `debug`, the `reviewer` criteria, `hardener`, and whether a change can be undone (`job.py door`).
+- [mattpocock/skills](https://github.com/mattpocock/skills): `grill`, `debug`, the `reviewer` criteria, and whether a change can be undone (`job.py door`).
 - [obra/superpowers](https://github.com/obra/superpowers): the reviewer that does not trust reports, the blank-spot check on plans.
 - [garrytan/gstack](https://github.com/garrytan/gstack): the destructive-command hook, `tester`, checking the PR commit before merge.
 - [cursor/plugins](https://github.com/cursor/plugins)' `pstack`, [poteto/verification-skill-example](https://github.com/poteto/verification-skill-example).
