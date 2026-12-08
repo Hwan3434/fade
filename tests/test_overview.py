@@ -1,4 +1,6 @@
 """README 의 한눈에 보기 그림과 docs/overview.html 이 지켜야 하는 것."""
+import glob
+import json
 import os
 import re
 import subprocess
@@ -99,6 +101,99 @@ class OverviewPageTest(unittest.TestCase):
         tracked = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True,
                                  check=True).stdout.split("\0")
         self.assertEqual([p for p in tracked if p.lower().endswith(".woff2")], [])
+
+
+# 페이지 글의 우리말 수 낱말
+NUMBER_WORDS = {"하나": 1, "둘": 2, "셋": 3, "넷": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9, "열": 10}
+
+
+def section(page, sid):
+    m = re.search(r'<section aria-labelledby="%s">(.*?)</section>' % re.escape(sid), page, re.S)
+    if not m:
+        raise AssertionError("절이 없다: " + sid)
+    return m.group(1)
+
+
+def groups(sec):
+    """절 안의 묶음마다 (이름표, 줄 이름 목록)."""
+    parts = re.split(r'<div class="hook-group">', sec)[1:]
+    return [(re.search(r'<span class="label">(.*?)</span>', g).group(1),
+             re.findall(r'<span class="name">(.*?)</span>', g)) for g in parts]
+
+
+def counts(page):
+    """머리 구성 칸마다 이름표: (숫자, 칸 안의 code 이름 목록)."""
+    box = re.search(r'<div class="counts"[^>]*>(.*?)</div>', page, re.S).group(1)
+    out = {}
+    for n, rest in re.findall(r'<span class="count"><b>(\d+)</b>(.*?)</span>', box, re.S):
+        label = re.split(r"<", rest, 1)[0].strip()
+        out[label] = (int(n), re.findall(r"<code>(.*?)</code>", rest))
+    return out
+
+
+def actual_skills():
+    return sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(ROOT, "skills", "*", "SKILL.md")))
+
+
+def actual_agents():
+    return sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(ROOT, "agents", "*.md")))
+
+
+def actual_hooks():
+    data = json.loads(read("hooks/hooks.json"))
+    cmds = [h["command"] for entries in data["hooks"].values() for e in entries for h in e["hooks"]]
+    return sorted(re.search(r"hooks/(\w+)\.py", c).group(1) for c in cmds)
+
+
+def actual_scripts():
+    # 추적하는 파일만 센다. .DS_Store 나 __pycache__ 가 생겨도 입구가 늘지 않는다
+    out = subprocess.run(["git", "ls-files", "-z", "bin"], cwd=ROOT, capture_output=True, text=True,
+                         check=True).stdout
+    return sorted(os.path.basename(p) for p in out.split("\0") if p)
+
+
+class OverviewCountsTest(unittest.TestCase):
+    """머리의 구성 숫자와 목록을 실제 구성에서 세어 견준다. 구성이 바뀌면 페이지를 함께 고쳐야 통과한다."""
+
+    def setUp(self):
+        self.page = read("docs/overview.html")
+        self.counts = counts(self.page)
+
+    def test_머리_칸은_스킬_에이전트_훅_스크립트_넷이다(self):
+        self.assertEqual(sorted(self.counts), sorted(["스킬", "에이전트", "훅", "스크립트"]))
+
+    def test_스킬_숫자가_skills_의_스킬_폴더_수와_같다(self):
+        self.assertEqual(self.counts["스킬"][0], len(actual_skills()))
+
+    def test_에이전트_숫자가_agents_의_md_수와_같다(self):
+        self.assertEqual(self.counts["에이전트"][0], len(actual_agents()))
+
+    def test_훅_숫자가_hooks_json_에_등록된_훅_수와_같다(self):
+        self.assertEqual(self.counts["훅"][0], len(actual_hooks()))
+
+    def test_스크립트_칸의_숫자와_이름이_bin_의_입구와_같다(self):
+        n, names = self.counts["스크립트"]
+        self.assertEqual(n, len(actual_scripts()))
+        self.assertEqual(sorted(names), actual_scripts())
+
+    def test_훅_절의_두_묶음_수가_글과_같고_합치면_등록된_훅과_같다(self):
+        sec = section(self.page, "s-hooks")
+        lead = re.search(r'<div class="sec-head">.*?<p>(.*?)</p>', sec, re.S).group(1)
+        # 낱말 첫머리의 수 낱말만 잡는다(「배열은」의 「열」은 아니다). 받침이 없는 「하나」 뒤에는 「는」이 붙는다
+        said = [NUMBER_WORDS[w] for w in re.findall(r"(?<!\w)(%s)[은는]" % "|".join(NUMBER_WORDS), lead)]
+        rows = [names for _, names in groups(sec)]
+        self.assertEqual(said, [len(r) for r in rows])
+        self.assertEqual(sorted(n for r in rows for n in r), actual_hooks())
+
+    def test_스킬_목록이_실제_스킬과_같다(self):
+        ref = dict(groups(section(self.page, "s-ref")))
+        self.assertEqual(sorted(ref["스킬"]), actual_skills())
+
+    def test_에이전트_목록이_실제_에이전트와_같다(self):
+        ref = dict(groups(section(self.page, "s-ref")))
+        agents = [names for label, names in ref.items() if label.startswith("에이전트")]
+        self.assertEqual(len(agents), 1)
+        self.assertEqual(sorted(agents[0]), actual_agents())
 
 
 if __name__ == "__main__":
