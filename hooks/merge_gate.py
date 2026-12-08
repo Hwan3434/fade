@@ -51,11 +51,23 @@ class Lines(io.StringIO):
         return line
 
 
+class Lexer(shlex.shlex):
+    """bash 처럼 낱말 첫머리의 # 만 주석으로 읽는다. shlex 는 낱말 가운데의 # 부터 줄 끝도 버린다."""
+
+    @property
+    def commenters(self):
+        return "#" if self.state == " " else ""
+
+    @commenters.setter
+    def commenters(self, value):
+        pass
+
+
 def tokens(command):
-    """명령 줄의 낱말과 연산자. 주석(낱말 가운데의 # 도)은 뺀다. 못 읽으면 Unread."""
+    """명령 줄의 낱말과 연산자. 주석은 뺀다. 못 읽으면 Unread."""
     # 리다이렉트에 붙은 fd 번호(2>&1 의 2)를 뗀다. 나눈 뒤에는 띄어 쓴 인자(gh pr merge 3 >log 의 3)와 가를 수 없다
     command = re.sub(r"(?<![\w$\"'/.~-])\d+(?=[<>])", "", command)
-    lex = shlex.shlex(Lines(command), posix=True, punctuation_chars=PUNCTUATION)
+    lex = Lexer(Lines(command), posix=True, punctuation_chars=PUNCTUATION)
     lex.whitespace_split = True
     lex.whitespace = " \t\r"  # 줄바꿈은 명령을 나누는 글자로 읽는다
     try:
@@ -68,13 +80,13 @@ def segments(command):
     """명령 줄을 (단순 명령의 낱말들, 그 뒤를 잇는 연산자)로 나눈다. 리다이렉트는 그 대상째 뗀다."""
     out, seg, skip = [], [], False
     for tok in tokens(command) + [";"]:
-        if set(tok) <= CONTROL:
+        if tok and set(tok) <= CONTROL:  # 따옴표로 쓴 빈 인자("")는 빈 낱말로 나온다
             if seg:
                 out.append((seg, tok))
             seg, skip = [], False
         elif skip:
             skip = False
-        elif set(tok) <= set("<>&"):
+        elif tok and set(tok) <= set("<>&"):
             skip = True
         else:
             seg.append(tok)
