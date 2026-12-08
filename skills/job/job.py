@@ -28,7 +28,10 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
                                          ask --stop 으로 묻는다. 원격 origin 이 있으면 origin/<base>, 없으면 로컬 브랜치 <base> 가
                                          있어야 한다(fetch 하지 않는다). 쌓기 검사, pr, 병합 훅이 모두 기록한 base 를 본다.
                                          PR 까지만이면 --pr-only. 기록은 워크트리마다 하나다. 병합이 기록되지 않은 기록이 있는 워크트리에서는
-                                         브랜치 이름을 바꿨거나 다른 브랜치로 옮겼어도 시작하지 않는다. base 가 없는 옛 기록이면 기록은 두고 base 만 적는다.
+                                         브랜치 이름을 바꿨거나 다른 브랜치로 옮겼어도 시작하지 않는다. 다만 PR 이 기록된 「PR 까지만」 기록은
+                                         gh 로 그 PR 을 보아 GitHub 에서 병합(MERGED)됐으면 그 기록에 병합을 적고 새로 시작한다. 열려 있거나
+                                         병합 없이 닫혔거나 gh 로 보지 못하면 시작하지 않고, 그 상태와 merged 로 병합을 적어 빠져나가는 길을 알린다.
+                                         base 가 없는 옛 기록이면 기록은 두고 base 만 적는다.
                                          origin/<base>..HEAD 에 이 작업이 아닌 PR 의 커밋이 있으면(다른 작업 브랜치 위에 땄다)
                                          시작하지 않는다(check 와 같은 검사). 판정하지 못하면(원격 없음, gh 실패) 알림 한 줄만 낸다.
                                          옵션은 다른 인자의 앞뒤 어디에 써도 읽는다(--paths 는 뒤의 인자를 모두 경로로 받으니 맨 끝에 쓴다). 모르는 옵션(-- 로 시작하고 띄어쓰기가 없는 인자)은
@@ -153,6 +156,7 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
                                          start 와 같이 다른 PR 의 커밋이 섞였는지 본다(병합 훅은 이것을 보지 않는다).
                                          이 작업의 PR 은 head 브랜치가 지금 브랜치나 앞 이름이거나 주소가 기록한 PR 인 것이다
   job.py merged  <병합 커밋> [<base CI 결과>]
+                                         병합을 적는다. 기록의 branch 칸은 지금 브랜치로 바꾸지 않는다
   job.py show [--save]                   기록의 요약. 첫 줄은 상태다. 완료 기준마다 한 줄(이름, 무엇으로 확인했는지, 종료 코드,
                                          커밋)이고 명령 출력과 파일 경로는 내지 않는다. PR 의 기록 댓글에는 이것만 단다.
                                          --save 는 명령 전문, 파일 경로, 로그 내용까지 붙인 기록 전문을 찍지 않고 작업 폴더의
@@ -328,7 +332,7 @@ def pr_landed(cwd, pr):
         r, data = e, None
     if not isinstance(data, dict):
         why = r.stderr.strip() if isinstance(r, subprocess.CompletedProcess) else str(r)
-        why = why.splitlines()[-1] if why else ""
+        why = why.split("\n")[-1]
         return None, "PR %s 의 상태를 gh 로 보지 못했다%s" % (pr, "(%s)" % why if why else "")
     if data.get("state") == "MERGED":
         oid = (data.get("mergeCommit") or {}).get("oid")
