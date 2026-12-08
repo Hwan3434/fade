@@ -28,7 +28,10 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
                                          ask --stop 으로 묻는다. 원격 origin 이 있으면 origin/<base>, 없으면 로컬 브랜치 <base> 가
                                          있어야 한다(fetch 하지 않는다). 쌓기 검사, pr, 병합 훅이 모두 기록한 base 를 본다.
                                          PR 까지만이면 --pr-only. 기록은 워크트리마다 하나다. 병합이 기록되지 않은 기록이 있는 워크트리에서는
-                                         브랜치 이름을 바꿨거나 다른 브랜치로 옮겼어도 시작하지 않는다. base 가 없는 옛 기록이면 기록은 두고 base 만 적는다.
+                                         브랜치 이름을 바꿨거나 다른 브랜치로 옮겼어도 시작하지 않는다. 다만 PR 이 기록된 「PR 까지만」 기록은
+                                         gh 로 그 PR 을 보아 GitHub 에서 병합(MERGED)됐으면 그 기록에 병합을 적고 새로 시작한다. 열려 있거나
+                                         병합 없이 닫혔거나 gh 로 보지 못하면 시작하지 않고, 그 상태와 merged 로 병합을 적어 빠져나가는 길을 알린다.
+                                         base 가 없는 옛 기록이면 기록은 두고 base 만 적는다.
                                          origin/<base>..HEAD 에 이 작업이 아닌 PR 의 커밋이 있으면(다른 작업 브랜치 위에 땄다)
                                          시작하지 않는다(check 와 같은 검사). 판정하지 못하면(원격 없음, gh 실패) 알림 한 줄만 낸다.
                                          옵션은 다른 인자의 앞뒤 어디에 써도 읽는다(--paths 는 뒤의 인자를 모두 경로로 받으니 맨 끝에 쓴다). 모르는 옵션(-- 로 시작하고 띄어쓰기가 없는 인자)은
@@ -159,6 +162,7 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
                                          start 와 같이 다른 PR 의 커밋이 섞였는지 본다(병합 훅은 이것을 보지 않는다).
                                          이 작업의 PR 은 head 브랜치가 지금 브랜치나 앞 이름이거나 주소가 기록한 PR 인 것이다
   job.py merged  <병합 커밋> [<base CI 결과>]
+                                         병합을 적는다. 기록의 branch 칸은 지금 브랜치로 바꾸지 않는다
   job.py show [--save]                   기록의 요약. 첫 줄은 상태다. 완료 기준마다 한 줄(이름, 무엇으로 확인했는지, 종료 코드,
                                          커밋)이고 명령 출력과 파일 경로는 내지 않는다. PR 의 기록 댓글에는 이것만 단다.
                                          --save 는 명령 전문, 파일 경로, 로그 내용까지 붙인 기록 전문을 찍지 않고 작업 폴더의
@@ -293,6 +297,12 @@ def save(cwd, state):
     if old and old != now and old != state.get("base") and old not in state.setdefault("branches", []):
         state["branches"].append(old)
     state["branch"] = now
+    write(cwd, state)
+
+
+def write(cwd, state):
+    """기록을 임시 파일에 쓰고 바꿔친다. branch 칸은 건드리지 않는다(병합을 적을 때는 이것만 쓴다. 메인 체크아웃에서 적어
+    branch 가 main 이 되면 병합 뒤의 기록을 그 폴더의 job 으로 다시 잡는다)."""
     p = state_path(cwd)
     tmp = "%s.%d.tmp" % (p, os.getpid())  # 다른 job.py 와 이름이 겹치지 않게
     with open(tmp, "w", encoding="utf-8") as f:
@@ -313,6 +323,82 @@ def hold(cwd):
 def release():
     while LOCK:
         LOCK.pop().close()
+
+
+LANDED = "GitHub 에서 병합됨, gh 로 확인"
+
+
+def pr_landed(cwd, pr):
+    """gh 로 본 PR 이 MERGED 면 (기록에 적을 병합, None), 아니면 (None, 지금 상태를 알리는 글). CLOSED 는 병합이 아니다."""
+    try:
+        r = subprocess.run(["gh", "pr", "view", pr, "--json", "state,mergeCommit"], cwd=cwd, capture_output=True,
+                           text=True, timeout=30)
+        data = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+        r, data = e, None
+    if not isinstance(data, dict):
+        why = r.stderr.strip() if isinstance(r, subprocess.CompletedProcess) else str(r)
+        why = why.split("\n")[-1]
+        return None, "PR %s 의 상태를 gh 로 보지 못했다%s" % (pr, "(%s)" % why if why else "")
+    if data.get("state") == "MERGED":
+        oid = (data.get("mergeCommit") or {}).get("oid")
+        return {"commit": oid or "(GitHub 이 병합 커밋을 알려 주지 않았다)", "ci": LANDED}, None
+    if data.get("state") == "OPEN":
+        return None, "PR %s 은 아직 열려 있다(OPEN)" % pr
+    if data.get("state") == "CLOSED":
+        return None, "PR %s 은 병합 없이 닫혔다(CLOSED)" % pr
+    return None, "PR %s 의 상태는 %s 이다" % (pr, data.get("state"))
+
+
+def landed(cwd, state, locked=False):
+    """「PR 까지만」 기록의 PR 이 GitHub 에서 병합됐는가. 이 기록이 끝났나를 가르는 한 곳으로, 그 기록 때문에 막으려는
+    자리(start 의 거부, 병합 훅과 승인 창 훅, ask_gate 가 거부하기 직전)에서만 부른다. PR 이 있고 병합 기록이 없는 「PR 까지만」
+    기록에서만 gh 를 부르고, 그 밖은 (False, None) 이다. MERGED 면 state 와 기록 파일에 병합을 적고 (True, None),
+    아니면 (False, 지금 상태 글). 적힌 뒤로는 모든 훅이 gh 없이 병합이 기록된 작업으로 본다. branch 칸은 건드리지 않는다.
+    locked 는 기록 잠금을 쥔 job.py 다. 훅은 잠금을 기다리지 않고(note_merged), 못 쓰면 그 판정에서만 끝난 것으로 본다."""
+    if state.get("merged") or state.get("scope") != "pr" or not state.get("pr"):
+        return False, None
+    merged, note = pr_landed(cwd, state["pr"])
+    if not merged:
+        return False, note
+    state["merged"] = merged
+    if locked:
+        write(cwd, state)
+    else:
+        note_merged(cwd, state["id"], merged)
+    return True, None
+
+
+def note_merged(cwd, sid, merged):
+    """훅이 기록에 병합을 적는다. 잠금을 기다리지 않고 잡아(못 잡으면 쓰지 않는다), 기록을 다시 읽어 같은 작업이고 병합이
+    아직 비어 있을 때만 쓴다. recover 는 부르지 않는다. 써 보기 세션은 써 볼 레포 밖의 기록에 쓰지 않는다.
+    gh 를 기다리는 사이 워크트리가 지워졌거나 기록을 읽지 못하면 쓰지 않는다. 훅이 죽어 같은 줄의 다른 판정까지 잃지 않게 한다."""
+    if outside_trial(cwd):
+        return
+    p = state_path(cwd)
+    try:
+        with open(p + ".lock", "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            with open(p, encoding="utf-8") as f:
+                now = json.load(f)
+            if (now.get("id") or job_id(now["started"])) != sid or now.get("merged"):
+                return
+            now["merged"] = merged
+            write(cwd, now)
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+
+
+def outside_trial(cwd):
+    """써 보기로 띄운 세션(FADE_TRY_REPO)이고 cwd 가 써 볼 레포 밖이면 그 레포 경로. 아니면 None."""
+    trial = os.environ.get("FADE_TRY_REPO")
+    if not trial:
+        return None
+    here, root = (top_dir(cwd) if git_dir(cwd) else os.path.realpath(cwd)), os.path.realpath(trial)
+    return None if here == root or here.startswith(root + os.sep) else trial
 
 
 def has_ref(cwd, ref):
@@ -2162,11 +2248,10 @@ def main(argv):
             sys.exit(2)
         hooks_check(rest[:end] + rest[end + 1:])
     args, options, paths = parse(cmd, argv[2:])
-    trial = os.environ.get("FADE_TRY_REPO")
-    if trial and cmd != "mark":  # 써 보기로 띄운 세션이 지시에 나온 진짜 워크트리로 cd 해 그 기록을 바꾼 일이 있다
-        here, root = (top_dir(cwd) if git_dir(cwd) else os.path.realpath(cwd)), os.path.realpath(trial)
-        if here != root and not here.startswith(root + os.sep):
-            sys.exit("써 보기 세션(FADE_TRY_REPO=%s)은 써 볼 레포 밖의 작업 기록을 건드리지 않는다: %s" % (trial, here))
+    trial = cmd != "mark" and outside_trial(cwd)
+    if trial:  # 써 보기로 띄운 세션이 지시에 나온 진짜 워크트리로 cd 해 그 기록을 바꾼 일이 있다
+        sys.exit("써 보기 세션(FADE_TRY_REPO=%s)은 써 볼 레포 밖의 작업 기록을 건드리지 않는다: %s"
+                 % (trial, top_dir(cwd) if git_dir(cwd) else os.path.realpath(cwd)))
     if cmd == "mark":
         mark(args)
         return
@@ -2189,8 +2274,16 @@ def main(argv):
         # 시작을 거부당하고 stop 으로만 만든 기록(unstarted)은, base 위로 다시 딴 뒤의 start 가 덮는다.
         # 기록은 워크트리마다 하나라, 병합 전 기록은 브랜치 이름을 바꿨거나 다른 브랜치로 옮겼어도 이 워크트리의 작업이다
         started = state and not state["merged"] and not state.get("unstarted")
+        # 사람이 GitHub 에서 병합한 「PR 까지만」 작업은 job.py merged 가 남지 않는다. 그 PR 이 MERGED 면 옛 기록에 병합을
+        # 적어 저장한 뒤(뒤에서 start 가 실패해도 남는다) 새 기록을 시작한다
+        done, note = landed(cwd, state, locked=True) if started else (False, None)
+        if done:
+            print("옛 작업 「%s」 은 GitHub 에서 병합돼 병합을 적었다: %s" % (plain(state["title"]), plain(state["merged"]["commit"])))
+            started = False
         if started and state.get("base"):
-            sys.exit("이 워크트리에는 이미 시작한 작업이 있다: " + plain(state["title"]))
+            sys.exit("이 워크트리에는 이미 시작한 작업이 있다: " + plain(state["title"]) +
+                     ("\n%s. 사람이 GitHub 에서 병합을 마쳤다면 이 폴더에서 `job.py merged <병합 커밋>` 으로 병합을 적은 뒤 "
+                      "다시 시작한다" % note if note else ""))
         if not args or not args[0].strip():  # 둘 이상이면 parse 가 넘침으로 거부했다
             sys.exit("작업 제목이 없다\n" + usage("start"))
         base = next((o.split("=", 1)[1] for o in options if o.startswith("--base=")), "").strip()
@@ -2527,7 +2620,8 @@ def main(argv):
         sys.exit(1 if left else 0)
     else:
         sys.exit(__doc__)
-    save(cwd, state)
+    # 병합을 적을 때는 branch 칸을 지금 브랜치로 바꾸지 않는다(write). 메인 체크아웃에서 적으면 main 이 돼 그 폴더의 job 으로 다시 잡힌다
+    (write if cmd == "merged" else save)(cwd, state)
     print(said)
     left = open_questions(state)
     if left:  # 기록 명령만 부르다 보고에서 빠뜨리지 않게, 답 없는 질문이 있다는 것은 늘 알린다
