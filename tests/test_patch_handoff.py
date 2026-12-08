@@ -478,6 +478,14 @@ class ShowNowTest(Base):
         self.assertEqual(run_lines(show), [], show)
         self.assertIn(patch, show)  # 패치 경로는 이력에 남는다
 
+    def test_패치를_읽지_못하면_돌릴_명령과_answered_안내를_보이지_않는다(self):
+        q, patch = self.hand(GUARD, self.draft("print('guard')\nprint('2')\n"))
+        os.remove(patch)
+        for name, text in self.views().items():
+            self.assertEqual(run_lines(text), [], name)
+            self.assertIn("지금 상태: 패치를 읽지 못했다", text, name)
+            self.assertNotIn("job.py answered", text, name)  # 이 상태에서 answered 는 거부된다
+
     def test_질문_원문은_바꾸지_않는다(self):
         q, patch = self.hand(GUARD, self.draft("print('guard')\nprint('2')\n"))
         self.apply(patch)
