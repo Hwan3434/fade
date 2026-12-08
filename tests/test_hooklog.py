@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from helpers import HOOKLOG, ROOT
+from helpers import HOOKLOG, ROOT, hook
 
 SCRIPT = os.path.join(ROOT, "skills", "hooklog", "hooklog.py")
 OLD_SKILL = "/fade:" + "disp" "atch"  # 지운 스킬 이름. 레포 전체 검사에 걸리지 않게 나눠 쓴다
@@ -106,8 +106,7 @@ class Base(unittest.TestCase):
 
     def blocked(self, command, prefix="PreToolUse:Bash hook error: ", name="canary", env=None, when=None):
         """명령을 지금 stdin_gate 에 넣어 나온 거부 글로, 그 명령이 막힌 세션 기록을 지금 시각으로 쓴다."""
-        r = subprocess.run([sys.executable, os.path.join(ROOT, "hooks", "stdin_gate.py")], capture_output=True, text=True,
-                           input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}}))
+        r = hook(os.path.join(ROOT, "hooks", "stdin_gate.py"), {"tool_name": "Bash", "tool_input": {"command": command}})
         reason = json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
         when = when or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
         tid = "c-" + when
