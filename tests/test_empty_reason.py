@@ -47,8 +47,7 @@ class EmptyReasonTest(unittest.TestCase):
 
     def test_try_na_는_이유가_있으면_앞뒤_공백째_기록하고_알린다(self):
         r = must(job(self.cwd, "try-na", "  써 볼 화면이 없다 "))
-        self.assertIn("써 보기 해당 없음을 기록했다: ", r.stdout)
-        self.assertIn("써 볼 화면이 없다", r.stdout)
+        self.assertIn("써 보기 해당 없음을 기록했다: 써 볼 화면이 없다", r.stdout)  # 확인 줄은 앞뒤 공백을 떼고 찍는다
         self.assertEqual(self.state()["try_na"], "  써 볼 화면이 없다 ")
 
     def test_no_test_는_이유가_있으면_앞뒤_공백째_기록한다(self):
