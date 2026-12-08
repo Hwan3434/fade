@@ -714,14 +714,15 @@ class SaidTest(Base):
         self.folder = job(self.cwd, "folder").stdout.strip()
         self.home_path = os.path.dirname(self.folder.split(os.sep + ".git" + os.sep)[0])
         self.env = dict(os.environ, HOME=self.home_path)
-        # 토큰이 80자 근처에 오게 앞을 채운다. 줄인 뒤에 가리면 잘린 토큰의 앞부분이 남는다
-        self.secret = "%s Bearer %s %s/a.txt" % ("x" * 55, OPAQUE, self.home_path)
+        # 홈 경로는 앞에 두어 줄이기 전에 들게 하고, 토큰은 80자 근처에 오게 채운다. 줄인 뒤에 가리면 잘린 토큰의 앞부분이 남는다
+        self.secret = "%s/a.txt %s Bearer %s" % (self.home_path, "x" * max(1, 55 - len(self.home_path)), OPAQUE)
 
     def said(self, *args):
         r = job(self.cwd, *args, env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
         for leak in (OPAQUE[:7], self.home_path + "/a"):
             self.assertNotIn(leak, r.stdout, args)
+        self.assertIn("~/a.txt", r.stdout, args)  # 홈 경로가 잘려 나간 것이 아니라 줄여져 남았다
         return r.stdout
 
     def test_evidence_와_log_의_확인_줄은_기준_이름을_가리고_로그_경로는_그대로_둔다(self):
@@ -741,10 +742,14 @@ class SaidTest(Base):
         repo = git_repo()
         self.addCleanup(repo.cleanup)
         commit_and_switch(repo.name, "feat/y")
-        r = job(repo.name, "start", "--base=main", "Bearer %s 를 고친다 %s/a.txt" % (OPAQUE, self.home_path), env=self.env)
+        r = job(repo.name, "start", "--base=main", "%s/a.txt Bearer %s 를 고친다" % (self.home_path, OPAQUE), env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn(OPAQUE, r.stdout)
         self.assertNotIn(self.home_path + "/a", r.stdout)
+        self.assertIn("~/a.txt Bearer " + HIDDEN, r.stdout)
+
+    def test_pr_의_확인_줄도_주소를_가린다(self):
+        self.said("pr", self.secret)
 
 
 if __name__ == "__main__":

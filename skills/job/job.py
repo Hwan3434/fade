@@ -19,8 +19,8 @@ ask --stop(패치를 넘긴 질문은 빼고)과 slip, 그리고 병합 훅과 �
 있으면(테스트, 써 보기) FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 이 작업에서 붙인 줄의 빈 pr 칸을 채운다.
 돌린 명령의 출력(red, green, log), 로그 파일, show 가 내는 글, 실수 기록에 남기는 글에서는 토큰으로 보이는 꼴(eyJ 로 시작하는
 JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 파일에 적어 넣는 글(명령, 완료 기준, 써 본 것, 질문)과
-작업 폴더에 붙인 파일은 고치지 않고, show 로 내보낼 때와
-기록 명령이 확인 줄에 찍을 때만 가린다(사용자 이름이 든 홈 경로도 이때 ~ 로 줄인다). 이 두 꼴이 아닌 값(다른 이름의 헤더, --token 뒤의 값)은 가리지 못한다.
+작업 폴더에 붙인 파일은 고치지 않고,
+show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다(사용자 이름이 든 홈 경로도 이때 ~ 로 줄인다). 이 두 꼴이 아닌 값(다른 이름의 헤더, --token 뒤의 값)은 가리지 못한다.
 
   job.py start   <제목> --base=<브랜치> [--pr-only]
                                          작업을 시작한다. base 는 이 작업의 PR 이 들어갈 브랜치로, 계획서에 적힌 값을 그대로 준다.
@@ -29,7 +29,7 @@ JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 
                                          있어야 한다(fetch 하지 않는다). 쌓기 검사, pr, 병합 훅이 모두 기록한 base 를 본다.
                                          PR 까지만이면 --pr-only. base 가 없는 옛 기록이 있는 브랜치에서 돌리면 기록은 두고 base 만 적는다.
                                          origin/<base>..HEAD 에 이 작업이 아닌 PR 의 커밋이 있으면(다른 작업 브랜치 위에 땄다)
-                                         시작하지 않는다(check 와 같은 검사). 판정하지 못하면(원격 없음, gh 실패) 알림 한 줄만 낸다
+                                         시작하지 않는다(check 와 같은 검사). 판정하지 못하면(원격 없음, gh 실패) 알림 한 줄만 낸다.
                                          옵션은 다른 인자의 앞뒤 어디에 써도 읽는다(--paths 는 뒤의 인자를 모두 경로로 받으니 맨 끝에 쓴다). 모르는 옵션(-- 로 시작하고 띄어쓰기가 없는 인자)은
                                          어느 명령에서든 받지 않는다. 띄어쓰기가 든 인자의 첫 낱말(= 앞까지)이 그 명령의 옵션 이름이면
                                          옵션과 값이 뭉쳐 들어온 것으로 보고 받지 않는다(zsh 의 따옴표 없는 변수). -- 로 시작하는 한 단어나
@@ -717,7 +717,7 @@ def clumped(cmd, a):
 
 def refuse(cmd, names):
     """그 명령이 받지 않는 옵션 이름들을 알리는 글. 배열로 나눠 넘겨도 「모르는 옵션」으로 다시 거부되니 배열 예시를 내지 않는다."""
-    return "".join(" %s: job.py %s 이 받지 않는 옵션이다." % (n, cmd) for n in dict.fromkeys(names))
+    return "".join(" job.py %s 에는 %s 옵션이 없다." % (cmd, n) for n in dict.fromkeys(names))
 
 
 def clump_hint(cmd, clump):
@@ -729,10 +729,10 @@ def clump_hint(cmd, clump):
     while words:
         word = words.pop(0)
         name = word.split("=", 1)[0]
-        if name not in known:
+        if name not in known or ("=" in word and name not in VALUED):  # = 꼴은 값을 받는 옵션만 받는다
             if not word.startswith("--"):
                 return ""
-            refused.append(name)
+            refused.append(word if name in known else name)
             continue
         if name in TRAILING:
             shown += [word] + words
@@ -779,11 +779,13 @@ def parse(cmd, args):
         # 남는 인자가 모두 띄어쓰기가 든 인자면 이미 하나씩 들어왔으니 따옴표로 묶으라고 하지 않는다(낱말 하나가 섞였으면
         # 따옴표 없이 나뉜 값이다). -- 앞에서 넘친 인자가 -- 로 시작하면 그 명령이 받지 않는 옵션이다(받는 옵션이면 clumped 가
         # 먼저 거부했다). -- 뒤의 인자는 값으로 준 글이다
-        spaced = all(len(a.split()) > 1 for a in extra)
+        # 값을 받지 않는 명령(green 등)에는 묶을 값이 없다. 끝 공백이 붙은 받는 옵션("--pr-only ")은 받지 않는 옵션이 아니다
+        spaced = all(len(a.split()) > 1 for a in extra) or not MOST[cmd]
         own = values[MOST[cmd]:len(values) - len(tail)]
+        names = [a.split()[0].split("=", 1)[0] for a in own if a.startswith("--")]
         sys.exit("받는 값은 %d개까지다. 남는 인자: %s. %s%s\n%s" % (
             MOST[cmd], ", ".join(extra), "남는 인자를 빼거나 앞의 값과 합친다." if spaced else "띄어쓰기가 든 값은 따옴표로 묶어 하나로 준다.",
-            refuse(cmd, [a.split()[0].split("=", 1)[0] for a in own if a.startswith("--")]), usage(cmd)))
+            refuse(cmd, [n for n in names if n not in OPTIONS.get(cmd, ())]), usage(cmd)))
     return values, options, paths
 
 
@@ -2171,7 +2173,7 @@ def main(argv):
                   file=sys.stderr)
         state["pr"] = args[0]
         save(cwd, state)  # PR 기록이 먼저다. 실수 기록 채우기가 실패해도 PR 은 남는다
-        said = "PR 을 기록했다: " + args[0]
+        said = "PR 을 기록했다: " + plain(args[0])
         try:
             fill_pr(cwd, state)
         except Exception as e:

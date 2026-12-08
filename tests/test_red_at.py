@@ -216,6 +216,7 @@ class RedAtTest(Base):
         with open(hook, "w") as f:
             f.write('#!/bin/sh\n[ "$3" = 0 ] && { echo 얹기 실패 >&2; exit 1; }\nexit 0\n')
         os.chmod(hook, 0o755)
+        self.git("config", "core.hooksPath", ".git/hooks")  # 전역 core.hooksPath 가 있어도 이 훅을 쓴다
         self.implement_and_test()
         before = self.snapshot()
         r = job(self.cwd, "red", TEST, "--at=" + self.base, "--paths", "t.sh")
