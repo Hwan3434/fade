@@ -674,7 +674,7 @@ def tests_changed(cwd, commit, rels, refs):
     if not rels or subprocess.run(["git", "cat-file", "-e", commit + "^{commit}"], cwd=top,
                                   capture_output=True).returncode != 0:
         return []
-    then = merged_start(top, commit, refs)[0] or commit  # 합치지 못하면(옛 git) 앞 리뷰의 커밋과 견준다
+    then = (merged_start(top, commit, refs)[0] if is_ancestor(top, commit, "HEAD") else None) or commit  # 합치지 못하면(옛 git) 앞 리뷰의 커밋과 견준다
     out = subprocess.run(["git", "cat-file", "--batch-check=%(objectname)"], cwd=top, capture_output=True, text=True,
                          input="".join("%s:%s\n" % (then, r) for r in rels)).stdout.split("\n")
     then = {r: line if " missing" not in line else "" for r, line in zip(rels, out)}
@@ -1577,10 +1577,11 @@ def merged_start(cwd, since, refs):
     그 트리와 HEAD 의 차이에는 base 쪽 변경이 없고, 이 작업이 고친 것과 충돌을 푼 부분만 남는다. 충돌이 나면 merge-tree 가
     충돌 표시째 쓴 트리라, 푼 줄은 더한 줄로, 충돌 표시는 지운 줄로 나온다. 표시 방식은 사용자 설정(diff3 등)에 흔들리지
     않게 merge 로 고정한다. modify/delete 충돌로 트리에 남은 파일도 그대로 견준다(HEAD 에서 지웠으면 지운 파일로 나온다).
+    트리에 남은 판 그대로 풀어 diff 에서 사라진 충돌 파일은 부르는 쪽이 앞서 본 커밋과의 차이로 담는다(hidden_conflicts).
     base 가 아닌 브랜치를 merge 한 커밋은 치지 않는다. merge 한 origin/<base> 의 끝이 아니라 merge 가 들인 부모를 쓰는 것은
     merge 뒤에 base 가 더 나아가도 그 사이 변경이 지운 줄로 들지 않게 하려는 것이다.
-    (시작할 곳, 합친 base 쪽 부모, 알림). base 쪽 merge 가 없으면 (since, None, ""). merge-tree 로 합치지 못하면(git 2.38 전은
-    --write-tree 를 모른다) (None, 부모, 알림) 이라, 부르는 쪽이 base 와의 전체를 담는다."""
+    (시작할 곳, 합친 base 쪽 부모, 알림, 충돌한 파일들). base 쪽 merge 가 없으면 (since, None, "", []). merge-tree 로 합치지
+    못하면(git 2.38 전은 --write-tree 를 모른다) (None, 부모, 알림, []) 이라, 부르는 쪽이 base 와의 전체를 담는다."""
     r = subprocess.run(["git", "rev-list", "--first-parent", "--merges", "--parents", since + "..HEAD"], cwd=cwd,
                        capture_output=True, text=True)
     found = []
@@ -1590,16 +1591,37 @@ def merged_start(cwd, since, refs):
                     and any(is_ancestor(cwd, parent, ref) for ref in refs):
                 found.append(parent)
     if not found:
-        return since, None, ""
+        return since, None, "", []
     side = max(found, key=lambda c: sum(is_ancestor(cwd, o, c) for o in found))
-    m = subprocess.run(["git", "-c", "merge.conflictStyle=merge", "merge-tree", "--write-tree", since, side], cwd=cwd,
-                       capture_output=True, text=True)
-    tree = m.stdout.split("\n", 1)[0].strip()
-    if m.returncode in (0, 1) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree):  # 1 은 충돌. 첫 줄은 그래도 트리다
-        return tree, side, ""
+    m = subprocess.run(["git", "-c", "merge.conflictStyle=merge", "merge-tree", "--write-tree", "-z", since, side],
+                       cwd=cwd, capture_output=True, text=True)
+    # -z 꼴: 트리 \0, 충돌한 파일마다 「<모드> <객체> <단계>\t<경로>」 \0, 빈 칸 \0, 알림들
+    out = m.stdout.split("\0")
+    tree = out[0].strip()
+    if m.returncode in (0, 1) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree):  # 1 은 충돌. 첫 칸은 그래도 트리다
+        conflicts = []
+        for entry in out[1:]:
+            if "\t" not in entry:
+                break
+            path = entry.split("\t", 1)[1]
+            if path not in conflicts:
+                conflicts.append(path)
+        return tree, side, "", conflicts
     why = (m.stderr.strip().split("\n") or [""])[0] or "종료 코드 %d" % m.returncode
     return None, side, ("git merge-tree --write-tree 로 앞서 본 %s 에 merge 한 base 쪽 %s 를 합치지 못해(%s. git 2.38 전은 이 "
-                        "옵션이 없다) base 와의 전체를 담았다" % (short(since), short(side), why))
+                        "옵션이 없다) base 와의 전체를 담았다" % (short(since), short(side), why)), []
+
+
+def hidden_conflicts(cwd, rng, conflicts):
+    """충돌한 파일 가운데 합친 트리와 HEAD 가 같아 diff 에서 사라진 것. 충돌 표시 없이 한쪽 판을 트리에 남기는
+    충돌(modify/delete, 바이너리 등)을 그 판으로 풀면 생긴다. 이 작업이 앞서 본 것을 되돌린 풀이라 리뷰 입력에 남겨야 한다."""
+    return sorted(set(conflicts) - changed(cwd, *rng)) if conflicts else []
+
+
+def only_files(patch, paths):
+    """diff 에서 paths 의 파일 덩어리만."""
+    return "".join(c for c in re.split(r"(?m)^(?=diff --git )", patch)
+                   if c.startswith("diff --git ") and patch_file(c.split("\n", 1)[0]) in paths)
 
 
 def review_files(cwd, state, base):
@@ -1627,19 +1649,26 @@ def review_files(cwd, state, base):
     last = last if last and is_ancestor(cwd, last, now) else None
     # 두 축 모두 앞서 본 커밋 뒤에 base 를 merge 했으면 그 커밋에 merge 가 들인 base 쪽 부모를 합친 트리에서 시작한다
     refs = base_refs(top, base, state.get("base"))
-    spec_from, spec_side, spec_note = merged_start(top, since, refs) if since else (None, None, "")
-    bug_from, bug_side, bug_note = merged_start(top, last, refs) if last else (None, None, "")
+    spec_from, spec_side, spec_note, spec_conflicts = merged_start(top, since, refs) if since else (None, None, "", [])
+    bug_from, bug_side, bug_note, bug_conflicts = merged_start(top, last, refs) if last else (None, None, "", [])
     spec_range = [spec_from, "HEAD"] if spec_from else [base + "...HEAD"]
     bug_range = [bug_from, "HEAD"] if bug_from else [base + "...HEAD"]
-    bug_names = changed(top, *bug_range)
+    # 합친 트리와 HEAD 가 같아 사라진 충돌 파일은 앞서 본 커밋과 HEAD 의 차이로 보인다
+    spec_hidden = hidden_conflicts(top, spec_range, spec_conflicts)
+    bug_hidden = hidden_conflicts(top, bug_range, bug_conflicts)
+    bug_names = changed(top, *bug_range) | set(bug_hidden)
     # 표시는 base 의 .gitattributes 에서만 읽는다. 브랜치가 스스로 표시를 더해 자기 파일을 리뷰에서 빼지 못하게 한다.
     # 이 브랜치가 더한 표시는 병합된 뒤의 작업부터 듣는다. base 의 표시를 읽지 못하면(옛 git) 아무것도 빼지 않는다
     whole = changed(top, base + "...HEAD")
-    skip = unreviewed(top, whole | changed(top, *spec_range) | bug_names, base)
+    skip = unreviewed(top, whole | changed(top, *spec_range) | set(spec_hidden) | bug_names, base)
     unread_marks = skip if isinstance(skip, str) else ""
     skip = {} if unread_marks else skip
     spec_diff, old_git = review_diff(top, base, spec_range, skip)
     bug, _ = review_diff(top, base, bug_range, skip)
+    if spec_hidden:
+        spec_diff += only_files(review_diff(top, base, [since, "HEAD"], skip)[0], spec_hidden)
+    if bug_hidden:
+        bug += only_files(review_diff(top, base, [last, "HEAD"], skip)[0], bug_hidden)
     folder = os.path.join(top, ".fade-review")
     os.makedirs(folder, exist_ok=True)
     shutil.rmtree(os.path.join(folder, "parts"), ignore_errors=True)
@@ -1676,6 +1705,10 @@ def review_files(cwd, state, base):
                                        else "base 와의 전체"))
     for text in dict.fromkeys(n for n in (spec_note, bug_note) if n):
         print(text)
+    hidden = sorted(set(spec_hidden) | set(bug_hidden))
+    if hidden:
+        print("충돌을 합친 트리에 남은 판 그대로 풀어 diff 에서 사라진 파일 %d개는 앞서 본 커밋과의 차이로 담았다: %s"
+              % (len(hidden), ", ".join(hidden)))
     if merged_only:
         print("merge 만 했고 입력이 비었다: 앞 리뷰(%s) 뒤로 base 를 merge 한 것 말고 이 작업이 고친 것이 없다. 버그 축 "
               "리뷰어(`fade:bug-reviewer`)를 띄우지 않고 그 사실을 리뷰 요약에 적어 남긴다. %s"
