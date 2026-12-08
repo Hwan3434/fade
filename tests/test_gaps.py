@@ -78,6 +78,11 @@ class GitMergeTest(Repo):
     def test_cd_로_base_체크아웃에_들어가_합쳐도_본다(self):
         self.denied("cd %s && git merge --no-ff -m m feat/x" % self.main, self.outside.name)
 
+    def test_따옴표로_쓴_빈_인자나_낱말_가운데_샵이_있어도_본다(self):
+        self.denied('git merge --no-ff -m "" feat/x', self.main)
+        self.denied("git log -1 --format=%h#x; git merge feat/x", self.main)
+        self.assertIsNone(self.gate('echo "" gh pr merge 3', self.wt))
+
     def test_원격_추적_브랜치_이름으로_합쳐도_본다(self):
         self.denied("git merge origin/feat/x", self.main)
 

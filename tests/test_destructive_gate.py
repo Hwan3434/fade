@@ -93,6 +93,17 @@ class DestructiveGateTest(unittest.TestCase):
         self.assertAllowed("cd " + self.cwd + " && rm -rf *")  # /tmp 는 CI 에서 가짜 홈의 위 폴더라 쓰지 않는다
         self.assertAllowed("cd ~/projects && rm -rf build")
 
+    def test_낱말_첫머리의_샵만_주석이다(self):
+        # bash 는 낱말 가운데의 # 를 글자로 읽는다. 뒤를 주석으로 버리면 ~/ 의 삭제로 읽거나 ; 뒤의 명령을 놓친다
+        self.assertAllowed("rm -rf ~/#notes#")
+        self.assertBlocked("echo a#b; rm -rf ~")
+        self.assertAllowed("ls # rm -rf ~")
+
+    def test_따옴표로_쓴_빈_인자는_명령을_나누지_않는다(self):
+        self.assertAllowed("echo '' rm -rf ~")
+        self.assertAllowed('printf "" rm -rf ~')
+        self.assertBlocked('rm -rf "" ~')
+
     def test_cd_에_리다이렉트가_붙어도_cd_의_첫_인자를_폴더로_본다(self):
         for command in ("cd ~ >/dev/null 2>&1 && rm -rf *", "cd ~ 2>/dev/null && rm -rf .", "cd ~ > /dev/null; rm -rf .",
                         "cd $HOME 2>&1 && rm -rf *", "cd ${HOME} >/dev/null && rm -rf .", "cd ~ 1>&2 && rm -rf *"):
