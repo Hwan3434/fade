@@ -93,7 +93,7 @@ class AgentReportTest(unittest.TestCase):
 
     def test_다른_에이전트의_보고는_남기지_않는다(self):
         job(self.cwd, "start", "--base=main", "작업")
-        for agent in ("fade:hardener", "Explore", "reviewer", "fade:reviewer2", None):
+        for agent in ("fade:other", "Explore", "reviewer", "fade:reviewer2", None):
             self.handback(agent=agent)
             self.completed(agent=agent)
         self.assertIsNone(self.saved())

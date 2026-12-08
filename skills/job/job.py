@@ -12,12 +12,8 @@
 정해 기록에 적으니, 도중에 브랜치 이름이 바뀌어도 같은 폴더다. 쌓인 작업 폴더는 지우지 않는다.
 병합 조건의 green 과 리뷰는 지금 커밋에서 찍힌 것만 친다. 증거와 써 보기는 지금 커밋에서 찍혔거나,
 기대는 경로(--paths)를 적었고 찍은 커밋 뒤로 그 경로가 바뀌지 않았으면 친다. 낡은 것이 하나라도 남으면 막는다.
-실수 기록은 작업과 레포를 넘어 모이는 한 파일(~/.claude/fade/mistakes.jsonl, 환경 변수 FADE_MISTAKES 로 바꾼다)이다.
-써 보기로 띄운 세션에는 FADE_TRY_REPO 에 써 볼 레포를 준다. 그 세션의 job.py 는 그 레포 밖의 작업 기록을 건드리지 않고,
-FADE_MISTAKES 를 정하지 않았으면 기본 실수 기록에도 쓰지 않는다.
-ask --stop(패치를 넘긴 질문은 빼고)과 slip, 그리고 병합 훅과 승인 창 훅이 막을 때 한 줄씩 붙는다. 레포가 OS 임시 폴더 아래나 다른 레포의 .git 안에
-있으면(테스트, 써 보기) FADE_MISTAKES 를 정하지 않은 동안 쓰지 않는다. PR 을 기록하면 이 작업에서 붙인 줄의 빈 pr 칸을 채운다.
-돌린 명령의 출력(red, green, log), 로그 파일, show 가 내는 글, 실수 기록에 남기는 글에서는 토큰으로 보이는 꼴(eyJ 로 시작하는
+써 보기로 띄운 세션에는 FADE_TRY_REPO 에 써 볼 레포를 준다. 그 세션의 job.py 는 그 레포 밖의 작업 기록을 건드리지 않는다.
+돌린 명령의 출력(red, green, log), 로그 파일, show 가 내는 글에서는 토큰으로 보이는 꼴(eyJ 로 시작하는
 JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 파일에 적어 넣는 글(명령, 완료 기준, 써 본 것, 질문)과
 작업 폴더에 붙인 파일은 고치지 않고,
 show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다(사용자 이름이 든 홈 경로도 이때 ~ 로 줄인다). 이 두 꼴이 아닌 값(다른 이름의 헤더, --token 뒤의 값)은 가리지 못한다.
@@ -106,11 +102,12 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
                                          코드 리뷰 결과. 지금 커밋에서 남은 막는 지적이 0 이어야 병합한다.
                                          review-files 뒤에 워크트리 파일(추적하지 않는 새 파일 포함)의 내용이 바뀌었거나, 지금
                                          추적하는 파일에 커밋 전 변경(인덱스에만 든 것, 서브모듈 포함)이 있으면 받지 않는다.
-                                         앞 리뷰보다 수가 줄었으면 그 사이 slip 이나 새 red 가 있어야 받는다. 그때 앞 리뷰의
-                                         커밋 뒤로 테스트 파일(이 job 의 red 들이 pending 에 적은 파일)의 내용이 바뀌었으면
-                                         slip 만으로는 받지 않고 앞 리뷰 뒤의 새 red 가 있어야 한다(구현을 뺀 채 바꾼 테스트로
-                                         red 를 다시 찍는다. 구현이 이미 있으면 red --at). 어느 red 에도 적히지 않은 새 테스트 파일은 가르지 못하고, 앞 리뷰
-                                         커밋의 객체가 지워졌으면 이 검사는 하지 않는다. 오탐이나
+                                         앞 리뷰보다 수가 줄었으면 그 사이 고친 흔적으로 앞 리뷰 뒤의 새 red 가 있어야 받는다
+                                         (구현을 뺀 채 고친 지적을 잡는 테스트로 red 를 찍는다. 구현이 이미 있으면 red --at).
+                                         no-test 작업은 red 를 찍지 못하니 앞 리뷰 뒤의 새 커밋을 흔적으로 친다. 새 red 가 없을 때
+                                         앞 리뷰의 커밋 뒤로 테스트 파일(이 job 의 red 들이 pending 에 적은 파일)의 내용이 바뀌었으면
+                                         그 파일을 알린다. 어느 red 에도 적히지 않은 새 테스트 파일은 가르지 못하고, 앞 리뷰
+                                         커밋의 객체가 지워졌으면 파일은 알리지 못한다. 오탐이나
                                          계획서의 결정과 어긋나 고치지 않고 수에서 뺀 막는 지적은 --dropped=<수> 로 적는다
                                          (줄어든 수가 뺀 수 이하면 흔적이 없어도 받는다). fade 훅(review_gate)은 버그 축이
                                          diff 를 실제로 읽었는지 세션 기록에서 본다
@@ -123,13 +120,13 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
                                          질문을 스스로 남겨, 답을 적기 전까지 병합을 막는다. 뒤에 two-way 로 바꾸면 그 질문은 닫힌다
   job.py ask     <질문> [--stop]         사람에게 묻는 것을 남긴다. 답을 적기 전까지 병합을 막고, show 의 상태 줄 바로 아래에
                                          번호째 나온다. 보고에는 첫 줄인 기록 주소 다음에 번호째 다시 적는다. 멈추는 질문이면
-                                         --stop 을 붙인다: 상태가 멈춤이 되고 실수 기록에 남는다. start 가 거부해 기록이 없으면
+                                         --stop 을 붙인다: 상태가 멈춤이 된다. start 가 거부해 기록이 없으면
                                          멈춘 기록을 새로 만든다. base 위로 다시 딴 뒤의 start 가 그것을 덮는다
                                          --patch <레포 경로> <초안 파일> [...] 는 레포 가드가 사람 확인을 요구하는 경로(보호 경로)의
                                          변경을 넘긴다(--stop 과 함께, 질문 자리에는 바뀌는 내용 요약). 지금 워크트리의 내용에서
                                          초안으로 가는 패치를 작업 폴더의 patches/<질문 번호>.patch 에 쓰고(워크트리에는 쓰지
                                          않는다), 바뀌는 파일, 패치 경로, 사람이 돌릴 명령(! git -C <워크트리> apply <패치>)을 담은
-                                         멈추는 질문을 남긴다. 실수 기록에는 남기지 않는다. 바뀌는 것이 없거나 지금 워크트리에
+                                         멈추는 질문을 남긴다. 바뀌는 것이 없거나 지금 워크트리에
                                          적용되지 않는 패치면 남기지 않는다. 답이 없는 앞 패치 질문이 지금 내용과 맞지 않고(base
                                          병합 등이 패치의 바뀐 줄이나 문맥을 바꿔 적용도 되돌림도 판정되지 않는다) 새 패치가 그와
                                          같은 파일을 바꾸면, 앞 질문을 「새 질문 <번호>번으로 바뀜」으로 닫는다
@@ -147,20 +144,8 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
                                          hooks.json 은 보지 않는다. 종료 코드: 걸리는 것 없음 0, ask·deny 있음 1, 훅 실패
                                          (0·2 아닌 종료 코드, 시간 초과, 읽을 수 없는 JSON, 돌리지 못하는 훅)나 경로 없음 2.
                                          job 기록이 없는 폴더(git 레포가 아니어도)에서 돈다
-  job.py slip    review|ci|try|user <무엇을 잘못했나>
-                                         리뷰에서 고친 막는 지적, CI 실패, 써 보기(tester)가 찾은 버그, 사용자 지적을 실수 기록에
-                                         남긴다
-  job.py mark    <줄 번호> <처리>         실수 기록 한 줄의 처리(handled)를 적는다. git 레포 밖에서도 돈다
   job.py pr      <PR 주소>               PR 의 대상 브랜치(baseRefName)가 기록의 base 와 다르면 기록하지 않는다(gh pr edit --base 로
                                          바꾼다). 대상 브랜치를 읽지 못하면(gh 실패, GitHub 이 아닌 원격) 알림 한 줄만 내고 기록한다
-  job.py proposed <제안 수> <요약이나 남긴 이슈 주소>
-                                         병합 앞에서 `fade:hardener` 가 낸 검사 제안의 수와 요약을 남긴다. 제안이 없으면 0 과
-                                         그 이유를 적는다. 이슈와 댓글 주소(…/issues/<번호>, …#issuecomment-<번호>)는 몇 개든
-                                         공백으로 잇는다. 제안이 1개 이상이면 주소마다 올린 글을 gh 로 읽어(댓글 주소는 그 댓글만) OS 임시 폴더
-                                         경로(/tmp, /private/tmp, /var/folders, 이 기계의 임시 폴더 아래)가 있거나 읽지 못하면
-                                         기록하지 않는다. 기록이 없으면 병합을 막는다. fade 플러그인 자신의 레포(레포 루트의
-                                         .claude-plugin/plugin.json 의 name 이 fade)에서는 병합 조건이 아니다. fade 훅
-                                         (review_gate)은 이 작업을 시작한 뒤 `fade:hardener` 를 띄웠는지 세션 기록에서 본다
   job.py check                           병합 조건을 본다. 빠진 것을 모두 찍고, 있으면 종료 코드 1. 병합 조건에 더해,
                                          start 와 같이 다른 PR 의 커밋이 섞였는지 본다(병합 훅은 이것을 보지 않는다).
                                          이 작업의 PR 은 head 브랜치가 지금 브랜치나 앞 이름이거나 주소가 기록한 PR 인 것이다
@@ -176,7 +161,6 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
 """
 import codecs
 import contextlib
-import datetime
 import errno
 import fcntl
 import hashlib
@@ -203,8 +187,7 @@ VALUED = ("--dropped", "--from", "--base", "--at")  # --이름=값 꼴로 값을
 # 명령마다 받는 값 인자 수의 상한. 넘치면 말없이 버리지 않고 거부한다. 파일을 여러 개 받는 evidence, tried 와
 # parse 를 거치지 않는 hooks 는 상한이 없다(그 명령의 옵션으로 시작하지 않는 뭉친 인자는 「없는 파일」로 드러난다)
 MOST = {"start": 1, "scope": 1, "red": 1, "green": 0, "no-test": 1, "log": 2, "drop": 1, "try-na": 1,
-        "review-files": 1, "review": 2, "door": 2, "ask": 1, "answered": 2, "slip": 2, "mark": 2, "pr": 1,
-        "proposed": 2, "check": 0, "merged": 2, "show": 0, "folder": 1}
+        "review-files": 1, "review": 2, "door": 2, "ask": 1, "answered": 2, "pr": 1, "check": 0, "merged": 2, "show": 0, "folder": 1}
 # 띄어쓰기가 든 글은 옵션이 아니다. 그 명령의 옵션 이름으로 시작하면 parse 가 뭉친 옵션으로 보고 거부한다(clumped)
 OPTION = re.compile(r"--\S+")
 COMMANDS = re.findall(r"^  job\.py (\S+)", __doc__, re.M)
@@ -268,7 +251,6 @@ def upgraded(state):
     """옛 기록을 지금 꼴로 읽는다. 모르는 칸(사람 확인 기록 등)은 무시하고, 옛 멈춤(stopped)과 질문 없는 한쪽 문은
     답 없는 질문으로 바꾼다. 병합 훅과 승인 창 훅도 load 로 읽으니 같은 판정을 받는다."""
     state.setdefault("questions", [])
-    state.setdefault("proposed", None)
     # 작업 id 가 없는 옛 기록은 시작 시각으로만 정한다. save 가 바꾸는 칸(branch)에 기대면 도중에 폴더가 바뀐다
     state.setdefault("id", job_id(state["started"]))
     for e in state.get("evidence", []):  # 원본 경로(sources)가 없는 옛 증거는 적힌 파일이 원본이다. 다시 붙이면 바뀌게 한다
@@ -296,9 +278,9 @@ def merge_question(why):
 
 def save(cwd, state):
     # 워크트리를 만든 뒤 레포 규칙대로 브랜치를 새로 따거나 이름을 바꾸는 일이 있어, 기록할 때마다 지금 브랜치로 맞춘다.
-    # 앞 이름은 branches 에 남겨, 바꾸기 전에 찍힌 실수 기록의 줄도 이 작업의 줄로 본다
+    # 앞 이름은 branches 에 남겨, 쌓기 검사와 check 가 바꾸기 전 이름의 PR 도 이 작업의 것으로 본다
     now, old = branch(cwd), state.get("branch")
-    # base 에서 시작해 브랜치를 딴 경우 base 이름은 남기지 않는다. base 의 다른 작업 줄까지 이 작업으로 보게 된다
+    # base 에서 시작해 브랜치를 딴 경우 base 이름은 남기지 않는다. base 의 다른 작업까지 이 작업으로 보게 된다
     if old and old != now and old != state.get("base") and old not in state.setdefault("branches", []):
         state["branches"].append(old)
     state["branch"] = now
@@ -1050,84 +1032,11 @@ def put(records, new, same):
     records.append(new)
 
 
-SOURCES = ("review", "ci", "try", "user")  # slip 이 받는 출처. gate, permission, stop 은 훅과 ask --stop 이 스스로 쓴다
-
-
-def mistakes_path():
-    return os.environ.get("FADE_MISTAKES") or os.path.expanduser("~/.claude/fade/mistakes.jsonl")
-
-
 def under_temp(path):
     """OS 임시 폴더 아래인가. macOS 의 /tmp 와 /var/folders 는 /private 아래를 가리키는 링크라 realpath 로 견준다."""
     real = os.path.realpath(path)
     roots = {os.path.realpath(r) for r in (tempfile.gettempdir(), "/tmp", "/var/folders") if os.path.isdir(r)}
     return any(real == r or real.startswith(r + os.sep) for r in roots)
-
-
-ISSUE_URL = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+)/([\w.-]+)/issues/(\d+)(?:#issuecomment-(\d+))?")
-
-
-def temp_paths(text):
-    """글에 든 OS 임시 폴더 경로. 레포 밖 파일은 세션이 끝나면 지워지니 이슈에 남겨도 읽을 수 없다.
-    글자 그대로 찾는다(이슈는 다른 기계에서도 읽으니 이 기계에 그 폴더가 있는지는 보지 않는다).
-    `repo/tmp`, `https://host/tmp`, `~/tmp` 처럼 앞에 경로 글자가 붙은 것과 `/tmpl` 은 아니다. 한글 조사(`/tmp에`)나
-    쌍점(`초안:/tmp`)이 붙은 것은 경로다. 경로는 ASCII 경로 글자까지이고 끝의 구두점은 넣지 않는다."""
-    temp = tempfile.gettempdir()
-    roots = {"/tmp", "/private/tmp", "/var/folders", "/private/var/folders", temp, os.path.realpath(temp)}
-    alts = "|".join(re.escape(r.rstrip("/")) for r in sorted(roots, key=len, reverse=True))
-    found = re.findall(r"(?<![A-Za-z0-9_.~/])(?:%s)(?![A-Za-z0-9_-]|\.[A-Za-z0-9_])[A-Za-z0-9_./~+@=,:-]*" % alts, text)
-    return [p.rstrip(".,;:!?") for p in found]
-
-
-def posted_temp_paths(note):
-    """proposed 의 글에 든 이슈와 댓글 주소마다 올린 글을 gh 로 읽어 (주소, 임시 경로들)을 낸다. 댓글 주소는 그 댓글만
-    읽는다: 「다시 일어남」 댓글을 단 옛 이슈 본문은 이번에 올린 것이 아니다. 읽지 못하면 그 까닭으로 끝낸다."""
-    found = []
-    for m in ISSUE_URL.finditer(note):
-        owner, name, number, comment = m.groups()
-        path = "repos/%s/%s/issues/%s" % (owner, name, "comments/" + comment if comment else number)
-        try:
-            r = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=30)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            sys.exit("%s 를 읽지 못했다: gh 를 부르지 못했다(%s)" % (m.group(0), type(e).__name__))
-        body = None
-        if r.returncode == 0:
-            try:
-                body = json.loads(r.stdout).get("body") or ""  # 빈 본문은 null 로 온다
-            except (ValueError, AttributeError):
-                pass
-        if body is None:
-            sys.exit("%s 를 읽지 못했다: %s" % (m.group(0), (r.stderr.strip() or r.stdout.strip() or "gh api 실패")))
-        paths = temp_paths(body)
-        if paths:
-            found.append((m.group(0), paths))
-    return found
-
-
-@contextlib.contextmanager
-def mistakes_lock(path):
-    """실수 기록은 여러 세션(워커, 훅)이 함께 쓴다. 붙이기와 다시 쓰기(pr, mark)가 같은 잠금을 잡아,
-    다시 쓰는 사이 붙은 줄을 잃지 않게 한다."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + ".lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
-
-
-def mistake_rows():
-    path = mistakes_path()
-    if not os.path.exists(path):
-        return []
-    with open(path, encoding="utf-8") as f:
-        return [row for row in map(loads, f) if isinstance(row, dict)]
-
-
-def loads(line):
-    """실수 기록 한 줄. 손으로 고치다 깨진 줄은 None 이다. 깨진 줄 하나로 slip 과 pr 이 죽지 않게 한다."""
-    try:
-        return json.loads(line) if line.strip() else None
-    except ValueError:
-        return None
 
 
 def mask(text):
@@ -1154,7 +1063,7 @@ def redact(text):
 
 
 def main_checkout(cwd):
-    """워크트리는 작업이 끝나면 사라지니, 실수 기록에는 메인 체크아웃 경로를 레포로 남긴다.
+    """메인 체크아웃(워크트리들이 함께 쓰는 작업 폴더)의 경로. 훅이 메인 체크아웃의 설정 파일과 임시 폴더 레포인지를 이것으로 본다.
     서브모듈의 git 폴더(<바깥>/.git/modules/<이름>)는 core.worktree 가 서브모듈의 작업 폴더를 가리킨다(git 폴더 기준
     상대 경로). 서브모듈의 워크트리에서도 같다. 작업 폴더를 알 수 없으면(bare 레포 등) git 폴더를 돌려준다."""
     r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=cwd,
@@ -1171,118 +1080,10 @@ def main_checkout(cwd):
     return os.path.normpath(os.path.join(common, w)) if w else common
 
 
-def throwaway(cwd):
-    """써 보기나 테스트로 만든 버릴 레포인가: OS 임시 폴더 아래이거나, 다른 레포의 git 폴더 안이다.
-    써 보기 레포를 `$(git rev-parse --absolute-git-dir)/try-x` 에 만들어 진짜 실수 기록에 쌓인 일이 있다."""
-    inside = lambda path: (os.sep + ".git" + os.sep) in os.path.realpath(path) + os.sep
-    return under_temp(main_checkout(cwd)) or inside(top_dir(cwd)) or inside(main_checkout(cwd))
-
-
-def skips_default(cwd):
-    """버릴 레포(throwaway)나 써 보기 세션(FADE_TRY_REPO)에서 FADE_MISTAKES 를 정하지 않았으면 기본 실수
-    기록에 손대지 않는다. 붙이기(add_mistake)와 채우기(fill_pr)가 이것을 본다. mark 는 전역 기록을 고치는 명령이라
-    git 레포 안에서 부를 때만 버릴 레포인지 본다."""
-    return not os.environ.get("FADE_MISTAKES") and bool(os.environ.get("FADE_TRY_REPO") or throwaway(cwd))
-
-
-def add_mistake(cwd, state, source, what):
-    """실수 기록에 한 줄을 붙인다. 파일과 폴더가 없으면 만든다. 쓴 파일의 경로를 돌려준다.
-    임시 폴더나 다른 레포의 .git 안의 레포에서 FADE_MISTAKES 를 정하지 않았으면 쓰지 않고 None 을 돌려준다. 훅도 이 함수로 쓴다."""
-    repo = main_checkout(cwd)
-    if skips_default(cwd):
-        return None
-    row = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "repo": repo, "branch": branch(cwd),
-           "pr": state.get("pr") or "", "source": source, "what": redact(what), "handled": ""}
-    path = mistakes_path()
-    with mistakes_lock(path), open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    return path
-
-
 def own_names(cwd, state):
     """이 작업의 브랜치 이름들: 지금 브랜치, 기록의 앞 이름들, 기록의 branch 칸. branch 칸은 이름을 바꾼 뒤 저장하기 전이면
     옛 이름이다. base 이름은 넣지 않는다(save 가 앞 이름에 남기지 않는 것과 같다)."""
     return {branch(cwd), *state.get("branches", []), *({state.get("branch")} - {None, "", state.get("base")})}
-
-
-def fill_pr(cwd, state):
-    """리뷰 slip 과 승인 창 훅의 줄은 PR 을 열기 전에 찍혀 pr 칸이 빈다. 이 작업(같은 레포, 같은 브랜치,
-    작업을 시작한 뒤)의 줄 가운데 pr 이 빈 것에 PR 을 채운다. 같은 브랜치 이름을 다시 쓴 예전 작업의 줄은 건드리지 않는다."""
-    path, repo, since = mistakes_path(), main_checkout(cwd), int(state.get("started") or 0)
-    names = own_names(cwd, state)
-    if skips_default(cwd) or not os.path.exists(path):
-        return
-    with mistakes_lock(path):
-        rewrite(path, lambda lines: fill_lines(lines, state["pr"], repo, names, since))
-
-
-def rewrite(path, change):
-    """잠금을 잡은 채로 부른다. 줄 목록을 change 로 고쳐 바뀌었으면 통째로 바꿔 쓴다."""
-    with open(path, encoding="utf-8") as f:
-        # splitlines 는 U+2028 같은 글자에서도 끊는다. 기록의 줄은 줄바꿈으로만 나뉜다
-        lines = f.read().split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
-    if change(lines):
-        with open(path + ".tmp", "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
-        os.replace(path + ".tmp", path)
-
-
-def seconds(stamp):
-    """실수 기록의 시각. 시간대 오프셋이 있으면 그것으로 읽는다(다른 시간대에서 찍힌 줄). 없으면 이 컴퓨터의 시간대다."""
-    try:
-        return datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S%z").timestamp()
-    except ValueError:
-        return time.mktime(time.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S"))
-
-
-def fill_lines(lines, pr, repo, names, since):
-    changed = False
-    for i, line in enumerate(lines):
-        row = loads(line)
-        if not isinstance(row, dict):
-            continue
-        try:
-            at_ = seconds(row["time"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        if row.get("pr") or row.get("repo") != repo or row.get("branch") not in names or at_ < since:
-            continue
-        row["pr"] = pr
-        lines[i] = json.dumps(row, ensure_ascii=False)
-        changed = True
-    return changed
-
-
-def mark(args):
-    if len(args) != 2 or not args[1].strip():
-        sys.exit(usage("mark"))
-    # 고치는 것은 전역 기록이라, 버릴 레포 판정은 git 레포 안에서 부를 때만 한다(hardener 는 레포 밖에서도 부른다)
-    if not os.environ.get("FADE_MISTAKES") and (os.environ.get("FADE_TRY_REPO") or
-                                                (git_dir(os.getcwd()) and throwaway(os.getcwd()))):
-        sys.exit("써 보기 세션이나 임시 폴더, 다른 레포의 .git 안의 레포에서는 FADE_MISTAKES 를 정하지 않으면 "
-                 "기본 실수 기록을 고치지 않는다")
-    path = mistakes_path()
-    if not os.path.exists(path):
-        sys.exit("실수 기록에 없는 줄이다: %s (0줄)" % args[0])
-    done = []
-
-    def change(lines):
-        if not is_number(args[0]) or not 1 <= int(args[0]) <= len(lines):
-            sys.exit("실수 기록에 없는 줄이다: %s (%d줄)" % (args[0], len(lines)))
-        n = int(args[0]) - 1
-        row = loads(lines[n])
-        if not isinstance(row, dict):
-            sys.exit("실수 기록 %d번 줄은 기록 한 줄(객체)로 읽히지 않는다: %s" % (n + 1, lines[n][:80]))
-        row["handled"] = args[1]
-        lines[n] = json.dumps(row, ensure_ascii=False)
-        done.append("%d: %s" % (n + 1, lines[n]))
-        return True
-
-    with mistakes_lock(path):
-        rewrite(path, change)
-    print(done[0])
 
 
 def status(state):
@@ -1343,19 +1144,18 @@ def missing(state, cwd):
         out.append("리뷰: 마지막 커밋(%s)에서 커밋 전 변경 없이 다시 하지 않았다" % s)
     elif review["left"]:
         out.append("리뷰: 남은 막는 지적 %d개" % review["left"])
-    if not state["proposed"] and not is_fade(cwd):
-        out.append("검사 제안: 기록이 없다. PR 을 올린 뒤 `fade:hardener` 를 띄워 늦게 잡힌 것을 앞에서 잡을 검사를 받고 "
-                   "job.py proposed <제안 수> \"<요약이나 남긴 이슈 주소>\" 로 남긴다. 띄울 수 없으면 ask --stop 으로 묻는다")
     return out
 
 
-def is_fade(cwd):
-    """이 레포가 fade 플러그인 자신인가. fade 가 스스로 돌린 hardener 의 제안으로 자기를 고치지 않게, 여기서는 요구하지 않는다."""
-    try:
-        with open(os.path.join(top_dir(cwd), ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
-            return json.load(f).get("name") == "fade"
-    except (OSError, ValueError, AttributeError):
-        return False
+def fixed_commits(cwd, before, now, bases):
+    """앞 리뷰의 커밋(before) 뒤에 고친 커밋이 있는가. base 를 merge 만 한 커밋은 치지 않는다: merge 커밋과 merge 가 들인
+    base 쪽 커밋(bases 의 조상)은 세지 않는다. amend 등으로 before 가 조상이 아니어도 now 에서 닿는 새 커밋을 센다.
+    before 의 객체가 지워졌으면 커밋이 바뀌었는지로 본다."""
+    r = subprocess.run(["git", "rev-list", "--no-merges", "--count", "%s..%s" % (before, now), "--not", *bases], cwd=cwd,
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return before != now
+    return int(r.stdout.strip() or 0) > 0
 
 
 GITHUB = re.compile(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$")
@@ -1519,8 +1319,6 @@ def show(state, cwd, full=False):
             " — " + review["note"] if review["note"] else ""))
     if state["pr"]:
         lines.append("- PR: " + state["pr"])
-    if state["proposed"]:
-        lines.append("- 검사 제안: %d개 — %s" % (state["proposed"]["count"], state["proposed"]["note"]))
     if state["merged"]:
         lines.append("- 병합: " + state["merged"]["commit"] + (" · " + state["merged"]["ci"] if state["merged"]["ci"] else ""))
     return redact(mask("\n".join(lines)))  # 기록에 적힌 명령 글과 작업 폴더의 로그는 여기서 처음 가려진다
@@ -2254,16 +2052,12 @@ def need_files(cwd, state, paths):
     return kept, sources
 
 
-NOT_WRITTEN = "임시 폴더나 다른 레포의 .git 안에 있는 레포라 실수 기록에 쓰지 않았다(FADE_MISTAKES 를 정하면 쓴다)"
-
-
 def new_state(cwd, title, options, base=None):
     started = time.time()
     return {"id": job_id(started, branch(cwd) or "HEAD"), "title": title, "scope": "pr" if "--pr-only" in options else "merge",
             "base": base, "started": started,
             "branch": branch(cwd), "red": None, "green": None, "no_test": None, "evidence": [], "tried": [], "try_na": None,
-            "questions": [], "review": None, "door": None, "pr": None, "proposed": None,
-            "merged": None}
+            "questions": [], "review": None, "door": None, "pr": None, "merged": None}
 
 
 def main(argv):
@@ -2281,13 +2075,10 @@ def main(argv):
             sys.exit(2)
         hooks_check(rest[:end] + rest[end + 1:])
     args, options, paths = parse(cmd, argv[2:])
-    trial = cmd != "mark" and outside_trial(cwd)
+    trial = outside_trial(cwd)
     if trial:  # 써 보기로 띄운 세션이 지시에 나온 진짜 워크트리로 cd 해 그 기록을 바꾼 일이 있다
         sys.exit("써 보기 세션(FADE_TRY_REPO=%s)은 써 볼 레포 밖의 작업 기록을 건드리지 않는다: %s"
                  % (trial, top_dir(cwd) if git_dir(cwd) else os.path.realpath(cwd)))
-    if cmd == "mark":
-        mark(args)
-        return
     if not git_dir(cwd):
         sys.exit("git 레포 안에서 돌린다")
     if cmd not in ("show", "check", "folder"):
@@ -2350,8 +2141,7 @@ def main(argv):
     if state is None:
         sys.exit("작업 기록이 없다. job.py start 부터 한다")
     need = {"scope": 1, "red": 1, "no-test": 1, "evidence": 2, "log": 2, "tried": 1, "try-na": 1,
-            "review": 1, "review-files": 1, "door": 2, "ask": 1, "answered": 2, "slip": 1, "pr": 1, "proposed": 2,
-            "merged": 1}
+            "review": 1, "review-files": 1, "door": 2, "ask": 1, "answered": 2, "pr": 1, "merged": 1}
     if len(args) < need.get(cmd, 0):
         sys.exit(usage(cmd))
     # 빈 이유를 받으면 「기록했다」고 알리면서 check 와 review-files 는 기록이 없는 것으로 봐 말이 어긋난다
@@ -2508,7 +2298,6 @@ def main(argv):
         fixed = (prev.get("left", 0) - int(args[0]) - dropped) if prev else 0
         since = prev.get("at")
         if fixed > 0 and since is not None:
-            slips = [s for s in state.get("slips", []) if s.get("source") == "review" and s.get("at", 0) > since]
             all_reds = [r for r in [state.get("red")] + state.get("red_history", []) if r]
             reds = [r for r in all_reds if r.get("at", 0) > since]
             touched = [] if reds else tests_changed(cwd, prev["head"], sorted({p for r in all_reds for p in r.get("pending") or {}}),
@@ -2516,13 +2305,13 @@ def main(argv):
             if touched:
                 sys.exit("남은 막는 지적이 앞 리뷰(%d개)보다 줄었고 앞 리뷰(%s) 뒤로 테스트 파일이 바뀌었는데(%s), 그 뒤에 "
                          "찍은 새 red 가 없다. 바꾼 테스트가 고치기 전 코드에서 실패하는지 아직 보지 않았다. 구현을 뺀 채 "
-                         "바꾼 테스트로 red 를 다시 찍는다(slip review 만으로는 받지 않는다). 구현이 이미 커밋돼 있으면 "
+                         "바꾼 테스트로 red 를 다시 찍는다. 구현이 이미 커밋돼 있으면 "
                          "red --at=%s --paths <바꾼 테스트 파일>... 로 앞 리뷰의 커밋에 얹어 찍는다"
                          % (prev["left"], short(prev["head"]), ", ".join(touched), short(prev["head"])))
-            if not slips and not reds:
-                sys.exit("남은 막는 지적이 앞 리뷰(%d개)보다 줄었는데 그 사이 고친 흔적(slip review, 새 red)이 없다. 고쳤으면 "
-                         "고친 막는 지적마다 slip review 로 남긴다. 오탐이나 계획서의 결정과 어긋나 수에서 뺐으면 "
-                         "--dropped=<수> 로 적고 이유를 요약에 쓴다" % prev["left"])
+            if not fixed_commits(cwd, prev["head"], now, base_refs(cwd, None, state.get("base"))):
+                sys.exit("남은 막는 지적이 앞 리뷰(%d개)보다 줄었는데 앞 리뷰의 커밋(%s) 뒤에 새 커밋(base 를 merge 만 한 커밋은 "
+                         "빼고)이 없다. 고쳤으면 고친 것을 커밋한 뒤 다시 남긴다. 오탐이나 계획서의 결정과 어긋나 수에서 뺐으면 "
+                         "--dropped=<수> 로 적고 이유를 요약에 쓴다" % (prev["left"], short(prev["head"])))
         # spec_head 는 명세 리뷰어가 마지막으로 본 커밋이다. 다음 review-files 가 그 뒤의 diff 만 준다
         # after 는 이 리뷰의 버그 축을 판정한 세션 기록의 시작이다. 같은 커밋에서 다시 남기면 앞 리뷰의 것을 물려받아,
         # 리뷰 훅이 앞 리뷰가 본 리뷰어 기록으로 판정한다
@@ -2566,7 +2355,7 @@ def main(argv):
             q = ask_question(state, question, stop=True)
             q["patch"] = patch
             said = ("질문 %d번을 남기고 멈췄다. 패치: %s\n사람이 적용한 뒤 job.py answered %d \"<답>\" 으로 적는다. 적용하지 않기로 "
-                    "했으면 --declined 를 붙인다. 예정된 멈춤이라 실수 기록에는 남기지 않았다" % (q["id"], patch, q["id"]))
+                    "했으면 --declined 를 붙인다" % (q["id"], patch, q["id"]))
             replaced = replace_patch_questions(cwd, state, q)
             if replaced:
                 said += "\n지금 내용과 맞지 않던 앞 패치 질문 %s번을 「새 질문 %d번으로 바뀜」으로 닫았다" % (
@@ -2575,10 +2364,6 @@ def main(argv):
             q = ask_question(state, args[0], stop=stop)
             said = "질문 %d번을 남겼다. 답을 받기 전까지 병합을 막는다. 답을 받으면 job.py answered %d \"<답>\" 으로 적는다" % (
                 q["id"], q["id"])
-        if stop and not q.get("patch"):
-            save(cwd, state)  # 멈춤 기록이 먼저다. 실수 기록이 실패해도 멈춤은 남는다
-            written = add_mistake(cwd, state, "stop", args[0])
-            said += ". 멈춤이라 %s" % ("실수 기록에 남겼다" if written else NOT_WRITTEN)
     elif cmd == "answered":
         questions = state.get("questions", [])
         if not is_number(args[0]) or not 1 <= int(args[0]) <= len(questions):
@@ -2603,23 +2388,6 @@ def main(argv):
             q["applied"] = head(cwd)
         q["answer"] = args[1]
         said = "질문 %d번의 답을 적었다" % int(args[0]) + (" (패치가 적용된 것을 확인했다)" if q.get("applied") else "")
-    elif cmd == "slip":
-        if len(args) != 2 or args[0] not in SOURCES or not args[1].strip():
-            sys.exit("job.py slip %s \"<무엇을 잘못했나>\". 병합 훅·승인 창 훅·ask --stop 은 스스로 남긴다" % "|".join(SOURCES))
-        source, what = args
-        written = add_mistake(cwd, state, source, what)
-        state.setdefault("slips", []).append({"source": source, "what": what, "at": time.time(), **where(cwd)})
-        said = "%s(%s): %s" % ("실수 기록에 남겼다" if written else NOT_WRITTEN, source, plain(what))
-    elif cmd == "proposed":
-        if len(args) != 2 or not args[0].isascii() or not args[0].isdigit() or not args[1].strip():
-            sys.exit("제안 수는 0 이상의 정수고 요약은 비지 않는다\n" + usage("proposed"))
-        bad = posted_temp_paths(args[1]) if int(args[0]) else []  # 0개면 올린 글이 없다. 이유에 든 주소는 참고다
-        if bad:
-            sys.exit("올린 글에 OS 임시 폴더 경로가 있어 기록하지 않았다. 그 폴더는 세션이 끝나면 지워진다. 경로 대신 초안과 "
-                     "재현 입력의 내용을 붙이고(길면 접기 블록), 초안 안의 것까지 임시 폴더 경로는 모두 `<임시 폴더>` 로 "
-                     "바꾸고 무엇을 가리키는지 말로 적어 이슈를 고친 뒤 다시 기록한다\n" + "\n".join("- %s: %s" % (url, ", ".join(paths)) for url, paths in bad))
-        state["proposed"] = {"count": int(args[0]), "note": args[1], "at": time.time(), **where(cwd)}
-        said = "검사 제안을 기록했다: %d개" % int(args[0])
     elif cmd == "pr":
         target, unread = pr_base(cwd, args[0])
         if state.get("base") and target and target != state["base"]:
@@ -2629,12 +2397,7 @@ def main(argv):
             print("PR 의 대상 브랜치를 읽지 못해 base(%s)와 대조하지 못했다(%s). 기록은 한다" % (state["base"], unread),
                   file=sys.stderr)
         state["pr"] = args[0]
-        save(cwd, state)  # PR 기록이 먼저다. 실수 기록 채우기가 실패해도 PR 은 남는다
         said = "PR 을 기록했다: " + plain(args[0])
-        try:
-            fill_pr(cwd, state)
-        except Exception as e:
-            said += "\n실수 기록의 빈 pr 칸은 채우지 못했다(%s: %s). PR 기록에는 영향이 없다" % (type(e).__name__, e)
     elif cmd == "merged":
         state["merged"] = {"commit": args[0], "ci": args[1] if len(args) > 1 else ""}
         said = "병합을 기록했다: " + plain(args[0]) + (" · " + plain(args[1]) if len(args) > 1 else "")

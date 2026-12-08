@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import GATE, hook, job, mistakes
+from helpers import GATE, hook, job
 
 REAL_GIT = shutil.which("git")  # 가짜 git 을 PATH 앞에 두기 전에 잡는다
 
@@ -124,17 +124,6 @@ class PrCreateGateTest(unittest.TestCase):
         self.start()
         self.base_moves()
         self.denied("gh pr create --fill")
-
-    def test_막으면_실수_기록에_남긴다(self):
-        self.start()
-        self.base_moves()
-        before = len(mistakes())
-        self.denied("gh pr create --fill")
-        rows = mistakes()[before:]
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["source"], "gate")
-        self.assertIn("PR 을 열려 했으나 막힘: base 와 충돌", rows[0]["what"])
-        self.assertIn("설명.md", rows[0]["what"])
 
     def test_충돌이_없으면_막지_않는다(self):
         self.start()

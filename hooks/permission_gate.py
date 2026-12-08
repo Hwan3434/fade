@@ -2,19 +2,16 @@
 """fade job 에서 승인 창이 뜨려 하면 기다리지 않고 거부한다.
 
 job 은 사람을 기다리지 않고 병합까지 간다. 그래서 job 기록이 있는 워크트리(병합이 기록된 작업도)에 닿는 일이면
-사람이 자리에 있든 없든 늘 거부하고, 막힌 명령으로 남긴다. 병합 전 기록은 브랜치를 옮겨도 그 워크트리의 job 이고, 병합이 기록된
+사람이 자리에 있든 없든 늘 거부한다. 병합 전 기록은 브랜치를 옮겨도 그 워크트리의 job 이고, 병합이 기록된
 작업은 기록의 브랜치가 지금 브랜치일 때만 본다(merge_gate.job_at). 기록은 명령이 가리키는 폴더(같은
 명령 줄의 cd, git -C)와 파일 도구가 고치는 파일의 폴더, 세션의 현재 폴더, 세션을 띄운 폴더(`CLAUDE_PROJECT_DIR`) 순서로
 찾는다. 워커가 cd 로 다른 레포에 가 있어도 아무도 답하지 않는 승인 창 앞에서 기다리지 않게 한다.
 PR 이 기록된 「PR 까지만」 기록은 거부하기 직전에 gh 로 그 PR 을 보아 GitHub 에서 병합됐으면 병합을 적고, 병합이 기록된 작업처럼 본다.
-그 밖의 세션이나 이 훅이 오류로 죽은 경우에는 아무 판정도 내지 않고 평소처럼 승인 창이 뜬다. 막기만 하고 허용은 하지 않는다. 거부하면 실수 기록에 한 줄 남긴다.
+그 밖의 세션이나 이 훅이 오류로 죽은 경우에는 아무 판정도 내지 않고 평소처럼 승인 창이 뜬다. 막기만 하고 허용은 하지 않는다.
 """
 import json
 import os
 import sys
-
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "job"))
-import job  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import merge_gate  # noqa: E402
@@ -46,7 +43,7 @@ def main():
     found = touched_job(data)
     if not found:
         return
-    state, cwd = found
+    state = found[0]
     what = data.get("tool_name", "")
     command = (data.get("tool_input") or {}).get("command")
     if command:
@@ -62,8 +59,7 @@ def main():
                     "사람이 적용하게 한다. Bash 로 그 파일에 직접 쓰지 않는다.")
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest",
                                              "decision": {"behavior": "deny", "message": message, "interrupt": False}}},
-                     ensure_ascii=False), flush=True)
-    job.add_mistake(cwd, state, "permission", "승인이 필요한 일을 하려 했다: " + what)  # 판정을 먼저 내보내 기록이 실패해도 거부한다
+                     ensure_ascii=False))
 
 
 if __name__ == "__main__":

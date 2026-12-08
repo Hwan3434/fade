@@ -211,7 +211,6 @@ class MergeInputTest(Base, unittest.TestCase):
     def test_명세_축과_버그_축은_각자_앞서_본_커밋에서_합친다(self):
         self.review("2", "막는 지적 둘", "--spec")
         commit_file(self.cwd, "fix1.py", "첫_고침 = 1\n", "첫 고침")
-        must(job(self.cwd, "slip", "review", "첫 지적"))
         self.review("1", "한 줄 고침이라 버그 축만")  # 명세 리뷰어는 이 커밋을 보지 않았다
         self.upstream("other.py", "다른_PR = 1\n")
         self.merge()
@@ -283,7 +282,6 @@ class MergeTestsChangedTest(Base, unittest.TestCase):
         self.upstream("other.py", "다른_PR = 1\n")
         self.merge()
         commit_file(self.cwd, "fix.py", "고친 줄 = 1\n", "막는 지적 고침")
-        must(job(self.cwd, "slip", "review", "지적 고침"))
         must(job(self.cwd, "review-files", "origin/main"))
         r = job(self.cwd, "review", "0", "고친 부분이 작아 버그 축만")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -292,7 +290,6 @@ class MergeTestsChangedTest(Base, unittest.TestCase):
         self.upstream("other.py", "다른_PR = 1\n")
         self.merge()
         commit_file(self.cwd, "t_test.py", T_TEST % ("# 1", "sys.exit(2)  # 지적대로 바꿈"), "테스트 바꿈")
-        must(job(self.cwd, "slip", "review", "지적 고침"))
         must(job(self.cwd, "review-files", "origin/main"))
         r = job(self.cwd, "review", "0", "고친 부분이 작아 버그 축만")
         self.assertNotEqual(r.returncode, 0)

@@ -120,7 +120,7 @@ class EnvironmentWordsTest(unittest.TestCase):
 
 
 class TakeLaunchTest(unittest.TestCase):
-    """take 는 계획서를 워커에 넘겨 띄운다. 띄운 뒤의 일(써 보기, 병합, hardener, 대조, 정리)은 job 이 한다."""
+    """take 는 계획서를 워커에 넘겨 띄운다. 띄운 뒤의 일(써 보기, 병합, 대조, 정리)은 job 이 한다."""
 
     def setUp(self):
         self.text = read("skills/take/SKILL.md")
@@ -136,7 +136,7 @@ class TakeLaunchTest(unittest.TestCase):
         self.assertTrue(first.startswith(PLAN_FIRST_LINE + "\n"), first)
 
     def test_띄운_뒤의_일은_job_이_한다(self):
-        for word in ("완료 판단", "### 정리", "fade:hardener", "git worktree remove", "job.py tried", "job.py scope"):
+        for word in ("완료 판단", "### 정리", "git worktree remove", "job.py tried", "job.py scope"):
             self.assertNotIn(word, self.text, word)
 
 

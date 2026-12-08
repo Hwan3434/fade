@@ -25,7 +25,7 @@ heredoc 본문, 주석은 명령으로 치지 않는다).
 전역 옵션이 다른 하위 명령에 붙은 꼴(`git -c credential.helper=… add -A` 는 `git add -A:*` 에 걸리지 않는다)을 잡지 않는다.
 
 allow 는 내지 않는다. job 기록을 명령이 닿는 폴더(같은 줄의 cd, git -C), 훅 입력의 cwd, 세션을 띄운 폴더
-(`CLAUDE_PROJECT_DIR`) 순서로 찾아, 있으면 ask 대신 deny 를 내고 deny 에도 job 의 거부 문구를 쓰며 실수 기록에 한 줄 남긴다.
+(`CLAUDE_PROJECT_DIR`) 순서로 찾아, 있으면 ask 대신 deny 를 내고 deny 에도 job 의 거부 문구를 쓴다.
 워커가 cd 로 다른 레포에 가 있어도 아무도 답하지 않는 승인 창 앞에서 기다리지 않게 한다. ask 로 뜬 승인 창에서 승인 창 훅이
 돈다는 데 기대지 않는다. rebase 의 거부에는 base 를 merge 하는 길을 붙인다. 찾은 기록이 PR 이 기록된 「PR 까지만」 기록이면
 gh 로 그 PR 을 보아 GitHub 에서 병합됐으면 병합을 적고, 병합이 기록된 작업처럼 본다(승인 창 훅과 같다).
@@ -228,10 +228,7 @@ def main():
     elif decision == "deny":
         reason += " 형태를 바꿔 다시 시도하지 않는다."
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision,
-                                             "permissionDecisionReason": reason}}, ensure_ascii=False), flush=True)
-    if in_job:  # 판정을 먼저 내보내 기록이 실패해도 거부한다
-        what = "거부된" if found[0] == "deny" else "확인이 필요한"
-        job.add_mistake(in_job[1], in_job[0], "permission", "%s 명령을 하려 했다: Bash `%s`" % (what, command))
+                                             "permissionDecisionReason": reason}}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

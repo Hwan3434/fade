@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import ASK, DESTRUCTIVE, PERMISSION, STASH, commit_file, git_repo, hook, job, mistakes
+from helpers import ASK, DESTRUCTIVE, PERMISSION, STASH, commit_file, git_repo, hook, job
 
 # 사용자 설정(~/.claude/settings.json)의 지금 규칙, 글자 그대로
 HELPER = "git -c credential.helper='!gh auth git-credential'"
@@ -269,14 +269,6 @@ class AskGateJobTest(unittest.TestCase):
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertNotIn("git merge origin/", out["permissionDecisionReason"])
 
-    def test_거부하면_실수_기록에_남긴다(self):
-        before = len(mistakes())
-        self.gate("git -c a=b rebase origin/main", self.wt)
-        rows = mistakes()[before:]
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["source"], "permission")
-        self.assertIn("git -c a=b rebase origin/main", rows[0]["what"])
-
     def test_job_기록이_없는_폴더에서_띄운_세션은_ask_다(self):
         self.env["CLAUDE_PROJECT_DIR"] = self.main  # 메인 체크아웃의 리드 세션
         out = self.gate("git -c a=b rebase origin/main", self.main)
@@ -296,23 +288,16 @@ class AskGateJobTest(unittest.TestCase):
         for args in (["branch", "release"], ["switch", "-q", "-c", "feat/y"]):
             subprocess.run(["git", *args], cwd=other.name, check=True)
         self.assertEqual(job(other.name, "start", "--base=release", "다른 작업").returncode, 0)
-        before = len(mistakes())
         for command, base in (("git -c a=b rebase x", "release"),  # cwd 가 세션 폴더(self.wt)보다 앞
                               ("git -C %s rebase x" % self.wt, "main")):  # 명령이 닿는 폴더가 cwd 보다 앞
             reason = self.gate(command, other.name)["permissionDecisionReason"]
             self.assertIn("git fetch origin %s" % base, reason, command)
-        self.assertEqual([r["branch"] for r in mistakes()[before:]], ["feat/y", "feat/x"])
 
-    def test_job_에서_deny_에_걸리면_job_거부_문구로_거부하고_실수_기록에_남긴다(self):
-        before = len(mistakes())
+    def test_job_에서_deny_에_걸리면_job_거부_문구로_거부한다(self):
         out = self.gate("git -c a=b push origin feat/x", self.wt)
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertIn("Bash(git push:*)", out["permissionDecisionReason"])
         self.assertIn("job.py ask --stop", out["permissionDecisionReason"])
-        rows = mistakes()[before:]
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["source"], "permission")
-        self.assertIn("git -c a=b push origin feat/x", rows[0]["what"])
 
 
 class PermissionGateRebaseTest(unittest.TestCase):

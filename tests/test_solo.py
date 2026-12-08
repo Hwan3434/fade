@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import DESTRUCTIVE, GATE, PERMISSION, commit_and_switch, commit_file, fake_gh, git_repo, hook, job, mistakes, saved
+from helpers import DESTRUCTIVE, GATE, PERMISSION, commit_and_switch, commit_file, fake_gh, git_repo, hook, job, saved
 
 GONE = ("human", "human-done", "resume", "attended", "contrasted", "hardened", "stop")
 
@@ -36,7 +36,6 @@ class Base(unittest.TestCase):
         job(self.cwd, "tried", "써 봄", shot)
         job(self.cwd, "review", "0", "작은 변경이라 버그 축만")
         job(self.cwd, "door", "two-way", "스크립트만 바뀐다")
-        job(self.cwd, "proposed", "0", "늦게 잡힌 것이 없다")
         self.assertEqual(self.check().returncode, 0, self.check().stdout)
 
     def check(self):
@@ -57,8 +56,7 @@ class NumberTest(Base):
 
     def test_숫자_모양_글자는_거부한다(self):
         self.assertEqual(job(self.cwd, "start", "--base=main", "작업").returncode, 0)
-        job(self.cwd, "slip", "user", "실수")
-        for args in (("review", "²", "요약"), ("review", "0", "요약", "--dropped=²"), ("mark", "²", "x")):
+        for args in (("review", "²", "요약"), ("review", "0", "요약", "--dropped=²")):
             r = job(self.cwd, *args)
             self.assertNotEqual(r.returncode, 0, args)
             self.assertNotIn("Traceback", r.stderr, args)
@@ -154,16 +152,6 @@ class StopQuestionTest(Base):
         job(self.cwd, "ask", "A 와 B 중 무엇으로 할까")
         self.assertEqual(self.check().returncode, 1)
         self.assertEqual(self.gate()["permissionDecision"], "deny")
-
-    def test_멈춤_질문은_실수_기록에_stop_으로_남고_그냥_질문은_남지_않는다(self):
-        self.assertEqual(job(self.cwd, "start", "--base=main", "작업").returncode, 0)
-        before = len(mistakes())
-        job(self.cwd, "ask", "A 와 B 중 무엇으로 할까")
-        self.assertEqual(len(mistakes()), before)
-        job(self.cwd, "ask", "같은 실패를 두 번 고쳐도 남는다. 어떻게 할까", "--stop")
-        rows = mistakes()[before:]
-        self.assertEqual([r["source"] for r in rows], ["stop"])
-        self.assertIn("두 번 고쳐도", rows[0]["what"])
 
     def test_기록이_없어도_멈춤_질문을_남기고_다시_딴_뒤의_start_가_덮는다(self):
         r = job(self.cwd, "ask", "--stop", "다른 PR 위에 딴 브랜치라 시작하지 못했다")
