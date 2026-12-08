@@ -22,11 +22,15 @@ class DestructiveGateTest(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.cwd = work.name
+        launch = tempfile.TemporaryDirectory()  # 세션을 띄운 폴더. self.cwd 도 가짜 홈도 담지 않는 따로 만든 폴더다
+        self.addCleanup(launch.cleanup)
+        self.launch = launch.name
 
     def gate(self, command, cwd=None, tool="Bash", crash=False):
         payload = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": cwd or self.cwd,
                    "tool_input": {"command": command}}
-        r = hook(DESTRUCTIVE, json.dumps(payload), env=dict(os.environ, HOME=self.home), crash=crash)
+        r = hook(DESTRUCTIVE, json.dumps(payload), env=dict(os.environ, HOME=self.home, CLAUDE_PROJECT_DIR=self.launch),
+                 crash=crash)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
 
