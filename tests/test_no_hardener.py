@@ -8,9 +8,7 @@ import tempfile
 import time
 import unittest
 
-from helpers import ASK, GATE, JOB, PERMISSION, ROOT, commit_and_switch, commit_file, fake_gh, git_repo, hook, job, must
-from test_ask_gate import USER_ASK, USER_DENY
-from test_review_runs import REVIEW_GATE, Transcript
+from helpers import GATE, JOB, PERMISSION, commit_and_switch, commit_file, fake_gh, git_repo, hook, job, must
 
 GONE = ("proposed", "slip", "mark")
 
@@ -111,8 +109,6 @@ class NoMistakeFileTest(unittest.TestCase):
         self.home = home.name
         config = os.path.join(self.home, "config")
         os.makedirs(config)
-        with open(os.path.join(config, "settings.json"), "w", encoding="utf-8") as f:
-            json.dump({"permissions": {"ask": USER_ASK, "deny": USER_DENY}}, f)
         self.log = os.path.join(self.home, "elsewhere", "mistakes.jsonl")
         self.env = dict(os.environ, HOME=self.home, CLAUDE_CONFIG_DIR=config, FADE_MISTAKES=self.log)
 
@@ -120,8 +116,8 @@ class NoMistakeFileTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.dirname(self.log)), os.listdir(self.home))
         self.assertFalse(os.path.exists(os.path.join(self.home, ".claude", "fade")), os.listdir(self.home))
 
-    def started(self, dir=None):
-        repo = tempfile.TemporaryDirectory(dir=dir)
+    def started(self):
+        repo = tempfile.TemporaryDirectory()
         self.addCleanup(repo.cleanup)
         subprocess.run(["git", "init", "-q", "-b", "main", repo.name], check=True)
         commit_file(repo.name, "a.py", "a = 1\n", "처음")
@@ -149,28 +145,6 @@ class NoMistakeFileTest(unittest.TestCase):
         self.assertEqual(out["hookSpecificOutput"]["decision"]["behavior"], "deny")
         self.assertNothingWritten()
 
-    def test_ask_gate_가_거부해도_쓰지_않는다(self):
-        cwd = self.started()
-        env = dict(self.env, CLAUDE_PROJECT_DIR=cwd)
-        out = json.loads(hook(ASK, self.payload(cwd, "git -c a=b rebase origin/main"), env=env).stdout)
-        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
-        self.assertNothingWritten()
-
-    def test_리뷰_훅이_막아도_쓰지_않는다(self):
-        # 리뷰 훅은 OS 임시 폴더의 레포를 판정하지 않으니 이 체크아웃의 git 폴더 안에 레포를 둔다
-        common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=ROOT,
-                                capture_output=True, text=True).stdout.strip()
-        cwd = self.started(dir=common)
-        time.sleep(0.01)
-        must(job(cwd, "review-files", "main", env=self.env))
-        logs = tempfile.TemporaryDirectory()
-        self.addCleanup(logs.cleanup)
-        t = Transcript(logs.name)
-        out = json.loads(hook(REVIEW_GATE, self.payload(cwd, 'job.py review 0 "x"', transcript_path=t.path),
-                              env=self.env).stdout)
-        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
-        self.assertNothingWritten()
-
     def test_ask_stop_은_질문만_남기고_쓰지_않는다(self):
         cwd = self.started()
         r = job(cwd, "ask", "--stop", "멈춘 이유", env=self.env)
@@ -178,24 +152,6 @@ class NoMistakeFileTest(unittest.TestCase):
         self.assertNotIn("실수 기록", r.stdout + r.stderr)
         self.assertIn("멈춘 이유", job(cwd, "show", env=self.env).stdout)
         self.assertNothingWritten()
-
-
-class ReviewGateTest(unittest.TestCase):
-    def test_리뷰_훅은_job_py_proposed_에_말하지_않는다(self):
-        common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=ROOT,
-                                capture_output=True, text=True).stdout.strip()
-        repo = tempfile.TemporaryDirectory(dir=common)
-        self.addCleanup(repo.cleanup)
-        subprocess.run(["git", "init", "-q", "-b", "main", repo.name], check=True)
-        commit_file(repo.name, "a.py", "a = 1\n", "처음")
-        commit_and_switch(repo.name, "feat/x")
-        must(job(repo.name, "start", "--base=main", "작업"))
-        logs = tempfile.TemporaryDirectory()
-        self.addCleanup(logs.cleanup)
-        t = Transcript(logs.name)
-        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": repo.name, "transcript_path": t.path,
-                   "tool_input": {"command": 'job.py proposed 0 "없음"'}}
-        self.assertEqual(hook(REVIEW_GATE, json.dumps(payload)).stdout.strip(), "")
 
 
 if __name__ == "__main__":

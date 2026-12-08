@@ -10,23 +10,7 @@
           },
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/review_gate.py\""
-          },
-          {
-            "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/stash_gate.py\""
-          },
-          {
-            "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/ask_gate.py\""
-          },
-          {
-            "type": "command",
             "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/destructive_gate.py\""
-          },
-          {
-            "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/stdin_gate.py\""
           }
         ]
       }

@@ -93,54 +93,20 @@ class GitMergeTest(Repo):
         subprocess.run(["git", "branch", "feat/y"], cwd=self.main, check=True)
         self.assertIsNone(self.gate("git merge feat/y", self.main))
 
-    def test_base_에서_작업_브랜치를_pull_해도_본다(self):
-        self.denied("git pull origin feat/x", self.main)
-        self.assertIsNone(self.gate("git pull origin main", self.wt))
-
-    def test_달러_작은따옴표가_든_줄의_병합도_막고_병합이_아닌_것은_둔다(self):
-        self.denied("gh pr merge 3 --squash && echo $'it\\'s'", self.wt)
-        self.assertIsNone(self.gate("echo $'it\\'s'", self.wt))  # 병합이 아닌 명령은 그대로 둔다
-        self.assertIsNone(self.gate("git commit -m $'it\\'s ready to push'", self.wt))  # 메시지 속 글자는 병합이 아니다
-        self.denied("git -C %s merge feat/x && echo $'it\\'s'" % self.main, self.wt)
-        # $'...' 가 든 줄이라도 작업 브랜치 push 와 충돌 풀기 merge 는 그대로 둔다
-        self.assertIsNone(self.gate("git commit -m $'it\\'s done' && git push -u origin feat/x", self.wt))
-        self.assertIsNone(self.gate("git merge main -m $'resolve it\\'s conflict'", self.wt))
-        self.assertIsNone(self.gate("echo $'next: git push origin HEAD:main later'", self.wt))
-        self.denied("gh pr merge 3 --squash && echo $'it\\'s'", self.main)  # 메인 체크아웃에서도 PR 브랜치로 찾는다
-
     UNREADABLE = 'echo "$(echo \'a"b\')"'  # 셸은 받지만 훅의 해석기는 닫는 따옴표를 못 찾는다
 
-    def test_해석하지_못한_줄에_gh_pr_merge_가_명령으로_있으면_따로_부르라고_막는다(self):
+    def test_못_읽은_줄에_gh_pr_merge_가_있으면_job_기록이_없는_곳에서도_막는다(self):
         self.assertEqual(subprocess.run(["sh", "-n", "-c", self.UNREADABLE]).returncode, 0)
-        for command in (self.UNREADABLE + " && gh pr merge 3 --squash", "gh pr merge 3 --squash; " + self.UNREADABLE,
-                        self.UNREADABLE + "\n/opt/homebrew/bin/gh pr merge 3"):
-            self.assertIn("따로", self.denied(command, self.wt))
+        for command, cwd in ((self.UNREADABLE + " && gh pr merge 3 --squash", self.wt),
+                             ("gh pr merge 3 --squash; " + self.UNREADABLE, self.wt),
+                             (self.UNREADABLE + "\n/opt/homebrew/bin/gh pr merge 3", self.wt),
+                             (self.UNREADABLE + " && gh pr merge 3 --squash", self.outside.name)):
+            self.assertIn("읽지 못했다", self.denied(command, cwd))
 
-    def test_해석하지_못한_줄이라도_병합이_명령이_아니거나_job_기록이_없으면_둔다(self):
+    def test_못_읽은_줄이라도_gh_pr_merge_낱말이_없으면_둔다(self):
         self.assertIsNone(self.gate(self.UNREADABLE, self.wt))
-        self.assertIsNone(self.gate(self.UNREADABLE + ' && grep "gh pr merge" notes.txt', self.wt))
-        self.assertIsNone(self.gate(self.UNREADABLE + " && gh pr merge-queue 3", self.wt))
-        self.assertIsNone(self.gate(self.UNREADABLE + " && gh pr merge 3 --squash", self.outside.name))
+        self.assertIsNone(self.gate(self.UNREADABLE + " && git merge feat/x", self.main))  # git merge 는 낱말이 아니다
 
-    def test_따옴표_안의_달러_작은따옴표는_명령을_지우지_않는다(self):
-        # $'...' 바꾸기는 따옴표 밖에서만 한다. 작은따옴표 안의 $' 나 주석 속 작은따옴표에 속지 않는다
-        self.denied("grep -q 'ready$' notes.txt && git -C %s merge feat/x && echo 'done'" % self.main, self.wt)
-        self.denied('echo "$\'" && git -C %s merge feat/x && echo \'x\'' % self.main, self.wt)
-        self.denied("ls # don't\ngit -C %s merge feat/x && echo $'a\\'b' 'c'" % self.main, self.wt)
-
-    def test_파괴_명령_훅도_따옴표_안의_달러_작은따옴표에_속지_않는다(self):
-        from helpers import DESTRUCTIVE
-        for command in ("grep -q 'x$' f && rm -rf ~ && echo 'y'", "rm -rf ~ && echo $'it\\'s'"):
-            payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": self.wt, "tool_input": {"command": command}}
-            r = hook(DESTRUCTIVE, json.dumps(payload))
-            self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], "deny", command)
-
-    def test_작업_브랜치를_base_로_push_해도_본다(self):
-        for command in ("git push origin feat/x:main", "git push origin HEAD:main", "git push origin HEAD:refs/heads/main"):
-            self.denied(command, self.wt)
-        self.denied("git -C %s push origin HEAD:main" % self.wt, self.main)
-        self.assertIsNone(self.gate("git push origin feat/x", self.wt))
-        self.assertIsNone(self.gate("git push -u origin HEAD", self.wt))
 
 
 class DevelopBaseTest(Repo):
@@ -172,17 +138,9 @@ class DevelopBaseTest(Repo):
         self.complete()
         self.assertIsNone(self.gate("git merge --ff-only feat/x", self.main))
 
-    def test_develop_으로_push_하면_기록을_본다(self):
-        reason = self.denied("git push origin HEAD:develop", self.wt)
-        self.assertIn("테스트", reason)
-        self.assertNotIn(self.NOT_IN_CHECK, reason)  # 합치는 곳은 base 다. 빠진 것은 모두 check 에도 나온다
-        self.complete()
-        self.assertIsNone(self.gate("git push origin HEAD:refs/heads/develop", self.wt))
-
     def test_기록의_base_가_아닌_곳으로_합치면_기록을_다_채워도_막는다(self):
         self.complete()
-        for command, cwd in (("git push origin HEAD:main", self.wt), ("git push origin feat/x:release", self.wt),
-                             ("git merge --ff-only feat/x", self.main), ("git -C %s merge feat/x" % self.main, self.wt)):
+        for command, cwd in (("git merge --ff-only feat/x", self.main), ("git -C %s merge feat/x" % self.main, self.wt)):
             reason = self.denied(command, cwd)
             self.assertIn(self.WRONG, reason, command)
             self.assertIn(self.NOT_IN_CHECK, reason, command)
@@ -197,15 +155,9 @@ class DevelopBaseTest(Repo):
         self.assertIsNone(self.gate("gh pr merge 3 --squash", self.wt, base="develop"))
         self.assertIsNone(self.gate("gh pr merge 3 --squash", self.wt))  # 대상 브랜치를 읽지 못하면 대조하지 않는다
 
-    def test_작업_브랜치_자신으로_push_하는_것은_병합이_아니다(self):
-        for command in ("git push origin HEAD:feat/x", "git push origin feat/x:refs/heads/feat/x", "git push -u origin HEAD"):
-            self.assertIsNone(self.gate(command, self.wt), command)
-
     def test_병합이_기록된_작업은_다른_곳으로_다시_합쳐도_보지_않는다(self):
         job(self.wt, "merged", "abc1234")
-        self.assertIsNone(self.gate("git push origin HEAD:main", self.wt))
         self.assertIsNone(self.gate("git merge feat/x", self.main))
-
 
     def test_앞_이름에_든_다른_브랜치로_합쳐도_자기_자신으로_보지_않는다(self):
         # base 가 아닌 main 에서 시작해 브랜치를 딴 기록은 앞 이름(branches)에 main 이 남는다
@@ -216,7 +168,6 @@ class DevelopBaseTest(Repo):
         state["branches"] = ["main"]
         with open(path, "w", encoding="utf-8") as f:
             json.dump(state, f)
-        self.assertIn(self.WRONG, self.denied("git push origin HEAD:main", self.wt))
         self.assertIn(self.WRONG, self.denied("git merge --ff-only feat/x", self.main))
 
 
@@ -235,8 +186,8 @@ class UnstartedTest(Repo):
         self.addCleanup(self.bin.cleanup)
 
     def test_시작하지_못한_기록도_병합을_막는다(self):
-        for command, cwd in (("gh pr merge 3 --squash", self.wt), ("git push origin HEAD:main", self.wt),
-                             ("git merge feat/x", self.main), ("gh pr merge 3 --squash", self.main)):
+        for command, cwd in (("gh pr merge 3 --squash", self.wt), ("git merge feat/x", self.main),
+                             ("gh pr merge 3 --squash", self.main)):
             reason = self.denied(command, cwd)
             self.assertIn("base 를 모른다", reason, command)
             self.assertIn("base: 기록에 없다", reason, command)

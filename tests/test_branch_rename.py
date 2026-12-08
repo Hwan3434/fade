@@ -11,10 +11,9 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import (ASK, GATE, PERMISSION, ROOT, STASH, commit_and_switch, fake_gh, git_repo, hook, job)
+from helpers import GATE, PERMISSION, ROOT, commit_and_switch, fake_gh, git_repo, hook, job
 
 AGENT_REPORT = os.path.join(ROOT, "hooks", "agent_report.py")
-USER_ASK = ["Bash(git rebase:*)", "Bash(git reset --hard:*)"]
 
 
 def git(cwd, *args):
@@ -89,15 +88,6 @@ class HookTest(Base):
         hook(AGENT_REPORT, json.dumps(payload, ensure_ascii=False))
         return glob.glob(os.path.join(self.cwd, ".git", "fade-jobs", "*", "agent-reports", "*.md"))
 
-    def ask_env(self):
-        home = tempfile.TemporaryDirectory()
-        self.addCleanup(home.cleanup)
-        config = os.path.join(home.name, "config")
-        os.makedirs(config)
-        with open(os.path.join(config, "settings.json"), "w", encoding="utf-8") as f:
-            json.dump({"permissions": {"ask": USER_ASK}}, f)
-        return dict(os.environ, HOME=home.name, CLAUDE_CONFIG_DIR=config, CLAUDE_PROJECT_DIR=self.cwd)
-
     def merge_env(self):
         bin_ = tempfile.TemporaryDirectory()
         self.addCleanup(bin_.cleanup)
@@ -108,30 +98,22 @@ class HookTest(Base):
         self.rename()
         self.assertEqual(len(self.report()), 1)
 
-    def test_병합_승인_창_stash_확인_규칙_훅이_job_을_찾는다(self):
-        self.rename()
-        self.assertEqual(self.decision(GATE, "gh pr merge 3 --squash", self.merge_env()), "deny")
-        self.assertEqual(self.decision(STASH, "git stash"), "deny")
-        self.assertEqual(self.decision(ASK, "git -c a=b rebase origin/main", self.ask_env()), "deny")
+    def permission(self):
         payload = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "cwd": self.cwd,
                    "tool_input": {"command": "git rebase origin/main"}}
-        out = json.loads(hook(PERMISSION, json.dumps(payload)).stdout)["hookSpecificOutput"]
-        self.assertEqual(out["decision"]["behavior"], "deny")
+        r = hook(PERMISSION, json.dumps(payload))
+        return json.loads(r.stdout)["hookSpecificOutput"]["decision"]["behavior"] if r.stdout.strip() else None
+
+    def test_병합_훅과_승인_창_훅이_job_을_찾는다(self):
+        self.rename()
+        self.assertEqual(self.decision(GATE, "gh pr merge 3 --squash", self.merge_env()), "deny")
+        self.assertEqual(self.permission(), "deny")
 
     def test_병합이_기록된_작업은_다른_브랜치에서_job_으로_보지_않는다(self):
         job(self.cwd, "merged", "abc1234")
         git(self.cwd, "switch", "-q", "-c", "feat/next")
         self.assertEqual(self.report(), [])
-        self.assertEqual(self.decision(ASK, "git -c a=b rebase origin/main", self.ask_env()), "ask")
-
-    def test_옛_이름으로의_push_는_저장_전에도_뒤에도_막고_지금_이름은_막지_않는다(self):
-        self.rename()
-        env = self.merge_env()
-        self.assertEqual(self.decision(GATE, "git push origin HEAD:feat/old", env), "deny")
-        self.assertIsNone(self.decision(GATE, "git push origin HEAD:feat/new", env))
-        job(self.cwd, "no-test", "장치 없음")
-        self.assertEqual(self.decision(GATE, "git push origin HEAD:feat/old", env), "deny")
-        self.assertIsNone(self.decision(GATE, "git push origin HEAD:feat/new", env))
+        self.assertIsNone(self.permission())
 
     def test_병합_전_기록이_남은_워크트리가_base_에_있으면_base_를_들이는_병합은_그_작업의_병합이_아니다(self):
         # 기록은 그대로 둔 채 이 워크트리가 base 로 돌아왔다. 다른 job 워크트리가 base 를 들이는 길(rebase 거부가 권하는
@@ -140,8 +122,7 @@ class HookTest(Base):
         other = os.path.join(self.cwd, ".claude", "worktrees", "w2")
         git(self.cwd, "worktree", "add", "-q", "-b", "feat/w2", other)
         self.assertEqual(job(other, "start", "--base=main", "다른 작업").returncode, 0)
-        for command in ("git merge main", "git pull origin main"):
-            self.assertIsNone(self.decision(GATE, command, self.merge_env(), cwd=other), command)
+        self.assertIsNone(self.decision(GATE, "git merge main", self.merge_env(), cwd=other))
 
 
 if __name__ == "__main__":

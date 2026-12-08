@@ -1,23 +1,19 @@
 #!/usr/bin/env python3
 """job 의 작업 브랜치를 합치는 병합 직전에 job 기록을 본다.
 
-보는 병합은 셋이다. `gh pr merge`(CI, PR 의 최신 커밋, PR 의 대상 브랜치도 본다), 다른 브랜치를 체크아웃한 곳에서 작업
-브랜치를 합치는 `git merge`, 작업 브랜치를 다른 브랜치로 보내는 `git push <원격> <src>:<dst>`. 합쳐지는 브랜치의 job 을
-먼저 찾고, 합치는 곳이 그 기록의 base 면 병합 조건을 보고, base 가 아니면 기록이 다 채워졌어도 막는다(base 는 작업마다
-start --base 로 적는다). 작업 브랜치 자신으로 보내는 push 는 병합이 아니다. job 기록이 없는 base 를 작업 브랜치로 합치는
-`git merge` 는 보지 않는다(충돌 풀기). 기록은 세션의 현재 폴더만이 아니라 명령이 가리키는 폴더(같은 명령 줄의 cd, git -C)와
-병합하는 브랜치가 체크아웃된 워크트리에서 찾는다. gh pr merge 는 PR 의 브랜치(headRefName)로 워크트리를 찾는다.
-병합 앞의 `gh pr create` 도 본다. 그 명령이 도는 job 워크트리의 HEAD 가 origin/<base>(--base·-B 가 있으면 그 값, 없으면
-기록의 base)와 충돌하면 막는다. 충돌한 PR 에서는 GitHub 이 병합 ref 를 만들지 못해 CI 가 돌지 않아서다. base 를 받아 오지
-못하거나 git 이 판정하지 못하면 막지 않는다. 이 판정은 세션 폴더의 기록으로 되돌아가지 않는다.
-job 기록이 있는 워크트리에서만 판정한다. 기록이 없는 곳이나 이 훅이 오류로 죽은 경우에는
-아무 판정도 내지 않고 Claude 의 평소 권한 흐름으로 넘긴다. 명령 줄을 해석하지 못하면 넘기되, 세션 폴더에 job 기록이
-있고 그 줄에 `gh pr merge` 가 명령으로 보이면 따로 부르라고 막는다. 실수를 막는 난간이지 보안 경계가 아니다.
+보는 병합은 둘이다. `gh pr merge`(CI, PR 의 최신 커밋, PR 의 대상 브랜치도 본다), 그리고 다른 브랜치를 체크아웃한 곳에서
+작업 브랜치를 합치는 `git merge`. 합쳐지는 브랜치의 job 을 먼저 찾고, 합치는 곳이 그 기록의 base 면 병합 조건을 보고,
+base 가 아니면 기록이 다 채워졌어도 막는다(base 는 작업마다 start --base 로 적는다). job 기록이 없는 base 를 작업 브랜치로
+합치는 `git merge` 는 보지 않는다(충돌 풀기). 기록은 세션의 현재 폴더만이 아니라 명령이 가리키는 폴더(같은 명령 줄의 cd,
+git -C)와 병합하는 브랜치가 체크아웃된 워크트리에서 찾는다. gh pr merge 는 PR 의 브랜치(headRefName)로 워크트리를 찾는다.
 막기 직전에, 막는 까닭인 기록이 PR 이 기록된 「PR 까지만」 기록이고 병합 기록이 없으면 gh 로 그 PR 을 본다. GitHub 에서
 병합(MERGED)됐으면 그 기록에 병합을 적고 막지 않는다(job.landed). 열려 있거나 닫혔거나 gh 로 보지 못하면 지금처럼 막는다.
+
+명령 줄은 shlex 로 낱말과 연산자를 나누는 것만으로 읽는다. bash 와 똑같이 읽으려 하지 않는다. heredoc 본문도 명령으로
+읽히고, 따옴표 묘기나 셸 변수, `bash -c` 로 감춘 명령은 잡지 못하며 잡으려 하지도 않는다. 실수를 막는 난간이지 보안 경계가
+아니다. shlex 가 못 읽은 줄과 훅이 예상하지 못한 오류로 죽은 줄은 run 의 한 규칙으로 다룬다. 삭제 훅도 같은 run 을 쓴다.
 """
-import datetime
-import glob
+import io
 import json
 import os
 import re
@@ -28,257 +24,70 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "job"))
 import job  # noqa: E402
 
+# 못 읽은 줄이나 훅 오류일 때 이 훅이 보는 낱말. 삭제 훅의 낱말과 겹치지 않아 한 줄을 두 훅이 함께 거부하지 않는다
+WORDS = re.compile(r"\bgh\s+pr\s+merge\b")
+UNREAD_HEAD = "fade merge_gate 훅이 이 명령 줄을 읽지 못했다."  # hooklog 가 이 머리로 이 훅의 거부를 가린다
+UNREAD = (" 명령을 나눠 단순하게 다시 쓴다(이 경우는 형태를 바꿔 다시 써도 된다). 커밋 메시지나 PR 본문 같은 긴 글은 "
+          "Write 도구로 파일에 써서 `-F` 나 `--body-file` 로 넘긴다. 그래도 막히면 멈추고 보고한다.")
+# 평소 거부 글에 붙인다. heredoc 본문도 명령으로 읽으니, 글이 명령으로 읽혀 막혔을 때 워커가 멈추지 않고 갈 길이다
+AS_FILE = (" heredoc 본문이나 따옴표 밖의 글이 명령으로 읽혀 막힌 것이면, 그 글을 Write 도구로 파일에 써서 `-F` 나 "
+           "`--body-file` 로 넘긴다.")
 PUNCTUATION = ";&|()<>\n"
 CONTROL = set(";&|()\n")  # 명령을 나누는 글자. < > 는 리다이렉트라 나누지 않는다
-# heredoc 의 시작(<< 의 자리에서 맞춘다). 끝 글은 따옴표를 쳤으면 따옴표 안 전부(END-NOTES, A.B), 아니면 글자나 _ 로
-# 시작하는 연산자와 따옴표가 아닌 글자들이다. 따옴표 없는 끝 글이 숫자면 시프트($((1<<2)))일 수 있어 치지 않는다
-HEREDOC = re.compile(r"<<(-?)\s*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z_][^\s;&|<>()'\"]*))")
-QUOTED = ";&|()<>\n"  # 따옴표 안이나 \ 뒤에 있으면 글자일 뿐인 연산자 글자
-HIDE = {ord(c): 0xE000 + i for i, c in enumerate(QUOTED)}  # 해석하는 동안 쓰는 사용 영역 글자
-SHOW = {v: k for k, v in HIDE.items()}
-# 해석하지 못한 명령 줄이 gh pr merge 를 부르는 것으로 보이는가: 명령 자리(줄 첫머리나 ; & | ( 뒤)의 gh pr merge.
-# grep "gh pr merge 같은 다른 명령의 인자는 치지 않는다
-MERGE_WORDS = re.compile(r"(?:^|[;&|(\n])\s*(?:\S*/)?gh\s+pr\s+merge(?![-\w])")
 
 
-def without_heredoc_bodies(command):
-    """heredoc 본문 줄과 끝 줄을 뺀다. 파일에 쓰는 글이 명령으로 읽히지 않게 한다. 명령 줄 전체를 한 번 훑으며 따옴표,
-    명령 치환($(...)), 산술($((...)), ((...)))의 안팎을 줄을 넘어 따라간다. 그래서 큰따옴표 안의 << 는 heredoc 이
-    아니지만, 큰따옴표 안 명령 치환("$(cat <<'EOF' ... EOF )", 백틱)의 << 는 heredoc 이다. $'...' 의 \' 는 따옴표를
-    닫지 않는다. 끝 글 뒤에 ) 가 붙은 끝 줄(EOF)")도 끝 줄이다. 주석 안은 보지 않는다."""
-    command = command.replace("\\\n", " ")
-    out, stack, pending, i, n = [], [], [], 0, len(command)
-    while i < n:
-        c, top = command[i], (stack[-1] if stack else None)
-        if top == "'":
-            if c == "'":
-                stack.pop()
-            out.append(c)
-            i += 1
-            continue
-        if c == "\\" and i + 1 < n:
-            out.append(command[i:i + 2])
-            i += 2
-            continue
-        if top == '"':
-            if c == '"':
-                stack.pop()
-            elif c == "`":
-                stack.append("`")
-            elif command.startswith("$(", i) and not command.startswith("$((", i):
-                stack.append("$(")
-                out.append("$(")
-                i += 2
-                continue
-            out.append(c)
-            i += 1
-            continue
-        if c == "\n" and pending:  # heredoc 을 연 줄이 끝났다: 본문 줄을 끝 줄까지 버린다
-            out.append(c)
-            i += 1
-            for strip_tabs, end in pending:
-                while i < n:
-                    j = command.find("\n", i)
-                    j = n if j < 0 else j
-                    start, line = i, command[i:j]
-                    i = min(j + 1, n)
-                    body = line.lstrip("\t") if strip_tabs else line
-                    if body.strip() == end:
-                        break
-                    # 명령 치환($( 나 백틱) 안에서 연 heredoc 만 EOF)" 줄에서 끝난다. 맨 위 heredoc 은 끝나지 않는다
-                    if any(s in ("$(", "`") for s in stack) and body.startswith(end) \
-                            and body[len(end):].lstrip().startswith(")"):
-                        i = start + (len(line) - len(body)) + len(end)  # EOF)" : 끝 글 뒤의 ) 부터 다시 읽는다
-                        break
-            pending = []
-            continue
-        if command.startswith("((", i) or command.startswith("$((", i):  # 산술: 그 안의 << 는 시프트다
-            k, depth = i + (c == "$"), 0
-            while k < n:
-                depth += {"(": 1, ")": -1}.get(command[k], 0)
-                k += 1
-                if depth == 0:
-                    break
-            out.append(command[i:k])
-            i = k
-            continue
-        if command.startswith("$'", i):  # $'...' 안의 \' 는 따옴표를 닫지 않는다
-            j = i + 2
-            while j < n and command[j] != "'":
-                j += 2 if command[j] == "\\" else 1
-            out.append(command[i:j + 1])
-            i = j + 1
-            continue
-        if c in "'\"":
-            stack.append(c)
-        elif c == "`":
-            if top == "`":
-                stack.pop()
-            else:
-                stack.append("`")
-        elif command.startswith("$(", i):
-            stack.append("$(")
-            out.append("$(")
-            i += 2
-            continue
-        elif c == "(":
-            stack.append("(")
-        elif c == ")" and stack and stack[-1] in ("$(", "("):
-            stack.pop()
-        elif c == "#" and (i == 0 or command[i - 1].isspace() or command[i - 1] in PUNCTUATION):
-            j = command.find("\n", i)
-            j = n if j < 0 else j
-            out.append(command[i:j])
-            i = j
-            continue
-        elif command.startswith("<<", i) and not command.startswith("<<<", i) and (i == 0 or command[i - 1] != "<"):
-            m = HEREDOC.match(command, i)
-            if m:
-                pending.append((m.group(1) == "-", next(g for g in m.groups()[1:] if g is not None)))
-                out.append(m.group(0))
-                i = m.end()
-                continue
-        out.append(c)
-        i += 1
-    return "".join(out)
+class Unread(ValueError):
+    """shlex 가 명령 줄을 읽지 못했다(닫히지 않은 따옴표 등)."""
 
 
-def without_comments(command):
-    """따옴표 밖에서 낱말 첫머리의 # 부터 그 줄 끝까지를 뺀다. 줄바꿈은 남겨 다음 줄을 새 명령으로 읽게 한다.
-    shlex 의 주석 처리는 줄바꿈까지 먹어 다음 줄을 앞 명령에 붙이고, 낱말 가운데의 # 도 주석으로 읽어 쓰지 않는다."""
-    out, quote, prev, i = [], None, "\n", 0
-    while i < len(command):
-        c = command[i]
-        if quote is None and c == "#" and (prev.isspace() or prev in PUNCTUATION):
-            end = command.find("\n", i)
-            if end < 0:
-                break
-            i = end
-            continue
-        if c == "\\" and quote != "'" and i + 1 < len(command):
-            out.append(command[i:i + 2])
-            prev, i = "\\", i + 2  # 이스케이프한 공백 뒤의 # 는 낱말 가운데다
-            continue
-        if c in "'\"" and quote in (None, c):
-            quote = None if quote else c
-        out.append(c)
-        prev, i = c, i + 1
-    return "".join(out)
+class Lines(io.StringIO):
+    """shlex 는 주석을 만나면 readline 으로 줄바꿈까지 버려 다음 줄을 앞 명령에 붙인다. 줄바꿈은 남긴다."""
 
-
-def without_ansi_c(command):
-    """따옴표 밖에서 시작하는 bash 의 $'...' 를 빈 따옴표로 바꾼다. shlex 가 못 읽는 꼴이라서다. 작은따옴표나
-    큰따옴표 안의 $' 와 주석은 그대로 둔다(주석 속 작은따옴표에 따옴표 상태가 흔들리지 않게 주석은 건너뛴다).
-    닫히지 않은 $' 는 그대로 둬 shlex 가 해석하지 못했다고 알리게 한다."""
-    out, quote, prev, i, n = [], None, "\n", 0, len(command)
-    while i < n:
-        c = command[i]
-        if quote is None and c == "#" and (prev.isspace() or prev in PUNCTUATION):
-            end = command.find("\n", i)
-            end = n if end < 0 else end
-            out.append(command[i:end])
-            prev, i = "#", end
-            continue
-        if quote is None and command.startswith("$'", i):
-            j = i + 2
-            while j < n and command[j] != "'":
-                j += 2 if command[j] == "\\" else 1
-            if j < n:
-                out.append("''")
-                prev, i = "'", j + 1
-                continue
-        if c == "\\" and quote != "'" and i + 1 < n:
-            out.append(command[i:i + 2])
-            prev, i = "\\", i + 2
-            continue
-        if c in "'\"" and quote in (None, c):
-            quote = None if quote else c
-        out.append(c)
-        prev, i = c, i + 1
-    return "".join(out)
-
-
-def hide_quoted(command):
-    """따옴표 안과 \\ 뒤의 연산자 글자를 사용 영역 글자로 바꾼다. shlex 는 따옴표를 벗긴 뒤 「">"」와 「>」를 같은 낱말로
-    내어, 따옴표로 묶은 글자를 리다이렉트나 명령 구분으로 읽게 된다. segments 가 나눈 뒤 되돌린다."""
-    out, quote, i, n = [], None, 0, len(command)
-    while i < n:
-        c = command[i]
-        if c == "\\" and quote != "'" and i + 1 < n:
-            out.append(c + command[i + 1].translate(HIDE))
-            i += 2
-            continue
-        if c in "'\"" and quote in (None, c):
-            quote = None if quote else c
-        out.append(c.translate(HIDE) if quote else c)
-        i += 1
-    return "".join(out)
-
-
-def segments(command):
-    """명령 줄의 단순 명령 조각(토큰 목록)들. joined 에서 잇는 글자를 뺀 것이다."""
-    return [seg for seg, _ in joined(command)]
+    def readline(self, *args):
+        start = self.tell()
+        line = super().readline(*args)
+        if line.endswith("\n"):
+            self.seek(start + len(line) - 1)
+        return line
 
 
 def tokens(command):
-    """명령 줄을 shlex 토큰으로 나눈다. heredoc 본문과 주석은 빼고, shlex 가 못 읽는 bash 의 $'...' 는 빈 따옴표로 바꾼다.
-    따옴표 안이나 \\ 뒤의 연산자 글자는 숨겨 둔다(낱말은 SHOW 로 되돌려 쓴다).
-    해석하지 못하면 ValueError."""
-    # 리다이렉트에 붙은 fd 번호(2>, 1>&2)를 뗀다. shlex 는 「3 >」과 「3>」을 같은 낱말로 나눠, 나눈 뒤에는
-    # 띄어 쓴 인자(gh pr merge 3 >/dev/null 의 PR 번호)와 가를 수 없다
-    command = re.sub(r"(?<![\w$\"'/.~-])\d+(?=[<>])", "", without_heredoc_bodies(command))
-    lex = shlex.shlex(hide_quoted(without_comments(without_ansi_c(command))), posix=True,
-                      punctuation_chars=PUNCTUATION)
+    """명령 줄의 낱말과 연산자. 주석(낱말 가운데의 # 도)은 뺀다. 못 읽으면 Unread."""
+    # 리다이렉트에 붙은 fd 번호(2>&1 의 2)를 뗀다. 나눈 뒤에는 띄어 쓴 인자(gh pr merge 3 >log 의 3)와 가를 수 없다
+    command = re.sub(r"(?<![\w$\"'/.~-])\d+(?=[<>])", "", command)
+    lex = shlex.shlex(Lines(command), posix=True, punctuation_chars=PUNCTUATION)
     lex.whitespace_split = True
     lex.whitespace = " \t\r"  # 줄바꿈은 명령을 나누는 글자로 읽는다
-    lex.commenters = ""
-    return list(lex)
+    try:
+        return list(lex)
+    except ValueError as e:
+        raise Unread(str(e))
 
 
-def joined(command, assigned=None):
-    """명령 줄을 실제로 실행될 단순 명령 조각(토큰 목록)과 그 뒤를 잇는 글자의 짝들로 나눈다. 앞에 붙은 환경 변수 지정과 리다이렉트(그 대상까지)는
-    뗀다. 인용된 글자, heredoc 본문, 주석은 명령으로 치지 않는다. 해석하지 못하면 ValueError.
-    shlex 가 못 읽는 bash 의 $'...' 는 빈 따옴표로 바꿔 읽는다. 인용된 글자라 명령으로 치지 않는 것은 같다.
-    assigned 목록을 주면 변수 지정만 있는 조각(`D=/경로;`)을 (그 뒤에 올 조각의 번호, 이름, 값)으로 담는다."""
-    segment, found, skip = [], [], False
+def segments(command):
+    """명령 줄을 (단순 명령의 낱말들, 그 뒤를 잇는 연산자)로 나눈다. 리다이렉트는 그 대상째 뗀다."""
+    out, seg, skip = [], [], False
     for tok in tokens(command) + [";"]:
-        if tok and set(tok) <= CONTROL:
-            alone = []
-            while segment and "=" in segment[0] and not segment[0].startswith("-"):
-                alone.append(segment[0].split("=", 1))
-                segment = segment[1:]
-            if not segment and assigned is not None:  # 명령 앞에 붙은 지정(D=x cmd)은 그 명령에만 듣는다
-                assigned += [(len(found), name, value) for name, value in alone]
-            if segment:
-                found.append((segment, tok))  # 조각과 그 뒤를 잇는 글자(&&, ;, ||, 줄바꿈 등)
-            segment, skip = [], False
+        if set(tok) <= CONTROL:
+            if seg:
+                out.append((seg, tok))
+            seg, skip = [], False
         elif skip:
-            skip = False  # 리다이렉트의 대상
-        elif tok and set(tok) <= set("<>&"):
-            skip = True  # 리다이렉트(>/dev/null, 2>&1, < f). 따옴표로 묶은 글자는 hide_quoted 가 숨겨 여기 오지 않는다
+            skip = False
+        elif set(tok) <= set("<>&"):
+            skip = True
         else:
-            segment.append(tok.translate(SHOW))
-    return found
+            seg.append(tok)
+    return out
 
 
 # git 의 전역 옵션 가운데 띄어 쓴 값을 받는 것. located 가 값째 뗀다
-GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"}
-PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
+GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 MERGE_VALUE_OPTIONS = {"-m", "-F", "-s", "-X", "--strategy", "--strategy-option", "--file"}
 RESERVED = {"!", "{", "if", "then", "elif", "else", "while", "until", "do"}
 # 명령을 감싸는 명령과 그 옵션 가운데 값을 받는 것. job.py 의 log·red 와 같은 표다. timeout 은 옵션 뒤에 시간 하나를 더 받는다
 WRAPPERS = job.WRAPPERS
 WRAPPER_ARGS = {"timeout": 1}
-
-
-def looks_up(seg):
-    """`command -v cat`, `command -pv cat`, `command -p -V cat` 처럼 명령을 찾기만 하고 돌리지 않는 command 인가."""
-    for a in seg[1:]:
-        if a == "--" or not a.startswith("-"):
-            return False
-        if "v" in a or "V" in a:
-            return True
-    return False
 
 
 def unwrapped(seg):
@@ -289,7 +98,7 @@ def unwrapped(seg):
             seg.pop(0)
             continue
         name = os.path.basename(seg[0])
-        if name not in WRAPPERS or (name == "command" and looks_up(seg)):
+        if name not in WRAPPERS:
             break
         seg.pop(0)
         while seg and seg[0].startswith("-") and seg[0] != "-":
@@ -298,74 +107,36 @@ def unwrapped(seg):
                 break
             if a in WRAPPERS[name] and seg:
                 seg.pop(0)
-        if name == "env" and seg and seg[0] == "-":
-            seg.pop(0)
         del seg[:WRAPPER_ARGS.get(name, 0)]
     return seg
 
 
-def expand_home(value, home=None, cwd=None):
-    """`~`, `$HOME`, `${HOME}` 로 시작하는 경로의 그 머리를 홈으로, cwd 를 알면 `$PWD`, `${PWD}`, `$(pwd)`, `` `pwd` `` 를
-    그 폴더로 펼친다. 세 훅이 같은 것을 쓴다. 그 밖의 셸 변수는 펼치지 않는다."""
+def expand_home(value, home=None):
+    """`~`, `$HOME`, `${HOME}` 로 시작하는 경로의 그 머리를 홈으로 펼친다. 그 밖의 셸 변수는 펼치지 않는다."""
     home = home or os.path.expanduser("~")
     for var in ("${HOME}", "$HOME", "~"):
         if value == var or value.startswith(var + "/"):
             return home + value[len(var):]
-    for var in ("${PWD}", "$PWD", "$(pwd)", "`pwd`"):
-        if cwd and (value == var or value.startswith(var + "/")):
-            return cwd + value[len(var):]
     return value
-
-
-def expand_assigned(value, known):
-    """같은 명령 줄에서 앞서 정한 셸 변수(`D=/경로; cd $D/repo`)를 그 값으로 펼친다. 모르는 변수는 그대로 둔다."""
-    return re.sub(r"\$(\w+)|\$\{(\w+)\}", lambda m: known.get(m.group(1) or m.group(2), m.group(0)), value)
-
-
-def job_command(seg):
-    """`job.py <명령> ...` 의 명령 이름. 아니면 None. 감싸서 부른 것(python3 -W x, uv run)도 치도록 조각 어디에 있든
-    job.py 뒤의 낱말을 본다. 리뷰 훅도 같은 것을 쓴다."""
-    for i, tok in enumerate(seg[:-1]):
-        if os.path.basename(tok) == "job.py":
-            return seg[i + 1]
-    return None
-
-
-def seconds(stamp):
-    """세션 기록 줄의 시각(ISO)을 초로. 읽지 못하면 None."""
-    try:
-        return datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
-    except (AttributeError, ValueError):
-        return None
-
-
-def transcript_files(transcript):
-    """세션 기록 파일과 그 하위 에이전트 기록 파일들."""
-    return [transcript] + sorted(glob.glob(os.path.join(transcript[:-len(".jsonl")], "subagents", "*.jsonl")))
 
 
 def folder(base, value, lexical=False):
     """cd 나 git -C 의 값으로 간 폴더. 셸 변수처럼 펼칠 수 없거나 없는 폴더면 None(알 수 없음)이다.
-    lexical 이면 없는 폴더도 글자 그대로의 경로로 푼다(같은 줄에서 mkdir 한 폴더). `$HOME`, `${HOME}` 은 홈으로 펼친다."""
-    value = expand_home(value, cwd=base)
-    if "$" in value or "`" in value or (base is None and not os.path.isabs(os.path.expanduser(value))):
+    lexical 이면 없는 폴더도 글자 그대로의 경로로 푼다(같은 줄에서 mkdir 한 폴더)."""
+    value = expand_home(value)
+    if "$" in value or "`" in value or (base is None and not os.path.isabs(value)):
         return None
-    path = os.path.normpath(os.path.join(base or "/", os.path.expanduser(value)))
+    path = os.path.normpath(os.path.join(base or "/", value))
     return path if lexical or os.path.isdir(path) else None
 
 
-def located(command, cwd, lexical=False, keep_values=False):
-    """명령 줄의 단순 명령 조각마다 (그 조각이 도는 폴더, 토큰들)을 돌려준다. 같은 명령 줄의 cd 를 따라가고,
-    git 의 -C 는 그 조각의 폴더로 읽어 토큰에서 뗀다. 값을 받는 git 전역 옵션(-c 등)도 값째 떼고, keep_values 면
-    -C 까지 값째 남긴다. 셸 예약어, 감싸는 명령, 리다이렉트는 뗀다.
-    폴더를 알 수 없으면(셸 변수, 없는 폴더) 그 조각의 폴더는 None 이다. 부르는 쪽이 세션 폴더로 판정한다.
-    같은 명령 줄에서 앞서 정한 셸 변수는 펼친다. 줄 밖에서 정한 변수는 알 수 없다.
-    리다이렉트는 segments 가 이미 뗐다."""
-    out, assigned, known = [], [], {}
-    for i, (seg, join) in enumerate(joined(command, assigned)):
-        for at, var, value in assigned:
-            if at == i:
-                known[var] = expand_assigned(value, known)
+def located(command, cwd, lexical=False):
+    """명령 줄의 단순 명령 조각마다 (그 조각이 도는 폴더, 낱말들). 같은 줄의 단순한 `cd <경로>` 를 따라가고, git 의 -C 는
+    그 조각의 폴더로 읽는다. git 전역 옵션의 값, 셸 예약어, 감싸는 명령, 리다이렉트는 뗀다. 폴더를 알 수 없으면(셸 변수,
+    없는 폴더) None 이다. lexical 이면 && 로 이은 cd 의 없는 폴더는 글자 그대로 푼다(cd 가 실패하면 && 뒤는 돌지 않는다).
+    못 읽으면 Unread."""
+    out = []
+    for seg, join in segments(command):
         seg = unwrapped(seg)
         if not seg:
             continue
@@ -373,9 +144,6 @@ def located(command, cwd, lexical=False, keep_values=False):
         if name == "cd":
             target = next((a for a in seg[1:] if not a.startswith("-") or a == "-"), "~")
             if target != "-":
-                # 없는 폴더를 글자 그대로 푸는 것은 && 로 이을 때뿐이다. cd 가 실패하면 && 뒤는 돌지 않지만,
-                # ; || 줄바꿈 뒤는 앞 폴더에서 돈다
-                target = expand_assigned(target, known)
                 cwd = folder(cwd, target) or (folder(cwd, target, True) if lexical and join.startswith("&&") else None)
             continue
         here = cwd
@@ -386,9 +154,7 @@ def located(command, cwd, lexical=False, keep_values=False):
                 if a in GIT_VALUE_OPTIONS and rest:
                     value = rest.pop(0)
                     if a == "-C":
-                        here = folder(here, expand_assigned(value, known), lexical)
-                    if keep_values:
-                        args += [a, value]
+                        here = folder(here, value, lexical)
                     continue
                 args.append(a)
             seg = args + rest
@@ -466,8 +232,7 @@ def into(found, dest):
 
 
 def git_words(seg):
-    """located 가 준 git 조각의 하위 명령과 그 뒤 낱말. 값 없는 전역 옵션(--no-pager, -P, --git-dir=x)을 뗀다.
-    git 조각이 아니면 빈 목록."""
+    """located 가 준 git 조각의 하위 명령과 그 뒤 낱말. 값 없는 전역 옵션(--no-pager, -P)을 뗀다. git 조각이 아니면 빈 목록."""
     if not seg or os.path.basename(seg[0]) != "git":
         return []
     rest = seg[1:]
@@ -477,21 +242,21 @@ def git_words(seg):
 
 
 def merge_base_note(base):
-    """base 와의 충돌을 푸는 길. rebase 거부와 충돌한 PR 열기 거부가 같은 글을 쓴다."""
+    """base 와의 충돌을 푸는 길. rebase 를 거부할 때 쓴다."""
     return ("base 와의 충돌은 `git fetch origin %s` 뒤 `git merge origin/%s` 로 풀고, 바뀐 HEAD 에서 green, 리뷰, "
             "그리고 `job.py check` 가 낡았다고 알리는 증거와 써 보기를 다시 한다. 묻고 멈추지 않는다." % (base, base))
 
 
 def rebase_note(state):
-    """job 에서 rebase 를 거부할 때 덧붙이는 다른 길. 새 PreToolUse 훅(ask_gate)과 승인 창 훅이 같은 글을 쓴다."""
+    """job 에서 rebase 를 거부할 때 덧붙이는 다른 길. 승인 창 훅이 쓴다."""
     return " 이미 push 한 브랜치는 force push 없이 이력을 다시 쓸 수 없다. " + merge_base_note(state.get("base") or "<base>")
 
 
 def rebases(command, cwd):
-    """명령 줄에 git rebase 조각이 있는가. 해석하지 못하면 False."""
+    """명령 줄에 git rebase 조각이 있는가. 못 읽으면 False."""
     try:
         return any(git_words(seg)[:1] == ["rebase"] for _, seg in located(command, cwd))
-    except ValueError:
+    except Unread:
         return False
 
 
@@ -503,32 +268,19 @@ def merged_from(wt):
 
 
 def git_targets(here, seg):
-    """`git merge`·`git push` 조각이 작업 브랜치를 다른 브랜치로 들이는 job 마다 (기록, 워크트리, 빠진 것들)."""
-    seg = seg[:1] + git_words(seg)
-    if len(seg) < 2 or os.path.basename(seg[0]) != "git" or seg[1] not in ("merge", "pull", "push"):
+    """`git merge` 조각이 작업 브랜치를 다른 브랜치로 들이는 job 마다 (기록, 워크트리, 빠진 것들)."""
+    words = git_words(seg)
+    if words[:1] != ["merge"]:
         return []
-    values = PUSH_VALUE_OPTIONS if seg[1] == "push" else MERGE_VALUE_OPTIONS
-    args, rest = [], seg[2:]
+    args, rest = [], words[1:]
     while rest:
         a = rest.pop(0)
-        if a in values:
+        if a in MERGE_VALUE_OPTIONS:
             rest = rest[1:]
         elif not a.startswith("-"):
             args.append(a)
-    if seg[1] in ("merge", "pull"):
-        # pull 은 첫 인자가 원격이고 그 뒤가 합칠 브랜치다. 체크아웃한 브랜치가 없으면(detached) 합치는 곳은 브랜치가 아니다
-        dest = job.branch(here)
-        found = [into(merged_from(worktree_of(here, b)), dest) for b in (args if seg[1] == "merge" else args[1:])]
-    else:
-        found = []
-        for spec in args[1:]:
-            src, _, dst = spec.lstrip("+").partition(":")
-            if dst.startswith("refs/") and not dst.startswith("refs/heads/"):
-                continue  # 태그 같은 브랜치가 아닌 곳
-            dst = dst[len("refs/heads/"):] if dst.startswith("refs/heads/") else dst
-            src_job = job_at(here) if src in ("HEAD", "@", job.branch(here)) else job_at(worktree_of(here, src))
-            found.append(into(src_job, dst))
-    return [f for f in found if f]
+    dest = job.branch(here)  # 체크아웃한 브랜치가 없으면(detached) 합치는 곳은 브랜치가 아니다
+    return [f for f in (into(merged_from(worktree_of(here, b)), dest) for b in args) if f]
 
 
 def pr_branch(cwd, merge_args):
@@ -614,81 +366,8 @@ def head_problem(cwd, merge_args):
             "맞춘 뒤 그 커밋에서 다시 검증하고 병합한다" % (job.short(remote), job.short(local)))
 
 
-# gh pr create 의 옵션 가운데 띄어 쓴 값을 받는 것. 값을 --base 로 읽지 않게 값째 건너뛴다
-CREATE_VALUE_FLAGS = {"-a", "--assignee", "-B", "--base", "-b", "--body", "-F", "--body-file", "-H", "--head",
-                      "-l", "--label", "-m", "--milestone", "-p", "--project", "-r", "--reviewer", "-R", "--repo",
-                      "-T", "--template", "-t", "--title", "--recover"}
-
-
-def create_base(args):
-    """`gh pr create` 의 인자에서 --base·-B 의 값. 없으면 None."""
-    args, base = list(args), None
-    while args:
-        a = args.pop(0)
-        if a in ("--base", "-B"):
-            base = args.pop(0) if args else None
-        elif a.startswith("--base="):
-            base = a[len("--base="):]
-        elif a.startswith("-B") and not a.startswith("--"):
-            base = a[2:].lstrip("=")
-        elif a in CREATE_VALUE_FLAGS and args:
-            args.pop(0)
-    return base
-
-
-def conflicts(wt, base):
-    """wt 의 HEAD 가 origin 의 base 와 충돌하면 충돌한 파일들. 충돌이 없거나, base 를 받아 오지 못했거나, git 이
-    판정하지 못하면(merge-tree --write-tree 를 모르는 git, 시간 초과) 빈 목록이다.
-    refspec 을 적어 받아 한 브랜치만 받는 clone 에서도 origin/<base> 를 최신으로 맞춘다."""
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    try:
-        fetched = subprocess.run(["git", "fetch", "-q", "origin", "+refs/heads/%s:refs/remotes/origin/%s" % (base, base)],
-                                 cwd=wt, capture_output=True, text=True, timeout=30, env=env)
-        if fetched.returncode != 0:
-            return []
-        r = subprocess.run(["git", "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only",
-                            "--no-messages", "HEAD", "refs/remotes/origin/" + base],
-                           cwd=wt, capture_output=True, text=True, errors="replace", timeout=30)
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    if r.returncode != 1:  # 0 은 충돌 없음, 그 밖은 git 이 판정하지 못한 것이다
-        return []
-    files = r.stdout.split("\n")[1:]  # 첫 줄은 만든 tree 다
-    return [f for f in files if f] or ["(파일을 읽지 못했다)"]
-
-
-def create_problem(here, seg):
-    """`gh pr create` 조각이 base 와 충돌한 job 워크트리에서 도는가. 그렇다면 [(기록, 워크트리, [이유], 충돌 파일들)].
-    세션 폴더로 되돌아가지 않는다. 다른 레포로 cd 한 줄이나 폴더를 알 수 없는 줄은 판정하지 않는다."""
-    found = here is not None and job_at(here)
-    if not found:
-        return []
-    state, wt = found
-    base = create_base(seg[3:]) or state.get("base")
-    files = base and conflicts(wt, base)
-    if not files:
-        return []
-    reason = ("이 작업의 HEAD 가 origin/%s 와 충돌한다(%s). 충돌한 채로 연 PR 은 GitHub 이 병합 ref 를 만들지 못해 CI 가 "
-              "돌지 않는다. %s 그 뒤 push 하고 PR 을 연다." %(base, ", ".join(files), merge_base_note(base)))
-    return [(state, wt, [reason], files)]
-
-
-def problems(command, cwd):
-    """명령 줄이 base 로 들이는 job 마다 빠진 것을 모은다. (기록, 워크트리, 빠진 것들) 의 목록이고,
-    충돌한 채로 PR 을 여는 조각은 넷째 칸에 충돌 파일들이 붙는다."""
-    out = []
-    for here, seg in located(command, cwd):
-        try:  # 한 조각의 판정이 실패해도 같은 줄의 다른 병합 판정은 남긴다
-            out += judge(here, seg, cwd)
-        except Exception as e:
-            print("fade merge_gate: %s 조각을 판정하지 못했다: %s" % (" ".join(seg[:3]), e), file=sys.stderr)
-    return [o for o in out if o[2] and live(o[:2])]  # 막을 것이 남은 조각만 PR 이 병합된 「PR 까지만」 기록인지 본다
-
-
 def judge(here, seg, cwd):
     """한 조각이 base 로 들이는 job 들의 (기록, 워크트리, 빠진 것들)."""
-    if len(seg) >= 3 and os.path.basename(seg[0]) == "gh" and seg[1:3] == ["pr", "create"]:
-        return create_problem(here, seg)
     if len(seg) >= 3 and os.path.basename(seg[0]) == "gh" and seg[1:3] == ["pr", "merge"]:
         # 폴더를 알 수 없거나(셸 변수, 없는 폴더) 그 폴더에서 기록을 못 찾으면(기록 없는 다른 레포 포함) 세션 폴더의 기록을 본다
         found = gh_target(here, seg[3:]) or (here != cwd and gh_target(cwd, seg[3:]))
@@ -697,44 +376,60 @@ def judge(here, seg, cwd):
         state, wt = found
         return [(state, wt, job.missing(state, wt) + [p for p in (base_problem(wt, seg[3:], state), ci_problem(wt, seg[3:]),
                                                                   head_problem(wt, seg[3:])) if p])]
-    if here is None:
-        # 폴더를 알 수 없는 git merge·pull·push(셸 변수, 실패했을 수 있는 cd 뒤)는 세션 폴더에서 도는 것으로 본다.
-        # 실패한 cd 뒤의 ; || 줄바꿈은 앞 폴더(세션 폴더)에서 돈다. 삭제 훅이 「앞 폴더일 수 있다」로 막는 것과 같다
-        here = cwd
-    return git_targets(here, seg)
+    # 폴더를 알 수 없는 git merge(셸 변수, 실패했을 수 있는 cd 뒤)는 세션 폴더에서 도는 것으로 본다
+    return git_targets(cwd if here is None else here, seg)
 
 
-def main():
+def problems(command, cwd):
+    """명령 줄이 base 로 들이는 job 마다 빠진 것을 모은다. (기록, 워크트리, 빠진 것들) 의 목록."""
+    out = []
+    for here, seg in located(command, cwd):
+        out += judge(here, seg, cwd)
+    return [o for o in out if o[2] and live(o[:2])]  # 막을 것이 남은 조각만 PR 이 병합된 「PR 까지만」 기록인지 본다
+
+
+def reason(command, cwd):
+    """막을 병합이면 거부 글, 아니면 None."""
+    found = problems(command, cwd)
+    if not found:
+        return None
+    left = found[0][2]
+    # base 가 어긋난 줄(wrong_base, base_problem)만 check 에 나오지 않는다. 그 줄이 있을 때만 그 안내를 붙인다
+    off_base = any(m.startswith(WRONG_BASE.split("%s")[0]) for m in left)
+    return ("fade job 의 병합 조건이 채워지지 않았다.\n" + "\n".join("- " + m for m in left) +
+            "\n채운 뒤 `job.py check` 로 빠진 것이 없는지 보고 다시 병합한다. " +
+            ("합치는 곳이 base 가 아니라는 줄은 check 에 나오지 않으니 기록의 base(`job.py show` 의 base 줄)에 합친다. "
+             if off_base else "") + "채울 수 없으면 병합하지 않고 보고한다." + AS_FILE)
+
+
+def run(name, head, words, judge):
+    """두 Bash 훅(이 훅과 삭제 훅)의 main. judge(명령, 세션 폴더)가 낸 거부 글이 있으면 거부한다.
+    shlex 가 못 읽었거나(Unread) judge 가 예상하지 못한 오류로 죽었으면, 그 훅의 낱말(words)이 줄에 있을 때만
+    「읽지 못했다」로 거부하고 없으면 판정하지 않는다. job 기록과 상관없이 모든 세션에 건다. 못 읽은 줄은 stderr 를 남기지
+    않고, 예상하지 못한 오류는 stderr 에 `fade <훅>:` 을 남긴다. Bash 가 아니거나 명령이 비었으면 판정하지 않는다."""
     data = json.load(sys.stdin)
     if data.get("tool_name") != "Bash":
         return
-    command, session = data.get("tool_input", {}).get("command", ""), data.get("cwd") or os.getcwd()
+    command = (data.get("tool_input") or {}).get("command")
+    if not command or not isinstance(command, str):
+        return
     try:
-        found = problems(command, session)
-    except ValueError:  # 셸은 받지만 해석기가 못 읽는 줄. 병합 조건을 볼 수 없다
-        here = MERGE_WORDS.search(command) and job_at(session)
-        if not here or not live(here):
-            return
-        reason = "fade 병합 훅이 이 명령 줄을 해석하지 못했다. `gh pr merge` 를 다른 명령과 잇지 않고 따로 부른다."
-    else:
-        if not found:
-            return
-        left = found[0][2]
-        if len(found[0]) > 3:  # 충돌한 채로 PR 을 열려 했다
-            reason = "fade job: " + left[0]
-        else:
-            # base 가 어긋난 줄(wrong_base, base_problem)만 check 에 나오지 않는다. 그 줄이 있을 때만 그 안내를 붙인다
-            off_base = any(m.startswith(WRONG_BASE.split("%s")[0]) for m in left)
-            reason = "fade job 의 병합 조건이 채워지지 않았다.\n" + "\n".join("- " + m for m in left) + \
-                     "\n채운 뒤 `job.py check` 로 빠진 것이 없는지 보고 다시 병합한다. " + \
-                     ("합치는 곳이 base 가 아니라는 줄은 check 에 나오지 않으니 기록의 base(`job.py show` 의 base 줄)에 합친다. "
-                      if off_base else "") + "채울 수 없으면 병합하지 않고 보고한다."
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                             "permissionDecisionReason": reason}}, ensure_ascii=False))
+        why = judge(command, data.get("cwd") or os.getcwd())
+    except Exception as e:
+        if not isinstance(e, Unread):
+            print("fade %s: %s" % (name, e), file=sys.stderr)
+        why = head + UNREAD if words.search(command) else None
+    if why:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                 "permissionDecisionReason": why}}, ensure_ascii=False))
+
+
+def main():
+    run("merge_gate", UNREAD_HEAD, WORDS, lambda command, cwd: reason(command, cwd))
 
 
 if __name__ == "__main__":
     try:
         main()
-    except Exception as e:  # 훅이 죽으면 막지도 허용하지도 않는다
+    except Exception as e:  # 입력이 깨지는 등 명령을 읽기 전에 죽으면 막지도 허용하지도 않는다
         print("fade merge_gate: %s" % e, file=sys.stderr)
