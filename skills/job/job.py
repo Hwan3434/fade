@@ -82,6 +82,11 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
                                          -diff, binary 로 표시한 파일은 두 diff 에서 빼고 이름과 줄 수를 알린다. 표시는
                                          base 의 .gitattributes 에서만 읽는다(이 브랜치가 더한 표시는 병합 뒤부터 듣는다). bug.patch 가
                                          20000바이트를 넘으면 파일 경계에서 나눈 조각을 .fade-review/parts/ 에도 쓴다.
+                                         <base> 가 브랜치 이름이고 원격 origin 이 있으면 git fetch 로 origin/<base> 를 받아 와
+                                         그것과 견주고 첫 줄에 「(origin/<base> 과 견줌)」을 붙인다(로컬 base 브랜치는 낡기 쉽다).
+                                         받아 오지 못하면 이미 있는 origin/<base> 와, 그것도 없으면 로컬 브랜치와 견주고 한 줄
+                                         알린다. 원격 추적 이름(origin/main, upstream/main), refs/ 로 시작하는 이름(로컬 브랜치를
+                                         꼭 쓰려면 refs/heads/<base>), 커밋은 받은 그대로 견준다
                                          앞서 본 커밋 뒤에 base 를 merge 했으면 두 diff 는 그 커밋에 merge 가 들인 base 쪽
                                          부모를 git merge-tree --write-tree 로 합친 트리와 HEAD 의 차이다. base 쪽 다른 PR 의
                                          변경은 들지 않고, 충돌을 푼 줄은 더한 줄로, 충돌 표시(<<<<<<< 등)는 지운 줄로 나온다.
@@ -1739,12 +1744,42 @@ def only_files(patch, paths):
                    if c.startswith("diff --git ") and patch_file(c.split("\n", 1)[0]) in paths)
 
 
-def review_files(cwd, state, base):
+def compared_base(cwd, base):
+    """review-files 가 견줄 ref. 워커는 워크트리에서 돌고 메인 체크아웃의 로컬 base 브랜치는 거의 갱신되지 않아, 로컬
+    브랜치와 견주면 원격 base 에 이미 든 다른 PR 의 파일까지 섞인다. 그래서 받은 것이 브랜치 이름이고 원격 origin 이
+    있으면 origin/<base> 를 받아 와 그것과 견준다. 원격 추적 이름(origin/main, upstream/main)과 refs/ 로 시작하는 이름
+    (로컬 브랜치를 꼭 쓰려면 refs/heads/<base>)은 받은 그대로, SHA, HEAD~1, 태그, 없는 이름도 받은 그대로 둔다.
+    (견줄 ref, 출력에 붙일 이름(받은 그대로면 None), 받아 오지 못한 알림)."""
+    as_given = (base, None, "")
+    if base.startswith("refs/") or has_ref(cwd, "refs/remotes/" + base):
+        return as_given
+    remote = "refs/remotes/origin/" + base
+    if not (has_ref(cwd, "refs/heads/" + base) or has_ref(cwd, remote)):
+        return as_given
+    if subprocess.run(["git", "remote", "get-url", "origin"], cwd=cwd, capture_output=True).returncode != 0:
+        return as_given
+    # 병합 훅의 PR 열기 충돌 검사와 같게 받는다. 묻는 창 없이, 시간 제한을 두고, 한 브랜치만 받는 clone 에서도 맞게 refspec 을 적는다
+    try:
+        fetched = subprocess.run(["git", "fetch", "-q", "origin", "+refs/heads/%s:%s" % (base, remote)], cwd=cwd,
+                                 capture_output=True, text=True, timeout=30, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+        why = "" if fetched.returncode == 0 else \
+            (fetched.stderr.strip().split("\n") or [""])[0] or "종료 코드 %d" % fetched.returncode
+    except subprocess.TimeoutExpired:
+        why = "30초 안에 끝나지 않았다"
+    if has_ref(cwd, remote):
+        note = "origin/%s 을 받아 오지 못했다(%s). 이미 있는 origin/%s 과 견준다" % (base, why, base) if why else ""
+        return remote, "origin/" + base, note
+    return base, None, "origin/%s 을 받아 오지 못했다(%s). 로컬 %s 과 견준다" % (base, why, base)
+
+
+def review_files(cwd, state, given):
     """리뷰어는 읽기 도구만 있어 작업 폴더 밖을 읽으려면 승인이 필요하고, 데스크톱 앱은 파일 도구로 git 폴더에
     쓰는 것을 막는다. 그래서 워크트리 안에 두되, 안의 .gitignore 가 폴더째 git 에서 빼게 한다.
     명세 리뷰어를 띄울지는 정하지 않는다. 부르는 쪽이 판단하도록 크기와 바뀐 파일만 알린다."""
     refuse_uncommitted(cwd, "review-files 를 다시 돈다")
     top = top_dir(cwd)
+    # 이 안에서 base 를 쓰는 곳(diff, 바뀐 파일, .gitattributes 표시, 줄 수, merge 한 base 쪽 부모 판정)은 모두 이 ref 를 쓴다
+    base, label, fetch_note = compared_base(top, given)
     # 줄 수도 base 의 표시로 센다(이 브랜치가 더한 -diff 로 줄 수에서 빠지지 않게). 옛 git 이면 작업 트리의 표시로 센다
     numstat = ["git", "-c", "core.quotePath=false", "--attr-source=" + base, "diff", "--numstat", base + "...HEAD", "--"]
     stat = subprocess.run(numstat, cwd=top, capture_output=True, text=True)
@@ -1813,7 +1848,8 @@ def review_files(cwd, state, base):
         with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
             f.write(text)
     state["review_files"]["contents"] = worktree_contents(cwd)
-    print("base 와의 diff: 파일 %d개, 더한 줄 %d + 뺀 줄 %d = %d줄" % (len(rows), added, removed, added + removed))
+    print("base 와의 diff%s: 파일 %d개, 더한 줄 %d + 뺀 줄 %d = %d줄"
+          % ("(%s 과 견줌)" % label if label else "", len(rows), added, removed, added + removed))
     print("diff.patch: " + ("고친 부분만(명세 리뷰어가 본 %s%s 뒤의 diff)" % (short(since), merged_text(spec_side))
                             if spec_from else "전체(base 와의 diff)"))
     print(stat.stdout.rstrip("\n"))
@@ -1840,7 +1876,9 @@ def review_files(cwd, state, base):
         print(old_git)
     if unread_marks:
         print("base(%s)의 .gitattributes 표시를 읽지 못해 아무 파일도 빼지 않았다(git check-attr --source 는 git 2.40 부터): %s"
-              % (base, unread_marks))
+              % (label or base, unread_marks))
+    if fetch_note:
+        print(fetch_note)
     if any(os.path.basename(n) == ".gitattributes" for n in whole):
         print("이 브랜치가 .gitattributes 를 바꿨다. 리뷰에서 뺄 파일은 base 의 표시로만 정하니, 이 브랜치에서 더한 표시는 "
               "병합된 뒤의 작업부터 듣는다. 그 변경 자체는 bug.patch 에 든다")
