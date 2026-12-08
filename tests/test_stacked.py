@@ -171,7 +171,10 @@ class CheckTest(Base):
         env = self.env({b: pulls("feat/b", 2)})
         self.assertEqual(job(self.cwd, "start", "--base=main", "B", env=env).returncode, 0)
         git(self.cwd, "branch", "-m", "feat/b2")
-        self.assertNotIn(STACKED, job(self.cwd, "check", env=env).stdout)
+        r = job(self.cwd, "check", env=env)
+        self.assertEqual(r.returncode, 1, r.stderr)  # fill 하지 않아 병합 조건이 비었다
+        self.assertNotIn(UNKNOWN, r.stdout + r.stderr)
+        self.assertNotIn(STACKED, r.stdout)
 
     def test_이미_열린_이_작업의_PR_은_섞인_것으로_치지_않는다(self):
         b = self.own()

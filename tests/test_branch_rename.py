@@ -37,8 +37,8 @@ class Base(unittest.TestCase):
         with open(self.state_path, encoding="utf-8") as f:
             return json.load(f)
 
-    def decision(self, path, command, env=None):
-        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": self.cwd,
+    def decision(self, path, command, env=None, cwd=None):
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cwd or self.cwd,
                    "tool_input": {"command": command}}
         r = hook(path, json.dumps(payload), env=env)
         return json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"] if r.stdout.strip() else None
@@ -132,6 +132,16 @@ class HookTest(Base):
         job(self.cwd, "no-test", "장치 없음")
         self.assertEqual(self.decision(GATE, "git push origin HEAD:feat/old", env), "deny")
         self.assertIsNone(self.decision(GATE, "git push origin HEAD:feat/new", env))
+
+    def test_병합_전_기록이_남은_워크트리가_base_에_있으면_base_를_들이는_병합은_그_작업의_병합이_아니다(self):
+        # 기록은 그대로 둔 채 이 워크트리가 base 로 돌아왔다. 다른 job 워크트리가 base 를 들이는 길(rebase 거부가 권하는
+        # git merge origin/main)이 이 묵은 기록의 병합으로 잡혀 막히면 안 된다
+        git(self.cwd, "switch", "-q", "main")
+        other = os.path.join(self.cwd, ".claude", "worktrees", "w2")
+        git(self.cwd, "worktree", "add", "-q", "-b", "feat/w2", other)
+        self.assertEqual(job(other, "start", "--base=main", "다른 작업").returncode, 0)
+        for command in ("git merge main", "git pull origin main"):
+            self.assertIsNone(self.decision(GATE, command, self.merge_env(), cwd=other), command)
 
 
 if __name__ == "__main__":
