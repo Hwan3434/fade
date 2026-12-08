@@ -7,6 +7,9 @@
 start --base 로 적는다). 작업 브랜치 자신으로 보내는 push 는 병합이 아니다. job 기록이 없는 base 를 작업 브랜치로 합치는
 `git merge` 는 보지 않는다(충돌 풀기). 기록은 세션의 현재 폴더만이 아니라 명령이 가리키는 폴더(같은 명령 줄의 cd, git -C)와
 병합하는 브랜치가 체크아웃된 워크트리에서 찾는다. gh pr merge 는 PR 의 브랜치(headRefName)로 워크트리를 찾는다.
+병합 앞의 `gh pr create` 도 본다. 그 명령이 도는 job 워크트리의 HEAD 가 origin/<base>(--base·-B 가 있으면 그 값, 없으면
+기록의 base)와 충돌하면 막는다. 충돌한 PR 에서는 GitHub 이 병합 ref 를 만들지 못해 CI 가 돌지 않아서다. base 를 받아 오지
+못하거나 git 이 판정하지 못하면 막지 않는다. 이 판정은 세션 폴더의 기록으로 되돌아가지 않는다.
 job 기록이 있는 워크트리에서만 판정한다. 기록이 없는 곳이나 이 훅이 오류로 죽은 경우에는
 아무 판정도 내지 않고 Claude 의 평소 권한 흐름으로 넘긴다. 명령 줄을 해석하지 못하면 넘기되, 세션 폴더에 job 기록이
 있고 그 줄에 `gh pr merge` 가 명령으로 보이면 따로 부르라고 막는다. 실수를 막는 난간이지 보안 경계가 아니다.
@@ -349,9 +352,10 @@ def folder(base, value, lexical=False):
     return path if lexical or os.path.isdir(path) else None
 
 
-def located(command, cwd, lexical=False):
+def located(command, cwd, lexical=False, keep_values=False):
     """명령 줄의 단순 명령 조각마다 (그 조각이 도는 폴더, 토큰들)을 돌려준다. 같은 명령 줄의 cd 를 따라가고,
-    git 의 -C 는 그 조각의 폴더로 읽어 토큰에서 뗀다. 셸 예약어, 감싸는 명령, 리다이렉트는 뗀다.
+    git 의 -C 는 그 조각의 폴더로 읽어 토큰에서 뗀다. 값을 받는 git 전역 옵션(-c 등)도 값째 떼고, keep_values 면
+    -C 까지 값째 남긴다. 셸 예약어, 감싸는 명령, 리다이렉트는 뗀다.
     폴더를 알 수 없으면(셸 변수, 없는 폴더) 그 조각의 폴더는 None 이다. 부르는 쪽이 세션 폴더로 판정한다.
     같은 명령 줄에서 앞서 정한 셸 변수는 펼친다. 줄 밖에서 정한 변수는 알 수 없다.
     리다이렉트는 segments 가 이미 뗐다."""
@@ -381,6 +385,8 @@ def located(command, cwd, lexical=False):
                     value = rest.pop(0)
                     if a == "-C":
                         here = folder(here, expand_assigned(value, known), lexical)
+                    if keep_values:
+                        args += [a, value]
                     continue
                 args.append(a)
             seg = args + rest
@@ -456,11 +462,15 @@ def git_words(seg):
     return rest
 
 
+def merge_base_note(base):
+    """base 와의 충돌을 푸는 길. rebase 거부와 충돌한 PR 열기 거부가 같은 글을 쓴다."""
+    return ("base 와의 충돌은 `git fetch origin %s` 뒤 `git merge origin/%s` 로 풀고, 바뀐 HEAD 에서 green, 리뷰, "
+            "그리고 `job.py check` 가 낡았다고 알리는 증거와 써 보기를 다시 한다. 묻고 멈추지 않는다." % (base, base))
+
+
 def rebase_note(state):
     """job 에서 rebase 를 거부할 때 덧붙이는 다른 길. 새 PreToolUse 훅(ask_gate)과 승인 창 훅이 같은 글을 쓴다."""
-    base = state.get("base") or "<base>"
-    return (" 이미 push 한 브랜치는 force push 없이 이력을 다시 쓸 수 없다. base 와의 충돌은 `git fetch origin %s` 뒤 "
-            "`git merge origin/%s` 로 풀고, 바뀐 HEAD 에서 green, 리뷰, 증거를 다시 한다. 묻고 멈추지 않는다." % (base, base))
+    return " 이미 push 한 브랜치는 force push 없이 이력을 다시 쓸 수 없다. " + merge_base_note(state.get("base") or "<base>")
 
 
 def rebases(command, cwd):
@@ -583,8 +593,68 @@ def head_problem(cwd, merge_args):
             "맞춘 뒤 그 커밋에서 다시 검증하고 병합한다" % (job.short(remote), job.short(local)))
 
 
+# gh pr create 의 옵션 가운데 띄어 쓴 값을 받는 것. 값을 --base 로 읽지 않게 값째 건너뛴다
+CREATE_VALUE_FLAGS = {"-a", "--assignee", "-B", "--base", "-b", "--body", "-F", "--body-file", "-H", "--head",
+                      "-l", "--label", "-m", "--milestone", "-p", "--project", "-r", "--reviewer", "-R", "--repo",
+                      "-T", "--template", "-t", "--title", "--recover"}
+
+
+def create_base(args):
+    """`gh pr create` 의 인자에서 --base·-B 의 값. 없으면 None."""
+    args, base = list(args), None
+    while args:
+        a = args.pop(0)
+        if a in ("--base", "-B"):
+            base = args.pop(0) if args else None
+        elif a.startswith("--base="):
+            base = a[len("--base="):]
+        elif a.startswith("-B") and not a.startswith("--"):
+            base = a[2:].lstrip("=")
+        elif a in CREATE_VALUE_FLAGS and args:
+            args.pop(0)
+    return base
+
+
+def conflicts(wt, base):
+    """wt 의 HEAD 가 origin 의 base 와 충돌하면 충돌한 파일들. 충돌이 없거나, base 를 받아 오지 못했거나, git 이
+    판정하지 못하면(merge-tree --write-tree 를 모르는 git, 시간 초과) 빈 목록이다.
+    refspec 을 적어 받아 한 브랜치만 받는 clone 에서도 origin/<base> 를 최신으로 맞춘다."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    try:
+        fetched = subprocess.run(["git", "fetch", "-q", "origin", "+refs/heads/%s:refs/remotes/origin/%s" % (base, base)],
+                                 cwd=wt, capture_output=True, text=True, timeout=30, env=env)
+        if fetched.returncode != 0:
+            return []
+        r = subprocess.run(["git", "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only",
+                            "--no-messages", "HEAD", "refs/remotes/origin/" + base],
+                           cwd=wt, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if r.returncode != 1:  # 0 은 충돌 없음, 그 밖은 git 이 판정하지 못한 것이다
+        return []
+    files = r.stdout.split("\n")[1:]  # 첫 줄은 만든 tree 다
+    return [f for f in files if f] or ["(파일을 읽지 못했다)"]
+
+
+def create_problem(here, seg):
+    """`gh pr create` 조각이 base 와 충돌한 job 워크트리에서 도는가. 그렇다면 [(기록, 워크트리, [이유], 충돌 파일들)].
+    세션 폴더로 되돌아가지 않는다. 다른 레포로 cd 한 줄이나 폴더를 알 수 없는 줄은 판정하지 않는다."""
+    found = here is not None and job_at(here)
+    if not found:
+        return []
+    state, wt = found
+    base = create_base(seg[3:]) or state.get("base")
+    files = base and conflicts(wt, base)
+    if not files:
+        return []
+    reason = ("이 작업의 HEAD 가 origin/%s 와 충돌한다(%s). 충돌한 채로 연 PR 은 GitHub 이 병합 ref 를 만들지 못해 CI 가 "
+              "돌지 않는다. %s 그 뒤 push 하고 PR 을 연다." %(base, ", ".join(files), merge_base_note(base)))
+    return [(state, wt, [reason], files)]
+
+
 def problems(command, cwd):
-    """명령 줄이 base 로 들이는 job 마다 빠진 것을 모은다. (기록, 워크트리, 빠진 것들) 의 목록."""
+    """명령 줄이 base 로 들이는 job 마다 빠진 것을 모은다. (기록, 워크트리, 빠진 것들) 의 목록이고,
+    충돌한 채로 PR 을 여는 조각은 넷째 칸에 충돌 파일들이 붙는다."""
     out = []
     for here, seg in located(command, cwd):
         try:  # 한 조각의 판정이 실패해도 같은 줄의 다른 병합 판정은 남긴다
@@ -596,6 +666,8 @@ def problems(command, cwd):
 
 def judge(here, seg, cwd):
     """한 조각이 base 로 들이는 job 들의 (기록, 워크트리, 빠진 것들)."""
+    if len(seg) >= 3 and os.path.basename(seg[0]) == "gh" and seg[1:3] == ["pr", "create"]:
+        return create_problem(here, seg)
     if len(seg) >= 3 and os.path.basename(seg[0]) == "gh" and seg[1:3] == ["pr", "merge"]:
         # 폴더를 알 수 없거나(셸 변수, 없는 폴더) 그 폴더에서 기록을 못 찾으면(기록 없는 다른 레포 포함) 세션 폴더의 기록을 본다
         found = gh_target(here, seg[3:]) or (here != cwd and gh_target(cwd, seg[3:]))
@@ -625,19 +697,25 @@ def main():
         state, cwd = here
         left = ["명령 줄을 해석하지 못해 병합 조건을 볼 수 없다"]
         reason = "fade 병합 훅이 이 명령 줄을 해석하지 못했다. `gh pr merge` 를 다른 명령과 잇지 않고 따로 부른다."
+        slip = "병합하려 했으나 막힘: " + left[0]
     else:
         if not found:
             return
-        state, cwd, left = found[0]
-        # base 가 어긋난 줄(wrong_base, base_problem)만 check 에 나오지 않는다. 그 줄이 있을 때만 그 안내를 붙인다
-        off_base = any(m.startswith(WRONG_BASE.split("%s")[0]) for m in left)
-        reason = "fade job 의 병합 조건이 채워지지 않았다.\n" + "\n".join("- " + m for m in left) + \
-                 "\n채운 뒤 `job.py check` 로 빠진 것이 없는지 보고 다시 병합한다. " + \
-                 ("합치는 곳이 base 가 아니라는 줄은 check 에 나오지 않으니 기록의 base(`job.py show` 의 base 줄)에 합친다. "
-                  if off_base else "") + "채울 수 없으면 병합하지 않고 보고한다."
+        state, cwd, left = found[0][:3]
+        if len(found[0]) > 3:  # 충돌한 채로 PR 을 열려 했다
+            reason = "fade job: " + left[0]
+            slip = "PR 을 열려 했으나 막힘: base 와 충돌(%s)" % ", ".join(found[0][3])
+        else:
+            # base 가 어긋난 줄(wrong_base, base_problem)만 check 에 나오지 않는다. 그 줄이 있을 때만 그 안내를 붙인다
+            off_base = any(m.startswith(WRONG_BASE.split("%s")[0]) for m in left)
+            reason = "fade job 의 병합 조건이 채워지지 않았다.\n" + "\n".join("- " + m for m in left) + \
+                     "\n채운 뒤 `job.py check` 로 빠진 것이 없는지 보고 다시 병합한다. " + \
+                     ("합치는 곳이 base 가 아니라는 줄은 check 에 나오지 않으니 기록의 base(`job.py show` 의 base 줄)에 합친다. "
+                      if off_base else "") + "채울 수 없으면 병합하지 않고 보고한다."
+            slip = "병합하려 했으나 막힘: " + "; ".join(left)
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                              "permissionDecisionReason": reason}}, ensure_ascii=False), flush=True)
-    job.add_mistake(cwd, state, "gate", "병합하려 했으나 막힘: " + "; ".join(left))  # 판정을 먼저 내보내 기록이 실패해도 막는다
+    job.add_mistake(cwd, state, "gate", slip)  # 판정을 먼저 내보내 기록이 실패해도 막는다
 
 
 if __name__ == "__main__":

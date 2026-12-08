@@ -26,6 +26,10 @@ READMES = ("README.md", "README.en.md")
 _MISTAKES_DIR = tempfile.TemporaryDirectory()
 os.environ["FADE_MISTAKES"] = os.path.join(_MISTAKES_DIR.name, "mistakes.jsonl")
 
+# 훅은 세션을 띄운 폴더(CLAUDE_PROJECT_DIR)로도 job 기록을 찾는다. 테스트를 띄운 세션의 폴더(job 워크트리일 수 있다)에
+# 판정이 기대지 않게 지운다. 그 값이 필요한 테스트는 env 로 직접 준다.
+os.environ.pop("CLAUDE_PROJECT_DIR", None)
+
 # git init 의 첫 브랜치 이름은 사용자 설정(init.defaultBranch)마다 다르다. CI 러너처럼 설정이 없을 때의 git 기본값(master)으로
 # 모든 하위 프로세스를 맞춰, main 을 쓰는 테스트가 개발자의 전역 설정에 기대어 통과하지 않게 한다.
 os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="master")
