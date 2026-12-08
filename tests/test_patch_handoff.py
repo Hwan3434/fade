@@ -320,6 +320,25 @@ class BaseMergeTest(Base):
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual(read(os.path.join(self.cwd, LONG)), "".join(draft))
 
+    def test_show_는_지금_내용과_맞지_않으면_돌릴_명령_없이_다시_묻는_길을_보인다(self):
+        self.hand_long()
+        self.merge_base_change(lambda l: l.__setitem__(9, "line10 base\n"))
+        c = job(self.cwd, "check")
+        for name, text in (("show", must(job(self.cwd, "show")).stdout), ("check", c.stdout + c.stderr)):
+            self.assertEqual(run_lines(text), [], (name, text))
+            self.assertIn("패치 전도 패치 뒤도 아닌 파일: %s). 돌릴 명령이 없다. 워커가" % LONG, text, name)
+            self.assertNotIn("job.py answered", text, name)  # 이 상태에서 answered 는 거부된다
+
+    def test_show_는_다시_물은_뒤_닫은_질문의_옛_명령을_보이지_않는다(self):
+        q1, _ = self.hand_long()
+        now = self.merge_base_change(lambda l: l.__setitem__(9, "line10 base\n"))
+        draft = list(now)
+        draft[9] = "line10 base 고침\n"
+        q2, p2 = self.hand(LONG, self.draft("".join(draft), "long2.py"))
+        self.assertIn("닫은 질문: %d." % q1["id"], must(job(self.cwd, "show")).stdout)
+        self.assertEqual(run_lines(must(job(self.cwd, "show")).stdout),
+                         [["git", "-C", os.path.realpath(self.cwd), "apply", p2]])
+
     def test_적용_판정이_서는_앞_질문은_새_패치로_닫지_않는다(self):
         q1, _ = self.hand_long()  # 패치 전 그대로라 정방향이 걸린다
         lines = list(LINES)
@@ -408,6 +427,70 @@ class PartialTest(Base):
         self.assertFalse([c for c in commands(r.stderr) if any(a.startswith("--include=") for a in c)], r.stderr)
         self.run_commands(r.stderr)
         self.assertEqual(job(self.cwd, "answered", str(q["id"]), "적용했다").returncode, 0)
+
+
+def run_lines(text):
+    """show 와 check 가 열린 패치 질문에 보이는 「돌릴 명령: ! <명령>」 줄들을 사람이 터미널에서 돌리듯 낱말로 나눈다."""
+    return [shlex.split(line.split("돌릴 명령: ! ", 1)[1]) for line in text.splitlines() if "돌릴 명령: ! " in line]
+
+
+class ShowNowTest(Base):
+    """show 와 check 는 열린 패치 질문의 「돌릴 명령」을 처음 물을 때의 것이 아니라 지금 상태에서 통하는 것으로 보인다."""
+
+    def views(self):
+        """사람이 질문을 읽는 두 곳: show 와 check(병합을 막는 빠진 것)."""
+        c = job(self.cwd, "check")
+        return {"show": must(job(self.cwd, "show")).stdout, "check": c.stdout + c.stderr}
+
+    def test_적용_전이면_처음_명령을_그대로_보인다(self):
+        q, patch = self.hand(GUARD, self.draft("print('guard')\nprint('2')\n"))
+        for name, text in self.views().items():
+            self.assertEqual(run_lines(text), [["git", "-C", os.path.realpath(self.cwd), "apply", patch]], name)
+        subprocess.run(run_lines(self.views()["show"])[0], check=True)
+        self.assertEqual(job(self.cwd, "answered", str(q["id"]), "적용했다").returncode, 0)
+
+    def test_일부_적용이면_남은_파일만_적용하는_명령을_보인다(self):
+        q, patch = self.hand(GUARD, self.draft("print('guard')\nprint('2')\n"),
+                             ".claude/settings.json", self.draft("{}\n", "settings.json"))
+        subprocess.run(["git", "-C", self.cwd, "apply", "--include=" + GUARD, patch], check=True)
+        for name, text in self.views().items():
+            cmds = run_lines(text)
+            self.assertEqual(len(cmds), 1, (name, text))
+            self.assertIn("--include=.claude/settings.json", cmds[0], name)
+            self.assertNotIn("--include=" + GUARD, cmds[0], name)
+        subprocess.run(run_lines(self.views()["show"])[0], check=True)
+        self.assertEqual(job(self.cwd, "answered", str(q["id"]), "적용했다").returncode, 0)
+
+    def test_다_적용됐으면_돌릴_명령_대신_답을_적으라고_보인다(self):
+        q, patch = self.hand(GUARD, self.draft("print('guard')\nprint('2')\n"))
+        self.apply(patch)
+        for name, text in self.views().items():
+            self.assertEqual(run_lines(text), [], name)
+            self.assertIn("지금 상태: 패치가 적용돼 있다. 돌릴 명령이 없다. job.py answered %d" % q["id"], text, name)
+            self.assertEqual(text.count("job.py answered %d" % q["id"]), 1, (name, text))  # 같은 안내를 두 번 붙이지 않는다
+
+    def test_답을_받은_질문의_이력에는_옛_명령을_보이지_않는다(self):
+        q, patch = self.hand(GUARD, self.draft("print('guard')\nprint('2')\n"))
+        self.apply(patch)
+        must(job(self.cwd, "answered", str(q["id"]), "적용했다"))
+        show = must(job(self.cwd, "show")).stdout
+        self.assertIn("물은 것: %d." % q["id"], show)
+        self.assertEqual(run_lines(show), [], show)
+        self.assertIn(patch, show)  # 패치 경로는 이력에 남는다
+
+    def test_패치를_읽지_못하면_돌릴_명령과_answered_안내를_보이지_않는다(self):
+        q, patch = self.hand(GUARD, self.draft("print('guard')\nprint('2')\n"))
+        os.remove(patch)
+        for name, text in self.views().items():
+            self.assertEqual(run_lines(text), [], name)
+            self.assertIn("지금 상태: 패치를 읽지 못했다", text, name)
+            self.assertNotIn("job.py answered", text, name)  # 이 상태에서 answered 는 거부된다
+
+    def test_질문_원문은_바꾸지_않는다(self):
+        q, patch = self.hand(GUARD, self.draft("print('guard')\nprint('2')\n"))
+        self.apply(patch)
+        must(job(self.cwd, "show"))
+        self.assertEqual(self.state()["questions"][0]["question"], q["question"])
 
 
 class DurableTest(unittest.TestCase):

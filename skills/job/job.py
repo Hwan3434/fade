@@ -1090,8 +1090,11 @@ def missing(state, cwd):
     s = short(now)
     out = []
     for q in open_questions(state):
-        out.append("답을 받지 못한 질문 %d: %s. 답을 받으면 job.py answered %d \"<답>\" 으로 적는다"
-                   % (q["id"], q["question"], q["id"]))
+        text = question_text(cwd, q)
+        # 패치 질문에 돌릴 명령이 없으면(다 적용, 지금 내용과 안 맞음) 지금 상태 줄이 다음 길을 알린다. 맞지 않음에서
+        # answered 는 거부되니 덧붙이지 않는다
+        tail = "" if q.get("patch") and "돌릴 명령: !" not in text else ". 답을 받으면 job.py answered %d \"<답>\" 으로 적는다" % q["id"]
+        out.append("답을 받지 못한 질문 %d: %s%s" % (q["id"], text, tail))
     if not state.get("base"):
         out.append("base: 기록에 없다(base 를 받기 전에 시작했거나 시작하지 못한 작업). 계획서의 base 로 job.py start "
                    "\"<제목>\" --base=<브랜치> 를 돌려 적는다. 계획서에 base 가 없으면 짐작하지 말고 ask --stop 으로 묻는다")
@@ -1245,7 +1248,7 @@ def open_questions(state):
 
 def show(state, cwd, full=False):
     questions = state.get("questions", [])
-    open_ = ["%d. %s" % (q["id"], q["question"]) for q in open_questions(state)]
+    open_ = ["%d. %s" % (q["id"], question_text(cwd, q)) for q in open_questions(state)]
     lines = ["상태: " + status(state)]
     if open_:
         lines += ["답을 받지 못한 질문 (보고의 첫 줄인 기록 주소 다음에 번호째 다시 적는다):"] + open_
@@ -1254,9 +1257,9 @@ def show(state, cwd, full=False):
     for q in questions:
         if q["answer"] is not None:
             mark_ = " (패치 적용 확인)" if q.get("applied") else " (패치 적용하지 않음)" if q.get("declined") else ""
-            lines.append("- 물은 것: %d. %s → %s%s" % (q["id"], q["question"], q["answer"], mark_))
+            lines.append("- 물은 것: %d. %s → %s%s" % (q["id"], question_text(cwd, q), q["answer"], mark_))
         elif q.get("closed"):
-            lines.append("- 닫은 질문: %d. %s → %s" % (q["id"], q["question"], q["closed"]))
+            lines.append("- 닫은 질문: %d. %s → %s" % (q["id"], question_text(cwd, q), q["closed"]))
     if state["no_test"]:
         lines.append("- 테스트: 없음 — " + state["no_test"])
     for old in state.get("red_history", []):
@@ -1887,15 +1890,45 @@ def patch_split(cwd, patch):
     return done, left, off
 
 
+def apply_command(cwd, patch, reverse=False, files=()):
+    """사람이 터미널에서 돌릴 git apply 명령. files 를 주면 그 파일만 적용하거나(reverse 면 되돌린다)."""
+    return "git -C %s apply %s%s%s" % (shlex.quote(top_dir(cwd)), "-R " if reverse else "",
+                                       "".join(shlex.quote(include(f)) + " " for f in files), shlex.quote(patch))
+
+
+def question_text(cwd, q):
+    """사람에게 보이는 질문의 글. 열린 패치 질문은 처음 물을 때의 「돌릴 명령」 줄을 지금 상태에서 통하는 줄로 바꿔 보이고,
+    답을 받았거나 닫은 패치 질문은 그 줄을 빼고 보인다. 처음 명령은 base 병합이나 일부 적용 뒤에는 실패한다.
+    기록의 질문 원문은 이력이라 바꾸지 않는다."""
+    if not q.get("patch"):
+        return q["question"]
+    if q["answer"] is not None or q.get("closed"):  # 이력: 더 돌릴 명령이 없다. 패치 경로는 원문의 「패치:」 줄에 남는다
+        return "\n".join(line for line in q["question"].split("\n") if not line.startswith("돌릴 명령: "))
+    split = patch_split(cwd, q["patch"])
+    if split is None:
+        now = "지금 상태: 패치를 읽지 못했다. 돌릴 명령이 없다. 패치 파일이 그 자리에 있는지 본다"
+    elif split[2]:
+        now = ("지금 상태: 패치가 지금 워크트리 내용과 맞지 않는다(패치 전도 패치 뒤도 아닌 파일: %s). 돌릴 명령이 없다. 워커가 "
+               "지금 내용에서 초안을 다시 따서 job.py ask --stop \"<요약>\" --patch <레포 경로> <초안 파일>... 로 다시 묻는다"
+               % ", ".join(split[2]))
+    elif not split[1]:
+        now = "지금 상태: 패치가 적용돼 있다. 돌릴 명령이 없다. job.py answered %d \"<답>\" 으로 적는다" % q["id"]
+    elif split[0]:
+        now = "지금 상태: 일부만 적용됐다(적용된 파일: %s, 남은 파일: %s)\n돌릴 명령: ! %s" % (
+            ", ".join(split[0]), ", ".join(split[1]), apply_command(cwd, q["patch"], files=split[1]))
+    else:
+        now = "돌릴 명령: ! " + apply_command(cwd, q["patch"])
+    return "\n".join(now if line.startswith("돌릴 명령: ") else line for line in q["question"].split("\n"))
+
+
 def patch_refusal(cwd, q, declined):
     """패치 질문의 답을 받지 않을 때 지금 상태(일부 적용, 다 적용, 적용 안 됨, 지금 내용과 안 맞음)에서 통하는 길을 알린다."""
-    patch, top = q["patch"], shlex.quote(top_dir(cwd))
+    patch = q["patch"]
     split = patch_split(cwd, patch)
     if split is None:
         return "패치를 읽지 못했다: %s\n답을 적지 않았다. 패치 파일이 그 자리에 있는지 본다" % patch
     done, left, off = split
-    apply = lambda reverse, files=(): "`git -C %s apply %s%s%s`" % (
-        top, "-R " if reverse else "", "".join(shlex.quote(include(f)) + " " for f in files), shlex.quote(patch))
+    apply = lambda reverse, files=(): "`%s`" % apply_command(cwd, patch, reverse, files)
     if off:
         return ("패치가 지금 워크트리 내용과 맞지 않는다: %s\n패치 전도 패치 뒤도 아닌 파일: %s\n답을 적지 않았다. base 병합이나 "
                 "다른 고침이 패치의 바뀐 줄이나 그 문맥을 바꿔, 이 패치로는 적용했는지도 적용하지 않았는지도 판정할 수 없다. "
