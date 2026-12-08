@@ -687,7 +687,8 @@ class DropTest(unittest.TestCase):
         subprocess.run(["git", "switch", "-q", "main"], cwd=self.cwd, check=True)
         commit_file(self.cwd, "base.py", "base\n", "base 의 다른 PR")
         subprocess.run(["git", "switch", "-q", "feat/x"], cwd=self.cwd, check=True)
-        subprocess.run(git + ["merge", "-q", "--no-edit", "main"], cwd=self.cwd, check=True, capture_output=True)
+        # --no-ff 로 merge 커밋을 만든다. merge 커밋도 merge 가 들인 base 쪽 커밋도 고친 흔적이 아니다
+        subprocess.run(git + ["merge", "-q", "--no-ff", "--no-edit", "main"], cwd=self.cwd, check=True, capture_output=True)
         r = self.review("0", "다 고쳤다")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("새 커밋", r.stderr)

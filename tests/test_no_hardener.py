@@ -66,12 +66,14 @@ class MergeConditionTest(unittest.TestCase):
         with open(path, encoding="utf-8") as f:
             state = json.load(f)
         state["proposed"] = {"count": 2, "note": "https://github.com/o/r/issues/9", "at": time.time()}
+        state["slips"] = [{"source": "review", "what": "옛 slip", "at": time.time()}]
         with open(path, "w", encoding="utf-8") as f:
             json.dump(state, f)
         show = job(self.cwd, "show")
         self.assertEqual(show.returncode, 0, show.stderr)
         self.assertNotIn("검사 제안", show.stdout)
         self.assertNotIn("issues/9", show.stdout)
+        self.assertNotIn("옛 slip", show.stdout)
         check = job(self.cwd, "check")
         self.assertEqual((check.returncode, check.stdout.strip()), (0, "병합 조건을 모두 채웠다"), check.stderr)
         self.assertIsNone(self.merge_gate())
