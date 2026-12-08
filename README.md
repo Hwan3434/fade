@@ -119,6 +119,7 @@ flowchart TD
 | `tests/` | 위 전부의 테스트. PR 마다 돈다. `python3 tests/run.py` 가 모듈마다 따로 프로세스를 띄워 나눠 돌린다(`-v` 는 자세한 출력) |
 
 - `merge_gate`, `review_gate`, `stash_gate`, `permission_gate`, `agent_report` 는 `job` 기록이 있는 워크트리에서만 판정한다. `job` 을 쓰지 않는 곳에서는 아무것도 하지 않는다.
+- PR 까지만인 작업을 사람이 GitHub 에서 병합하면 기록에 병합이 남지 않는다. 그 기록 때문에 막으려 할 때(`job.py start`, `merge_gate`, `permission_gate`, `ask_gate`) gh 로 PR 을 보아 병합됐으면 기록에 병합을 적고 막지 않는다. 열려 있거나 병합 없이 닫혔거나 gh 로 보지 못하면 지금처럼 막는다.
 - **fade 를 깐 모든 세션에 걸리는 훅은 `ask_gate`, `destructive_gate`, `stdin_gate` 셋이다.**
 - 훅이 오류로 죽으면 막지 않고 평소 권한 흐름으로 넘긴다. 병합 훅이 명령 줄을 해석하지 못했는데 그 줄에 `gh pr merge` 가 명령으로 있으면, 따로 부르라고 막는다.
 - 무엇을 막고 무엇을 못 막는지는 각 훅 파일의 머리 설명에 있다. `job.py` 의 명령은 `job.py` 를 인자 없이 부르면 나온다.

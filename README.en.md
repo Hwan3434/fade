@@ -119,6 +119,7 @@ Subagents the skills launch. Only `hardener` fixes its model: choosing which che
 | `tests/` | Tests for all of the above. Run on every PR. `python3 tests/run.py` runs each module in its own process, in parallel (`-v` for verbose output) |
 
 - `merge_gate`, `review_gate`, `stash_gate`, `permission_gate` and `agent_report` act only in a worktree that has a `job` record. Where `job` is not used, they do nothing.
+- When a person merges a PR-only work on GitHub, the record gets no merge. When that record would block something (`job.py start`, `merge_gate`, `permission_gate`, `ask_gate`), its PR is checked with gh; if it was merged, the merge is written to the record and nothing is blocked. If the PR is still open, closed without merging, or gh cannot tell, it blocks as before.
 - **Three hooks apply to every session with fade installed: `ask_gate`, `destructive_gate` and `stdin_gate`.**
 - If a hook crashes, it does not block and hands over to the normal permission flow. When the merge hook cannot parse a command line that has `gh pr merge` in command position, it blocks and asks for the merge to be run on its own.
 - What each hook blocks and cannot block is in the header comment of its file. Calling `job.py` with no arguments lists its commands.
