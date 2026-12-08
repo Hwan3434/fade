@@ -3,6 +3,7 @@
 리뷰 입력이 커밋 하나로 고정된다. 추적하지 않는 새 파일은 커밋되지 않으니 막지 않는다."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -222,6 +223,11 @@ class SubmoduleTest(unittest.TestCase):
         commit_file(self.outer, "a.py", "a = 2\n")
         self.move_lib()
         self.assertRefused(job(self.outer, "review", "0", "버그 축만"), "커밋 전 변경(워크트리, 인덱스, 서브모듈)이 있다: lib.")
+
+    def test_서브모듈_폴더를_지우면_거부한다(self):
+        # 지운 서브모듈은 새 커밋도 안의 변경도 없어 상태 칸이 S... 다. 안에 추적하지 않는 파일만 있는 것(S..U)과 다르다
+        shutil.rmtree(self.lib)
+        self.assertRefused(job(self.outer, "review-files", self.base), "있다: lib.")
 
     def test_서브모듈을_가리라는_설정이_있어도_가리키는_커밋이_바뀌면_거부한다(self):
         git(self.outer, "config", "submodule.lib.ignore", "all")
