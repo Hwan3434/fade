@@ -774,13 +774,18 @@ class TestChangeTest(unittest.TestCase):
         self.assertIn("t.py", r.stderr)
         self.assertIn("구현을 뺀 채 바꾼 테스트로 red 를 다시 찍는다", r.stderr)
 
-    def test_커밋하지_않은_테스트_변경도_바뀐_것이다(self):
-        with open(os.path.join(self.cwd, "t.py"), "w", encoding="utf-8") as f:
-            f.write("테스트 2\n")
+    def test_추적하지_않는_새_테스트_파일의_변경도_바뀐_것이다(self):
+        # 커밋 전 변경은 review 가 먼저 거부하니, 커밋되지 않고 남는 변경은 추적하지 않는 새 파일뿐이다
+        with open(os.path.join(self.cwd, "t2.py"), "w", encoding="utf-8") as f:
+            f.write("새 테스트 1\n")
+        must(job(self.cwd, "red", "false", env=self.env))
+        must(self.review("2", "막는 지적 둘"))
+        with open(os.path.join(self.cwd, "t2.py"), "w", encoding="utf-8") as f:
+            f.write("새 테스트 2\n")
         self.slip()
         r = self.review("0", "다 고쳤다")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("t.py", r.stderr)
+        self.assertIn("t2.py", r.stderr)
 
     def test_slip_도_red_도_없이_테스트만_바꿔도_파일을_알린다(self):
         commit_file(self.cwd, "t.py", "테스트 2\n", "테스트를 바꿈")
