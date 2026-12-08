@@ -648,7 +648,7 @@ def conflicts(wt, base):
             return []
         r = subprocess.run(["git", "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only",
                             "--no-messages", "HEAD", "refs/remotes/origin/" + base],
-                           cwd=wt, capture_output=True, text=True, timeout=30)
+                           cwd=wt, capture_output=True, text=True, errors="replace", timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return []
     if r.returncode != 1:  # 0 은 충돌 없음, 그 밖은 git 이 판정하지 못한 것이다
