@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from helpers import DESTRUCTIVE, GATE, ROOT, git_repo, hook, job
+from helpers import DESTRUCTIVE, GATE, ROOT, fake_gh, git_repo, hook, job
 
 sys.path.insert(0, os.path.join(ROOT, "hooks"))
 import destructive_gate  # noqa: E402
@@ -42,7 +42,11 @@ class Base(unittest.TestCase):
         work = tempfile.TemporaryDirectory()  # git 레포가 아니고 job 기록도 없는 폴더
         self.addCleanup(work.cleanup)
         self.cwd = work.name
-        self.env = dict(os.environ, HOME=self.home, CLAUDE_PROJECT_DIR=self.cwd)
+        fake = tempfile.TemporaryDirectory()  # job 워크트리의 병합 판정이 진짜 gh 로 네트워크를 타지 않게 한다
+        self.addCleanup(fake.cleanup)
+        fake_gh(fake.name)
+        self.env = dict(os.environ, HOME=self.home, CLAUDE_PROJECT_DIR=self.cwd,
+                        PATH=fake.name + os.pathsep + os.environ["PATH"])
 
     def decide(self, path, command, cwd=None, tool="Bash", tool_input=None):
         payload = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": cwd or self.cwd,
@@ -111,7 +115,8 @@ class WordsTest(unittest.TestCase):
 
     def test_위험하지_않은_낱말은_걸리지_않는다(self):
         for line in ("git add x && git commit -m 'don't'", "rm -f x", "git push origin feat/x", "git push -u origin x",
-                     "echo address", "gh pr view 3", "gh pr merged", "firm -rf", "xdd x", "git worktree list"):
+                     "echo address", "gh pr view 3", "gh pr merged", "firm -rf", "xdd x", "git worktree list",
+                     "git rm -r --cached build", "date +%Y-mm-dd", "cat /tmp/dd", "ls dd.txt", "echo mkfs-notes.md"):
             self.assertFalse(destructive_gate.WORDS.search(line), line)
             self.assertFalse(merge_gate.WORDS.search(line), line)
 

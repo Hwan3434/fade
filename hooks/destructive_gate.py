@@ -25,8 +25,10 @@ import merge_gate  # noqa: E402
 job = merge_gate.job
 
 # 못 읽은 줄이나 훅 오류일 때 이 훅이 보는 낱말: 재귀 rm, 워크트리 삭제, force push, dd, mkfs. 병합 훅의 낱말과 겹치지 않는다
-WORDS = re.compile(r"\brm\s+(?:-\S+\s+)*(?:-\w*[rR]\w*|--recursive)\b|\bworktree\s+remove\b"
-                   r"|\bpush\b[^\n;&|]*?\s(?:-\w*f|--force|--mirror|\+\S)|\bdd\b|\bmkfs\b")
+# 명령 이름은 앞이 경로나 낱말 글자가 아니어야 한다(git rm, yyyy-mm-dd, /tmp/dd 는 아니다)
+WORDS = re.compile(r"(?<![\w./-])(?<!git )rm\s+(?:-\S+\s+)*(?:-\w*[rR]\w*|--recursive)\b|\bworktree\s+remove\b"
+                   r"|\bpush\b[^\n;&|]*?\s(?:-\w*f|--force|--mirror|\+\S)|(?<![\w./-])dd(?![\w./-])"
+                   r"|(?<![\w./-])mkfs(?![\w-])")
 UNREAD_HEAD = "fade destructive_gate 훅이 이 명령 줄을 읽지 못했다."  # hooklog 가 이 머리로 이 훅의 거부를 가린다
 SAFE_DEVICES = {"/dev/null", "/dev/stdout", "/dev/stderr"}
 UNKNOWN = "/<알 수 없는 폴더>/x"  # 폴더를 알 수 없을 때 상대 경로를 풀어 볼 자리
@@ -137,7 +139,7 @@ def removed(name, args, here, home):
     else:
         return []
     out = []
-    for t in targets:
+    for t in filter(None, targets):  # 따옴표로 쓴 빈 인자는 아무것도 가리키지 않는다(풀면 cwd 가 된다)
         t = merge_gate.expand_home(t, home)
         if here is None and not os.path.isabs(t):
             continue

@@ -254,6 +254,13 @@ class ReviewFilesTest(unittest.TestCase):
         self.assertIn("3\t0\tgen.txt", out)
         self.assertIn("gen.txt(3줄, linguist-generated)", job(self.cwd, "show").stdout)
 
+    def test_같은_커밋에서_다시_만든_bug_patch_는_앞_리뷰가_본_범위라_비지_않는다(self):
+        _, before, _ = self.files(None, b_py="b = 1\n")
+        self.assertEqual(job(self.cwd, "review", "0", "버그 축만").returncode, 0)
+        must(job(self.cwd, "review-files", "main"))
+        with open(os.path.join(self.cwd, ".fade-review", "bug.patch"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)
+
     def test_이_브랜치가_더한_표시는_빼지_않고_그_사실을_알린다(self):
         # 브랜치가 스스로 표시를 더해 자기 파일을 리뷰에서 빼지 못하게, base 의 .gitattributes 에 있는 표시만 본다
         out, bug, spec = self.files(None, branch_attributes="gen.txt linguist-generated\n", gen_txt="1\n2\n")

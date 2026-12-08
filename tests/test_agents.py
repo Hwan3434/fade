@@ -77,7 +77,8 @@ class HooksTest(unittest.TestCase):
             "PostToolUse": [("Agent|SubagentHandback", [run % "agent_report"])],
             "PermissionRequest": [(None, [run % "permission_gate"])],  # matcher 가 없어 모든 도구의 승인 창에 걸린다
         })
-        self.assertEqual(sorted(n for n in os.listdir(os.path.join(ROOT, "hooks")) if n != "__pycache__"),
+        # .DS_Store 나 편집기의 임시 파일은 세지 않는다
+        self.assertEqual(sorted(n for n in os.listdir(os.path.join(ROOT, "hooks")) if n.endswith((".py", ".json"))),
                          ["agent_report.py", "destructive_gate.py", "hooks.json", "merge_gate.py", "permission_gate.py"])
         gone = ("review_gate", "ask_gate", "stash_gate", "stdin_gate")
         self.assertEqual([n for n in os.listdir(os.path.join(ROOT, "tests")) if any(g in n for g in gone)], [])

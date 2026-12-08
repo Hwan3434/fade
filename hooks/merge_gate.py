@@ -94,7 +94,7 @@ def segments(command):
 
 
 # git 의 전역 옵션 가운데 띄어 쓴 값을 받는 것. located 가 값째 뗀다
-GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"}
 MERGE_VALUE_OPTIONS = {"-m", "-F", "-s", "-X", "--strategy", "--strategy-option", "--file"}
 RESERVED = {"!", "{", "if", "then", "elif", "else", "while", "until", "do"}
 # 명령을 감싸는 명령과 그 옵션 가운데 값을 받는 것. job.py 의 log·red 와 같은 표다. timeout 은 옵션 뒤에 시간 하나를 더 받는다
