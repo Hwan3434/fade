@@ -93,7 +93,8 @@ class GoneCommandTest(unittest.TestCase):
                 self.assertEqual(r.stderr, unknown.stderr.replace("nosuch", name, 1))
 
     def test_사용법_글에_지운_명령과_실수_기록이_없다(self):
-        doc = subprocess.run([sys.executable, JOB], capture_output=True, text=True).stdout
+        r = subprocess.run([sys.executable, JOB], capture_output=True, text=True)
+        doc = r.stdout + r.stderr
         self.assertIn("job.py check", doc)
         for word in ["job.py %s " % n for n in GONE] + ["실수 기록", "FADE_MISTAKES", "mistakes.jsonl", "hardener"]:
             self.assertNotIn(word, doc)
