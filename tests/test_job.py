@@ -194,6 +194,16 @@ class JobTest(unittest.TestCase):
         with open(log, encoding="utf-8") as f:
             self.assertIn("실제=3", f.read())  # 명령 글이 아니라 출력에만 나오는 글자
 
+    def test_log_는_명령이_깨진_UTF8_을_내도_종료_코드와_나머지_출력을_남긴다(self):
+        self.start()
+        r = job(self.cwd, "log", "기준 1", "printf 'a\\354\\232 b\\n'; echo 끝; exit 3")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("종료 코드 3", r.stdout)
+        [log] = [line.strip()[2:] for line in saved(self.cwd).splitlines() if line.strip().endswith(".log")]
+        with open(log, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("a\ufffd b\n끝\n(종료 코드 3)", text)  # 깨진 바이트는 U+FFFD 로 남는다
+
     def test_check_는_빠진_것을_모두_알린다(self):
         self.start()
         r = job(self.cwd, "check")
