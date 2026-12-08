@@ -629,17 +629,6 @@ class GateTest(unittest.TestCase):
             hook(REVIEW_GATE, json.dumps(payload))
         self.passed_with_note(payload, "판정하지 못했다", crash=True)
 
-    def test_막은_뒤_실수_기록이_실패해도_JSON_은_하나다(self):
-        self.t.reviewer()
-        blocker = os.path.join(self.logs.name, "파일")
-        open(blocker, "w").close()
-        env = dict(os.environ, FADE_MISTAKES=os.path.join(blocker, "mistakes.jsonl"))  # 파일 아래에는 쓸 수 없다
-        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": self.cwd, "transcript_path": self.t.path,
-                   "tool_input": {"command": "job.py review 0 \"x\""}}
-        r = hook(REVIEW_GATE, json.dumps(payload), env=env, crash=True)
-        out = json.loads(r.stdout)  # JSON 이 둘이면 여기서 깨진다
-        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
-
     def test_임시_폴더의_레포는_막지_않되_판정하지_않았다고_알린다(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
@@ -652,8 +641,8 @@ class GateTest(unittest.TestCase):
 
 
 class DropTest(unittest.TestCase):
-    """남은 막는 지적 수가 앞 리뷰보다 줄었는데 그 사이 slip 도 새 red 도 없으면 받지 않는다. 오탐이나 결정과 어긋나
-    빼는 수는 --dropped=<수> 로 따로 받는다."""
+    """남은 막는 지적 수가 앞 리뷰보다 줄었는데 그 사이 새 red 가 없으면 받지 않는다. 테스트 없는(no-test) 작업은 앞 리뷰
+    뒤의 새 커밋이 고친 흔적이다. 오탐이나 결정과 어긋나 빼는 수는 --dropped=<수> 로 따로 받는다."""
 
     @classmethod
     def setUpClass(cls):
@@ -670,21 +659,24 @@ class DropTest(unittest.TestCase):
         d = copied(self.origin)
         self.addCleanup(d.cleanup)
         self.cwd = d.name
-        self.log = os.path.join(self.cwd, ".git", "mistakes.jsonl")
-        self.env = dict(os.environ, FADE_MISTAKES=self.log)
         time.sleep(0.01)
 
     def review(self, *args):
-        return job(self.cwd, "review", *args, env=self.env)
+        return job(self.cwd, "review", *args)
 
     def test_고친_흔적_없이_줄면_받지_않는다(self):
         r = self.review("0", "다 고쳤다")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("slip", r.stderr)
+        self.assertIn("새 red", r.stderr)
+        self.assertNotIn("slip", r.stderr)
 
-    def test_slip_이_있으면_받는다(self):
-        job(self.cwd, "slip", "review", "고침", env=self.env)
-        r = self.review("0", "고쳤다")
+    def test_테스트_없는_작업은_앞_리뷰_뒤의_새_커밋이_고친_흔적이다(self):
+        must(job(self.cwd, "no-test", "테스트 장치가 없다"))
+        r = self.review("0", "다 고쳤다")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("새 커밋", r.stderr)
+        commit_file(self.cwd, "impl.py", "고침\n", "막는 지적 고침")
+        r = self.review("0", "다 고쳤다")
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_새_red_가_있으면_받는다(self):
@@ -704,15 +696,14 @@ class DropTest(unittest.TestCase):
         self.assertEqual(self.review("3", "새 지적이 하나 더").returncode, 0)
         self.assertEqual(self.review("3", "그대로").returncode, 0)
 
-    def test_앞_리뷰_전의_slip_과_red_는_고친_흔적이_아니다(self):
-        job(self.cwd, "slip", "review", "앞 리뷰 전에 고침", env=self.env)
+    def test_앞_리뷰_전의_red_는_고친_흔적이_아니다(self):
         self.assertEqual(job(self.cwd, "red", "false").returncode, 0)
         time.sleep(0.01)
         self.assertEqual(self.review("2", "그대로").returncode, 0)
         time.sleep(0.01)
         r = self.review("0", "다 고쳤다")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("slip", r.stderr)
+        self.assertIn("새 red", r.stderr)
 
     def test_값을_받는_옵션만_이름_등호_값_꼴을_받는다(self):
         r = job(self.cwd, "review", "2", "x", "--spec=1")
@@ -728,7 +719,7 @@ class DropTest(unittest.TestCase):
 
 class TestChangeTest(unittest.TestCase):
     """막는 지적을 고치며(남은 수가 줄며) 앞 리뷰의 커밋 뒤로 테스트 파일이 바뀌었으면, 앞 리뷰 뒤에 찍은 새 red 가
-    있어야 받는다. slip review 만으로는 받지 않는다. 테스트 파일은 이 job 의 red 들이 pending 에 적은 파일이다.
+    있어야 받는다. 테스트 파일은 이 job 의 red 들이 pending 에 적은 파일이다.
     PR 44 에서 리뷰 지적을 고치며 더한 테스트가 고치기 전 코드에서도 통과했는데 red 없이 리뷰를 통과했다."""
 
     @classmethod
@@ -752,23 +743,18 @@ class TestChangeTest(unittest.TestCase):
         d = copied(self.origin)
         self.addCleanup(d.cleanup)
         self.cwd = d.name
-        self.env = dict(os.environ, FADE_MISTAKES=os.path.join(self.cwd, ".git", "mistakes.jsonl"))
         time.sleep(0.01)
 
     def review(self, *args):
-        return job(self.cwd, "review", *args, env=self.env)
-
-    def slip(self):
-        must(job(self.cwd, "slip", "review", "고침", env=self.env))
+        return job(self.cwd, "review", *args)
 
     def git(self, *args):
         subprocess.run(["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid", *args],
                        cwd=self.cwd, check=True, capture_output=True)
 
-    def test_테스트를_바꾸고_slip_만_있으면_받지_않고_파일과_할_일을_알린다(self):
+    def test_테스트를_바꾸고_새_red_가_없으면_받지_않고_파일과_할_일을_알린다(self):
         commit_file(self.cwd, "t.py", "테스트 2\n", "지적을 고치며 테스트를 바꿈")
         commit_file(self.cwd, "impl.py", "구현 2\n", "고침")
-        self.slip()
         r = self.review("0", "다 고쳤다")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("t.py", r.stderr)
@@ -778,16 +764,15 @@ class TestChangeTest(unittest.TestCase):
         # 커밋 전 변경은 review 가 먼저 거부하니, 커밋되지 않고 남는 변경은 추적하지 않는 새 파일뿐이다
         with open(os.path.join(self.cwd, "t2.py"), "w", encoding="utf-8") as f:
             f.write("새 테스트 1\n")
-        must(job(self.cwd, "red", "false", env=self.env))
+        must(job(self.cwd, "red", "false"))
         must(self.review("2", "막는 지적 둘"))
         with open(os.path.join(self.cwd, "t2.py"), "w", encoding="utf-8") as f:
             f.write("새 테스트 2\n")
-        self.slip()
         r = self.review("0", "다 고쳤다")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("t2.py", r.stderr)
 
-    def test_slip_도_red_도_없이_테스트만_바꿔도_파일을_알린다(self):
+    def test_red_없이_테스트만_바꿔도_파일을_알린다(self):
         commit_file(self.cwd, "t.py", "테스트 2\n", "테스트를 바꿈")
         r = self.review("1", "하나 고쳤다")
         self.assertNotEqual(r.returncode, 0)
@@ -803,11 +788,11 @@ class TestChangeTest(unittest.TestCase):
         r = self.review("0", "다 고쳤다")
         self.assertEqual(r.returncode, 0, r.stderr)
 
-    def test_테스트를_안_바꾸고_slip_만_있으면_받는다(self):
+    def test_테스트를_안_바꾸고_새_red_없이_고치면_받지_않는다(self):
         commit_file(self.cwd, "impl.py", "구현 2\n", "구현만 고침")
-        self.slip()
         r = self.review("0", "다 고쳤다")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("새 red", r.stderr)
 
     def test_줄어든_수가_모두_뺀_수면_테스트를_바꿨어도_받는다(self):
         commit_file(self.cwd, "t.py", "테스트 2\n", "테스트를 바꿈")
@@ -824,14 +809,13 @@ class TestChangeTest(unittest.TestCase):
             f.write("테스트 1\n")
         must(job(d.name, "red", "false"))
         commit_file(d.name, "t.py", "테스트 2\n", "테스트를 바꿈")
-        r = job(d.name, "review", "0", "첫 리뷰", env=self.env)
+        r = job(d.name, "review", "0", "첫 리뷰")
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_amend_로_앞_리뷰_커밋이_조상이_아니어도_객체가_있으면_견준다(self):
         with open(os.path.join(self.cwd, "t.py"), "w", encoding="utf-8") as f:
             f.write("테스트 2\n")
         self.git("commit", "-q", "--amend", "-am", "구현과 테스트를 다시 씀")
-        self.slip()
         r = self.review("0", "다 고쳤다")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("t.py", r.stderr)
@@ -842,9 +826,10 @@ class TestChangeTest(unittest.TestCase):
         self.git("commit", "-q", "--amend", "-am", "구현과 테스트를 다시 씀")
         self.git("reflog", "expire", "--expire=now", "--all")
         self.git("gc", "-q", "--prune=now")
-        self.slip()
         r = self.review("0", "다 고쳤다")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("t.py", r.stderr)  # 테스트 파일이 바뀌었는지는 보지 못하고, 새 red 가 없다고만 거부한다
+        self.assertIn("새 red", r.stderr)
 
 
 class ReviewFilesTest(unittest.TestCase):

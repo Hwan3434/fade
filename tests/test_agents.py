@@ -35,10 +35,10 @@ class AgentsTest(unittest.TestCase):
         self.assertTrue(body.strip(), name)
         return meta, body
 
-    def test_모델은_hardener_만_정한다(self):
-        # 모델은 쓰는 사람이 고른다. 에이전트가 정하면 본체 모델을 무시한다. 검사를 고르는 hardener 만 낮은 모델로 돌지 않게 정한다
+    def test_모델을_정한_에이전트가_없다(self):
+        # 모델은 쓰는 사람이 고른다. 에이전트가 정하면 본체 모델을 무시한다
         models = {os.path.basename(p): frontmatter(p)[0].get("model") for p in glob.glob(os.path.join(AGENTS, "*.md"))}
-        self.assertEqual({name: model for name, model in models.items() if model}, {"hardener.md": "opus"})
+        self.assertEqual({name: model for name, model in models.items() if model}, {})
 
     def test_reviewer_는_읽기_도구만_가진다(self):
         meta, _ = self.agent("reviewer")
@@ -62,10 +62,6 @@ class AgentsTest(unittest.TestCase):
         meta, _ = self.agent("tester")
         self.assertNotIn("tools", meta)  # 브라우저·시뮬레이터 도구를 물려받아야 써 볼 수 있다
         self.assertTrue({"Edit", "Write", "NotebookEdit"} <= tool_set(meta["disallowedTools"]))
-
-    def test_hardener_는_편집_도구가_없다(self):
-        meta, _ = self.agent("hardener")
-        self.assertFalse({"Edit", "Write", "NotebookEdit"} & tool_set(meta["tools"]))
 
     def test_에이전트는_사람마다_다른_값을_담지_않는다(self):
         for path in glob.glob(os.path.join(AGENTS, "*.md")):
