@@ -146,7 +146,10 @@ def actual_hooks():
 
 
 def actual_scripts():
-    return sorted(os.listdir(os.path.join(ROOT, "bin")))
+    # 추적하는 파일만 센다. .DS_Store 나 __pycache__ 가 생겨도 입구가 늘지 않는다
+    out = subprocess.run(["git", "ls-files", "-z", "bin"], cwd=ROOT, capture_output=True, text=True,
+                         check=True).stdout
+    return sorted(os.path.basename(p) for p in out.split("\0") if p)
 
 
 class OverviewCountsTest(unittest.TestCase):
@@ -176,7 +179,8 @@ class OverviewCountsTest(unittest.TestCase):
     def test_훅_절의_두_묶음_수가_글과_같고_합치면_등록된_훅과_같다(self):
         sec = section(self.page, "s-hooks")
         lead = re.search(r'<div class="sec-head">.*?<p>(.*?)</p>', sec, re.S).group(1)
-        said = [NUMBER_WORDS[w] for w in re.findall(r"(%s)은" % "|".join(NUMBER_WORDS), lead)]
+        # 낱말 첫머리의 수 낱말만 잡는다(「배열은」의 「열」은 아니다). 받침이 없는 「하나」 뒤에는 「는」이 붙는다
+        said = [NUMBER_WORDS[w] for w in re.findall(r"(?<!\w)(%s)[은는]" % "|".join(NUMBER_WORDS), lead)]
         rows = [names for _, names in groups(sec)]
         self.assertEqual(said, [len(r) for r in rows])
         self.assertEqual(sorted(n for r in rows for n in r), actual_hooks())
