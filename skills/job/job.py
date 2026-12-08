@@ -1083,8 +1083,11 @@ def missing(state, cwd):
     s = short(now)
     out = []
     for q in open_questions(state):
-        out.append("답을 받지 못한 질문 %d: %s. 답을 받으면 job.py answered %d \"<답>\" 으로 적는다"
-                   % (q["id"], question_text(cwd, q), q["id"]))
+        text = question_text(cwd, q)
+        # 패치 질문에 돌릴 명령이 없으면(다 적용, 지금 내용과 안 맞음) 지금 상태 줄이 다음 길을 알린다. 맞지 않음에서
+        # answered 는 거부되니 덧붙이지 않는다
+        tail = "" if q.get("patch") and "돌릴 명령: !" not in text else ". 답을 받으면 job.py answered %d \"<답>\" 으로 적는다" % q["id"]
+        out.append("답을 받지 못한 질문 %d: %s%s" % (q["id"], text, tail))
     if not state.get("base"):
         out.append("base: 기록에 없다(base 를 받기 전에 시작했거나 시작하지 못한 작업). 계획서의 base 로 job.py start "
                    "\"<제목>\" --base=<브랜치> 를 돌려 적는다. 계획서에 base 가 없으면 짐작하지 말고 ask --stop 으로 묻는다")
@@ -1247,9 +1250,9 @@ def show(state, cwd, full=False):
     for q in questions:
         if q["answer"] is not None:
             mark_ = " (패치 적용 확인)" if q.get("applied") else " (패치 적용하지 않음)" if q.get("declined") else ""
-            lines.append("- 물은 것: %d. %s → %s%s" % (q["id"], q["question"], q["answer"], mark_))
+            lines.append("- 물은 것: %d. %s → %s%s" % (q["id"], question_text(cwd, q), q["answer"], mark_))
         elif q.get("closed"):
-            lines.append("- 닫은 질문: %d. %s → %s" % (q["id"], q["question"], q["closed"]))
+            lines.append("- 닫은 질문: %d. %s → %s" % (q["id"], question_text(cwd, q), q["closed"]))
     if state["no_test"]:
         lines.append("- 테스트: 없음 — " + state["no_test"])
     for old in state.get("red_history", []):
@@ -1887,10 +1890,13 @@ def apply_command(cwd, patch, reverse=False, files=()):
 
 
 def question_text(cwd, q):
-    """사람에게 보이는 열린 질문의 글. 패치 질문은 처음 물을 때의 「돌릴 명령」 줄을 지금 상태에서 통하는 줄로 바꿔 보인다.
-    처음 명령은 base 병합이나 일부 적용 뒤에는 실패한다. 기록의 질문 원문은 이력이라 바꾸지 않는다."""
+    """사람에게 보이는 질문의 글. 열린 패치 질문은 처음 물을 때의 「돌릴 명령」 줄을 지금 상태에서 통하는 줄로 바꿔 보이고,
+    답을 받았거나 닫은 패치 질문은 그 줄을 빼고 보인다. 처음 명령은 base 병합이나 일부 적용 뒤에는 실패한다.
+    기록의 질문 원문은 이력이라 바꾸지 않는다."""
     if not q.get("patch"):
         return q["question"]
+    if q["answer"] is not None or q.get("closed"):  # 이력: 더 돌릴 명령이 없다. 패치 경로는 원문의 「패치:」 줄에 남는다
+        return "\n".join(line for line in q["question"].split("\n") if not line.startswith("돌릴 명령: "))
     split = patch_split(cwd, q["patch"])
     if split is None:
         now = "지금 상태: 패치를 읽지 못했다. 돌릴 명령이 없다. 패치 파일이 그 자리에 있는지 본다"
