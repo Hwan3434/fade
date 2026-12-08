@@ -198,6 +198,11 @@ class GateTest(unittest.TestCase):
         self.t.reviewer()
         self.assertIn("bug.patch", self.denied())
 
+    def test_브랜치_이름을_바꾼_직후에도_그_job_의_리뷰를_판정한다(self):
+        subprocess.run(["git", "branch", "-m", "feat/renamed"], cwd=self.cwd, check=True)
+        self.t.reviewer()
+        self.assertIn("bug.patch", self.denied())
+
     def test_리뷰어가_bug_patch_를_끝까지_읽었으면_받는다(self):
         for shape in ("app", "cli"):
             with self.subTest(shape=shape):

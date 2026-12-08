@@ -153,12 +153,14 @@ class JobTest(unittest.TestCase):
         r = job(self.cwd, "start", "--base=main", "또")
         self.assertNotEqual(r.returncode, 0)
 
-    def test_병합이_끝났거나_브랜치가_바뀌면_새_작업을_시작한다(self):
+    def test_병합이_끝나면_새_작업을_시작하고_끝나지_않았으면_브랜치를_바꿔도_시작하지_않는다(self):
         self.start()
         job(self.cwd, "merged", "abc1234")
         self.assertEqual(job(self.cwd, "start", "--base=main", "다음 작업").returncode, 0)
         commit_and_switch(self.cwd, "other")
-        self.assertEqual(job(self.cwd, "start", "--base=main", "다른 브랜치 작업").returncode, 0)
+        r = job(self.cwd, "start", "--base=main", "다른 브랜치 작업")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("이 워크트리에는 이미 시작한 작업이 있다", r.stderr)
 
     def test_red_는_실패하는_명령만_기록한다(self):
         self.start()

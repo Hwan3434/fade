@@ -29,8 +29,14 @@ class PermissionGateTest(unittest.TestCase):
     def test_job_기록이_없으면_말하지_않는다(self):
         self.assertIsNone(self.ask())
 
-    def test_다른_브랜치에서는_말하지_않는다(self):
+    def test_병합이_기록되지_않은_작업은_다른_브랜치로_옮겨도_거부한다(self):
         job(self.cwd, "start", "--base=main", "작업")
+        commit_and_switch(self.cwd, "other")
+        self.assertEqual(self.ask()["decision"]["behavior"], "deny")
+
+    def test_병합이_기록된_작업은_다른_브랜치에서_말하지_않는다(self):
+        job(self.cwd, "start", "--base=main", "작업")
+        job(self.cwd, "merged", "abc1234")
         commit_and_switch(self.cwd, "other")
         before = len(mistakes())
         self.assertIsNone(self.ask())
