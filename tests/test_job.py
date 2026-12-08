@@ -441,13 +441,18 @@ class JobTest(unittest.TestCase):
         job(self.cwd, "red", "test -f done.txt")
         self.assertNotIn("커밋 전 변경", job(self.cwd, "show").stdout)
 
-    def test_커밋_전_변경으로_찍은_green_과_리뷰는_병합에_치지_않는다(self):
+    def test_커밋_전_변경으로_찍은_green_은_병합에_치지_않고_리뷰는_받지_않는다(self):
         self.start()
         self.tracked_change()
-        self.complete()
+        self.assertEqual(job(self.cwd, "red", "test -f done.txt").returncode, 0)
+        open(os.path.join(self.cwd, "done.txt"), "w").close()
+        self.assertEqual(job(self.cwd, "green").returncode, 0)
+        r = job(self.cwd, "review", "0", "작은 변경이라 버그 축만")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("app.txt", r.stderr)
         out = job(self.cwd, "check").stdout
         self.assertIn("green", out)
-        self.assertIn("리뷰", out)
+        self.assertIn("리뷰: 기록이 없다", out)
 
     def test_기록은_전체_SHA_로_비교하고_짧게_보여_준다(self):
         self.start()

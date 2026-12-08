@@ -532,9 +532,8 @@ class ReviewChangedTest(ReviewBase):
         r = job(self.cwd, "review", "0", "버그 축만")
         self.assertEqual(r.returncode, 0, r.stderr)
 
-    def test_커밋_전_변경이_있는_파일을_같은_내용으로_다시_써도_받는다(self):
-        commit_file(self.cwd, "src/big.py", lines(20))
-        self.write("src/a.py", "a = 2\n")
+    def test_커밋한_파일과_새_파일을_같은_내용으로_다시_써도_받는다(self):
+        commit_file(self.cwd, "src/a.py", "a = 2\n")
         self.write("src/new.py", "n = 1\n")
         self.review_files()
         for rel, text in (("src/a.py", "a = 2\n"), ("src/new.py", "n = 1\n")):
@@ -543,24 +542,24 @@ class ReviewChangedTest(ReviewBase):
         r = job(self.cwd, "review", "0", "버그 축만")
         self.assertEqual(r.returncode, 0, r.stderr)
 
-    def test_커밋_전_변경이_있는_파일의_내용이_바뀌면_받지_않는다(self):
+    def test_추적하지_않는_새_파일의_내용이_바뀌면_받지_않는다(self):
         commit_file(self.cwd, "src/big.py", lines(20))
-        self.write("src/a.py", "a = 2\n")
+        self.write("src/new.py", "n = 1\n")
         self.review_files()
-        self.write("src/a.py", "a = 3\n")
+        self.write("src/new.py", "n = 2\n")
         r = job(self.cwd, "review", "0", "버그 축만")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("src/a.py", r.stderr)
+        self.assertIn("src/new.py", r.stderr)
 
-    def test_커밋_전_변경을_HEAD_의_내용으로_되돌려도_받지_않는다(self):
-        # 리뷰는 커밋 전 변경이 든 내용을 봤다. 되돌리면 커밋될 것이 리뷰가 본 것과 다르다
+    def test_review_files_가_본_새_파일을_지워도_받지_않는다(self):
+        # 리뷰는 그 파일이 든 내용을 봤다. 지우면 리뷰가 본 것과 워크트리가 다르다
         commit_file(self.cwd, "src/big.py", lines(20))
-        self.write("src/a.py", "a = 2\n")
+        self.write("src/new.py", "n = 1\n")
         self.review_files()
-        self.write("src/a.py", "a = 1\n")
+        os.remove(os.path.join(self.cwd, "src", "new.py"))
         r = job(self.cwd, "review", "0", "버그 축만")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("src/a.py", r.stderr)
+        self.assertIn("src/new.py", r.stderr)
 
     def test_옛_모양_기록이면_죽지_않고_review_files_부터_다시_하라고_한다(self):
         commit_file(self.cwd, "src/big.py", lines(20))
