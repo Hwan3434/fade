@@ -66,7 +66,7 @@ class Base(unittest.TestCase):
         git(self.wt, "switch", "-q", "-c", to)
 
     def start(self, env, *args):
-        return subprocess.run([sys.executable, JOB, "start", "--base=main", *(args or ("다음 작업",))], cwd=self.wt,
+        return subprocess.run([sys.executable, JOB, "start", *(args or ("--base=main", "다음 작업"))], cwd=self.wt,
                               capture_output=True, text=True, env=env)
 
     def decision(self, path, command, env, cwd=None):
@@ -183,12 +183,12 @@ class NoPrTest(UnchangedTest):
 class MergeGateTest(Base):
     def twice(self, command, cwd=None, branch=None):
         """MERGED 면 두 번 모두 막지 않고, 둘째는 기록에 적힌 병합으로 gh 없이 판정한다."""
-        env = self.env(MERGED, branch=branch)
+        env, before = self.env(MERGED, branch=branch), self.queries()
         self.assertIsNone(self.decision(GATE, command, env, cwd))
         self.assertEqual(self.state()["merged"], {"commit": OID, "ci": CI_TEXT})
         self.assertEqual(self.state()["branch"], "feat/old")
         self.assertIsNone(self.decision(GATE, command, env, cwd))
-        self.assertEqual(self.queries(), 1)
+        self.assertEqual(self.queries(), before + 1)
 
     def blocked(self, command, cwd=None, branch=None, pr_state=OPEN):
         self.assertEqual(self.decision(GATE, command, self.env(pr_state, branch=branch), cwd), "deny")
@@ -245,10 +245,10 @@ class PermissionTest(Base):
         self.assertEqual(self.permission(self.env(OPEN)), "deny")
         self.assertEqual(self.permission(self.env(CLOSED)), "deny")
         self.assertEqual(self.permission(self.env(FAILED)), "deny")
-        env = self.env(MERGED)
+        env, before = self.env(MERGED), self.queries()
         self.assertIsNone(self.permission(env))
         self.assertIsNone(self.permission(env))
-        self.assertEqual(self.queries(), 1)
+        self.assertEqual(self.queries(), before + 1)
         self.assertEqual(self.state()["branch"], "feat/old")
 
     def test_기록의_브랜치에_그대로_있으면_병합이_기록된_작업처럼_두_번_모두_거부한다(self):
@@ -260,10 +260,10 @@ class PermissionTest(Base):
     def test_ask_gate_는_MERGED_면_deny_대신_ask_를_낸다(self):
         self.move()
         self.assertEqual(self.decision(ASK, "git -c a=b rebase origin/main", self.ask_env(OPEN)), "deny")
-        env = self.ask_env(MERGED)
+        env, before = self.ask_env(MERGED), self.queries()
         self.assertEqual(self.decision(ASK, "git -c a=b rebase origin/main", env), "ask")
         self.assertEqual(self.decision(ASK, "git -c a=b rebase origin/main", env), "ask")
-        self.assertEqual(self.queries(), 1)
+        self.assertEqual(self.queries(), before + 1)
 
 
 class WriteGuardTest(Base):
