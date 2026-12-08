@@ -27,7 +27,8 @@ heredoc 본문, 주석은 명령으로 치지 않는다).
 allow 는 내지 않는다. job 기록을 명령이 닿는 폴더(같은 줄의 cd, git -C), 훅 입력의 cwd, 세션을 띄운 폴더
 (`CLAUDE_PROJECT_DIR`) 순서로 찾아, 있으면 ask 대신 deny 를 내고 deny 에도 job 의 거부 문구를 쓰며 실수 기록에 한 줄 남긴다.
 워커가 cd 로 다른 레포에 가 있어도 아무도 답하지 않는 승인 창 앞에서 기다리지 않게 한다. ask 로 뜬 승인 창에서 승인 창 훅이
-돈다는 데 기대지 않는다. rebase 의 거부에는 base 를 merge 하는 길을 붙인다.
+돈다는 데 기대지 않는다. rebase 의 거부에는 base 를 merge 하는 길을 붙인다. 찾은 기록이 PR 이 기록된 「PR 까지만」 기록이면
+gh 로 그 PR 을 보아 GitHub 에서 병합됐으면 병합을 적고, 병합이 기록된 작업처럼 본다(승인 창 훅과 같다).
 이 훅이 오류로 죽거나 명령을 해석하지 못하면 판정하지 않고 평소 권한 흐름으로 넘긴다. 실수를 막는 난간이지 보안 경계가 아니다.
 """
 import json
@@ -193,7 +194,8 @@ def matched(command, cwd, rules, deny=(), written=frozenset()):
 
 def job_found(places):
     """places 가운데 처음으로 job 기록이 있는 곳의 (기록, 워크트리). 없으면 None."""
-    return next((f for f in (merge_gate.job_at(p, merged_too=True) for p in places if p) if f), None)
+    found = (merge_gate.job_at(p, merged_too=True) for p in places if p)
+    return next((f for f in found if f and merge_gate.live(f, merged_too=True)), None)
 
 
 def main():
