@@ -128,6 +128,24 @@ class MergeInputTest(Base, unittest.TestCase):
             self.assertNotIn("other.py", text, name)
             self.assertNotIn("|||||||", text, name)  # 사용자 설정이 diff3 여도 표시 방식은 merge 로 고정한다
 
+    def test_충돌_표시_없는_충돌을_base_판으로_풀어도_입력에_든다(self):
+        # 이 작업이 지운 파일을 base 가 고쳤다(modify/delete). merge-tree 는 고친 판을 표시 없이 트리에 남기니, base 판을
+        # 살려 풀면 합친 트리와 HEAD 가 같다. 앞 리뷰가 본 삭제를 되돌린 것이 입력에서 사라지면 안 된다
+        commit_file(self.cwd, "t_test.py", "", "지울 준비")
+        git(self.cwd, "rm", "-q", "t_test.py")
+        git(self.cwd, "commit", "-q", "-m", "테스트 자리 지움")
+        self.review("0", "버그 축만 볼 크기", "--spec")
+        self.upstream("t_test.py", "import sys\nsys.exit(0)  # 다른 PR\n")
+        self.merge(conflict=True)
+        git(self.cwd, "add", "t_test.py")
+        git(self.cwd, "commit", "-q", "--no-edit")
+        out, diff, bug = self.review_files()
+        for text, name in ((diff, "diff.patch"), (bug, "bug.patch")):
+            self.assertIn("b/t_test.py", text, name)
+            self.assertIn("+sys.exit(0)  # 다른 PR", text, name)
+        self.assertNotIn("merge 만 했고", out)
+        self.assertFalse(state(self.cwd)["review_files"]["merged_only"])
+
     def test_diff3_설정이어도_충돌_표시는_merge_방식이다(self):
         git(self.cwd, "config", "merge.conflictStyle", "diff3")
         self.review("1", "막는 지적 하나", "--spec")
