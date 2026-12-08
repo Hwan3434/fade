@@ -429,6 +429,16 @@ def job_at(cwd, merged_too=False):
     return state, cwd
 
 
+def live(found, merged_too=False):
+    """job_at 이 찾은 (기록, 워크트리)가 지금도 막을 job 인가. 「PR 까지만」 기록의 PR 이 GitHub 에서 병합됐으면(job.landed 가
+    기록에 병합을 적는다) 병합이 기록된 작업과 같게 본다: merged_too 이고 기록의 브랜치가 지금 브랜치일 때만 친다.
+    gh 를 부를 수 있으니 그 기록 때문에 막기 직전에만 부른다."""
+    state, wt = found
+    if not job.landed(wt, state)[0]:
+        return True
+    return merged_too and state.get("branch") == job.branch(wt)
+
+
 WRONG_BASE = "이 작업의 base 는 %s 이고 합치는 곳(%s)은 base 가 아니다"  # check 에 나오지 않는 줄. 거부 안내가 이 머리로 가른다
 
 
@@ -670,7 +680,7 @@ def problems(command, cwd):
             out += judge(here, seg, cwd)
         except Exception as e:
             print("fade merge_gate: %s 조각을 판정하지 못했다: %s" % (" ".join(seg[:3]), e), file=sys.stderr)
-    return [o for o in out if o[2]]
+    return [o for o in out if o[2] and live(o[:2])]  # 막을 것이 남은 조각만 PR 이 병합된 「PR 까지만」 기록인지 본다
 
 
 def judge(here, seg, cwd):
@@ -701,7 +711,7 @@ def main():
         found = problems(command, session)
     except ValueError:  # 셸은 받지만 해석기가 못 읽는 줄. 병합 조건을 볼 수 없다
         here = MERGE_WORDS.search(command) and job_at(session)
-        if not here:
+        if not here or not live(here):
             return
         state, cwd = here
         left = ["명령 줄을 해석하지 못해 병합 조건을 볼 수 없다"]

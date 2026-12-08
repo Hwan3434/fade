@@ -35,7 +35,7 @@ def touched_job(data):
             places.append(path)
     for place in [p for p in places if p] + [cwd, os.environ.get("CLAUDE_PROJECT_DIR")]:
         found = merge_gate.job_at(place, merged_too=True)
-        if found:
+        if found and merge_gate.live(found, merged_too=True):  # PR 이 병합된 「PR 까지만」 기록이면 다음 폴더를 본다
             return found
     return None
 

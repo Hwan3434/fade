@@ -193,7 +193,8 @@ def matched(command, cwd, rules, deny=(), written=frozenset()):
 
 def job_found(places):
     """places 가운데 처음으로 job 기록이 있는 곳의 (기록, 워크트리). 없으면 None."""
-    return next((f for f in (merge_gate.job_at(p, merged_too=True) for p in places if p) if f), None)
+    found = (merge_gate.job_at(p, merged_too=True) for p in places if p)
+    return next((f for f in found if f and merge_gate.live(f, merged_too=True)), None)
 
 
 def main():
