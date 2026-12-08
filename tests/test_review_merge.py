@@ -146,6 +146,20 @@ class MergeInputTest(Base, unittest.TestCase):
         self.assertNotIn("merge 만 했고", out)
         self.assertFalse(state(self.cwd)["review_files"]["merged_only"])
 
+    def test_충돌을_앞서_본_판_그대로_풀었으면_merge_만_한_것이다(self):
+        # 이 작업이 고친 파일을 base 가 지웠다(modify/delete). 트리에는 이 작업의 판이 남고, 그대로 풀면 앞서 본 것과 같다
+        self.review("0", "버그 축만 볼 크기", "--spec")
+        git(self.up, "rm", "-q", "a.py")
+        git(self.up, "commit", "-q", "-m", "다른 PR 이 지움")
+        self.merge(conflict=True)
+        git(self.cwd, "add", "a.py")
+        git(self.cwd, "commit", "-q", "--no-edit")
+        out, diff, bug = self.review_files()
+        self.assertEqual(bug, "")
+        self.assertEqual(diff, "")
+        self.assertIn("merge 만 했고 입력이 비었다", out)
+        self.assertNotIn("앞서 본 커밋과의 차이로 담았다", out)
+
     def test_diff3_설정이어도_충돌_표시는_merge_방식이다(self):
         git(self.cwd, "config", "merge.conflictStyle", "diff3")
         self.review("1", "막는 지적 하나", "--spec")
