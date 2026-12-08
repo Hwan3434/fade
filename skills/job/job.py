@@ -85,9 +85,14 @@ JWT, Bearer 뒤의 값)을 `[토큰 가림]` 으로 바꾼다. 세션이 기록 
                                          부모를 git merge-tree --write-tree 로 합친 트리와 HEAD 의 차이다. base 쪽 다른 PR 의
                                          변경은 들지 않고, 충돌을 푼 줄은 더한 줄로, 충돌 표시(<<<<<<< 등)는 지운 줄로 나온다.
                                          merge 만 하고 고친 것이 없으면 「merge 만 했고 입력이 비었다」고 알리고, 그 리뷰는 버그
-                                         축 리뷰어 없이 받는다. git 이 --write-tree 를 모르면(2.38 전) base 와의 전체를 담고 알린다
+                                         축 리뷰어 없이 받는다. git 이 --write-tree 를 모르면(2.38 전) base 와의 전체를 담고 알린다.
+                                         리뷰 입력은 커밋 하나다. 추적하는 파일에 커밋 전 변경(워크트리, 인덱스, 서브모듈이
+                                         가리키는 커밋, 서브모듈 안의 추적 파일)이 있으면 아무것도 쓰지 않고 거부하며 그 경로를
+                                         앞 10개까지 알린다. 먼저 커밋한다. 추적하지 않는 새 파일은 막지 않는다
   job.py review  <남은 막는 지적 수> [<요약>] [--spec | --minor] [--dropped=<수>]
                                          코드 리뷰 결과. 지금 커밋에서 남은 막는 지적이 0 이어야 병합한다.
+                                         review-files 뒤에 워크트리 파일(추적하지 않는 새 파일 포함)의 내용이 바뀌었거나, 지금
+                                         추적하는 파일에 커밋 전 변경(인덱스에만 든 것, 서브모듈 포함)이 있으면 받지 않는다.
                                          앞 리뷰보다 수가 줄었으면 그 사이 slip 이나 새 red 가 있어야 받는다. 그때 앞 리뷰의
                                          커밋 뒤로 테스트 파일(이 job 의 red 들이 pending 에 적은 파일)의 내용이 바뀌었으면
                                          slip 만으로는 받지 않고 앞 리뷰 뒤의 새 red 가 있어야 한다(구현을 뺀 채 바꾼 테스트로
@@ -338,9 +343,39 @@ def short(sha):
 
 
 def dirty(cwd):
-    # 스크린샷 같은 추적하지 않는 파일은 빼고, 커밋하지 않은 코드 변경만 본다
-    r = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=cwd, capture_output=True, text=True)
-    return bool(r.stdout.strip())
+    return bool(uncommitted(cwd)[0])
+
+
+def uncommitted(cwd):
+    """추적하는 파일에 커밋 전 변경(워크트리, 인덱스, 서브모듈이 가리키는 커밋, 서브모듈 안의 추적 파일)이 있는 경로(레포 기준)와,
+    그 가운데 안의 추적 파일이 바뀐 서브모듈 경로. 스크린샷 같은 추적하지 않는 파일은 빼고, 서브모듈 안의 것도 보지 않는다."""
+    r = subprocess.run(["git", "status", "--porcelain=v2", "-z", "--untracked-files=no"], cwd=cwd, capture_output=True,
+                       text=True)
+    paths, inner, rows = [], [], iter(r.stdout.split("\0"))
+    for row in rows:
+        # 1: 바뀐 것, 2: 이름을 바꾼 것(다음 칸이 옛 경로), u: 병합 충돌. 경로 앞의 칸 수가 다르다
+        fields = {"1": 8, "2": 9, "u": 10}.get(row[:1])
+        if fields is None:
+            continue
+        sub, path = row.split(" ")[2], row.split(" ", fields)[fields]
+        if row[0] == "2":
+            next(rows, None)
+        paths.append(path)
+        if sub.startswith("S") and sub[2] == "M":
+            inner.append(path)
+    return paths, inner
+
+
+def refuse_uncommitted(cwd, then):
+    """추적하는 파일에 커밋 전 변경이 있으면 그 경로(앞 10개까지)를 알리며 끝낸다. 리뷰어는 커밋된 내용만 보니, 커밋되지 않은
+    변경은 리뷰가 보지 않은 채 커밋될 수 있다. then 은 커밋하거나 되돌린 뒤 할 일이다."""
+    paths, inner = uncommitted(cwd)
+    if not paths:
+        return
+    listed = ", ".join(paths[:10]) + (" 외 %d개" % (len(paths) - 10) if len(paths) > 10 else "")
+    sys.exit("추적하는 파일에 커밋 전 변경(워크트리, 인덱스, 서브모듈)이 있다: %s. 리뷰어는 커밋된 내용만 본다. 커밋할 것은 "
+             "커밋하고 남기지 않을 것은 되돌린 뒤 %s%s" % (listed, then, ". 서브모듈(%s) 안의 변경은 서브모듈에서 커밋하거나 "
+                                                     "되돌린다" % ", ".join(inner) if inner else ""))
 
 
 def run(cwd, command, mark=None):
@@ -640,12 +675,18 @@ def names(cwd, *args):
 
 
 def contents(cwd, rels):
-    """파일마다 내용의 해시. 파일이 많아도 git 을 한 번만 부른다. 없는 파일은 빈 글."""
+    """파일마다 내용의 해시. 파일이 많아도 git 을 한 번만 부른다. 서브모듈은 그 서브모듈이 지금 가리키는 커밋이다. 없는 파일은
+    빈 글이고, 안에 .git 이 없는 서브모듈 폴더도 빈 글이다(git worktree add 로 만든 워크트리는 서브모듈 폴더가 비어 있다.
+    빈 폴더에서 git 을 부르면 바깥 레포의 HEAD 가 나온다)."""
     top = top_dir(cwd)
     there = [r for r in rels if os.path.isfile(os.path.join(top, r))]
     hashes = subprocess.run(["git", "hash-object", "--stdin-paths"], cwd=top, input="\n".join(there), capture_output=True,
                             text=True).stdout.split() if there else []
     found = dict(zip(there, hashes))
+    for r in rels:
+        if r not in found and os.path.exists(os.path.join(top, r, ".git")):
+            found[r] = subprocess.run(["git", "rev-parse", "--verify", "-q", "HEAD"], cwd=os.path.join(top, r),
+                                      capture_output=True, text=True).stdout.strip()
     return {r: found.get(r, "") for r in rels}
 
 
@@ -682,9 +723,16 @@ def tests_changed(cwd, commit, rels, refs):
     then = (merged_start(top, commit, refs)[0] if is_ancestor(top, commit, "HEAD") else None) or commit  # 합치지 못하면(옛 git) 앞 리뷰의 커밋과 견준다
     out = subprocess.run(["git", "cat-file", "--batch-check=%(objectname)"], cwd=top, capture_output=True, text=True,
                          input="".join("%s:%s\n" % (then, r) for r in rels)).stdout.split("\n")
-    then = {r: line if " missing" not in line else "" for r, line in zip(rels, out)}
+    # 서브모듈(gitlink)은 「<커밋> submodule」로 나온다. 커밋 객체가 이 레포에 없어 옛 git 은 missing 으로 내니 ls-tree 로 읽는다
+    old = {r: "" if " missing" in line else line.split(" ")[0] for r, line in zip(rels, out)}
+    gone = [r for r in rels if not old[r]]
+    if gone:
+        for row in subprocess.run(["git", "ls-tree", "-z", then, "--", *gone], cwd=top, capture_output=True,
+                                  text=True).stdout.split("\0"):
+            if row.startswith("160000 commit "):
+                old[row.split("\t", 1)[1]] = row.split("\t", 1)[0].split(" ")[2]
     now = contents(cwd, rels)
-    return [r for r in rels if now[r] != then[r]]
+    return [r for r in rels if now[r] != old[r]]
 
 
 def fenced(text):
@@ -1646,6 +1694,7 @@ def review_files(cwd, state, base):
     """리뷰어는 읽기 도구만 있어 작업 폴더 밖을 읽으려면 승인이 필요하고, 데스크톱 앱은 파일 도구로 git 폴더에
     쓰는 것을 막는다. 그래서 워크트리 안에 두되, 안의 .gitignore 가 폴더째 git 에서 빼게 한다.
     명세 리뷰어를 띄울지는 정하지 않는다. 부르는 쪽이 판단하도록 크기와 바뀐 파일만 알린다."""
+    refuse_uncommitted(cwd, "review-files 를 다시 돈다")
     top = top_dir(cwd)
     # 줄 수도 base 의 표시로 센다(이 브랜치가 더한 -diff 로 줄 수에서 빠지지 않게). 옛 git 이면 작업 트리의 표시로 센다
     numstat = ["git", "-c", "core.quotePath=false", "--attr-source=" + base, "diff", "--numstat", base + "...HEAD", "--"]
@@ -1708,7 +1757,7 @@ def review_files(cwd, state, base):
     # 앞 리뷰 뒤에 base 를 merge 한 것 말고 고친 것이 없다. 리뷰 훅이 리뷰어 없이 받는다
     merged_only = bool(bug_from and bug_side) and not bug_names
     # show.txt 가 이번에 뺀 파일을 보이도록 기록을 먼저 바꾼 뒤 쓴다
-    state["review_files"] = {"head": now, "dirty": dirty(cwd), "excluded": excluded, "emptied": emptied,
+    state["review_files"] = {"head": now, "excluded": excluded, "emptied": emptied,
                              "merged_only": merged_only, "parts": parts}
     for name, text in ((".gitignore", "*\n"), ("show.txt", show(state, cwd) + "\n"), ("diff.patch", spec_diff),
                        ("bug.patch", bug)):
@@ -2185,13 +2234,15 @@ def main(argv):
                 sys.exit("review-files 뒤에 워크트리 파일이 바뀌었다: %s. 리뷰는 바뀌기 전의 파일을 본 것이다. 누가 무엇을 "
                          "바꿨는지 확인하고(리뷰를 맡긴 에이전트는 읽기만 한다), 남길 것은 커밋한 뒤 review-files 부터 다시 "
                          "리뷰한다" % listed)
+        refuse_uncommitted(cwd, "review-files 부터 다시 리뷰한다")
         if minor and spec:
             sys.exit("--spec 과 --minor 는 함께 쓰지 않는다. 사소한 지적을 고친 커밋은 명세 리뷰어를 다시 띄우지 않는다")
         if minor:
             spec_head = minor_spec_head(cwd, state.get("review"), now)
         elif spec:
-            # 명세 리뷰어가 이 커밋까지 봤는가: 리뷰 입력을 이 커밋에서 만들었고, 그 뒤 작업 트리도 바뀌지 않았다
-            if made.get("head") != now or made.get("dirty") or dirty(cwd):
+            # 명세 리뷰어가 이 커밋까지 봤는가: 리뷰 입력을 이 커밋에서 만들었다. 커밋 전 변경은 위에서 거부했고, dirty 는
+            # 커밋 전 변경을 둔 채 만든 옛 기록에만 있다
+            if made.get("head") != now or made.get("dirty"):
                 sys.exit("명세 리뷰어에게 준 입력이 이 커밋(%s)에서 커밋 전 변경 없이 만든 것이 아니다. "
                          "review-files 부터 다시 만들어 명세 리뷰어를 띄운다" % short(now))
             spec_head = now
