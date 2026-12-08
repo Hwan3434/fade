@@ -7,9 +7,8 @@ import sys
 import tempfile
 import unittest
 
-from helpers import ROOT
+from helpers import HOOKLOG, ROOT
 
-ENTRY = os.path.join(ROOT, "bin", "hooklog.py")
 SCRIPT = os.path.join(ROOT, "skills", "hooklog", "hooklog.py")
 OLD_SKILL = "/fade:" + "disp" "atch"  # 지운 스킬 이름. 레포 전체 검사에 걸리지 않게 나눠 쓴다
 OLD_PERMISSION = "사람" " 없는 fade job 이라 승인을 기다리지 않고 거부했다: Bash `git clean -n`"  # 옛 permission_gate 문구
@@ -93,7 +92,7 @@ class Base(unittest.TestCase):
         return os.path.join(self.config, "projects", project, name + ".jsonl")
 
     def run_log(self, *args, env=None):
-        return subprocess.run([sys.executable, ENTRY] + list(args), capture_output=True, text=True,
+        return subprocess.run([sys.executable, HOOKLOG] + list(args), capture_output=True, text=True,
                               env=env or self.env)
 
     def events(self, *args, env=None):
