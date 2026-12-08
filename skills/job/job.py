@@ -1577,7 +1577,8 @@ def merged_start(cwd, since, refs):
     그 트리와 HEAD 의 차이에는 base 쪽 변경이 없고, 이 작업이 고친 것과 충돌을 푼 부분만 남는다. 충돌이 나면 merge-tree 가
     충돌 표시째 쓴 트리라, 푼 줄은 더한 줄로, 충돌 표시는 지운 줄로 나온다. 표시 방식은 사용자 설정(diff3 등)에 흔들리지
     않게 merge 로 고정한다. modify/delete 충돌로 트리에 남은 파일도 그대로 견준다(HEAD 에서 지웠으면 지운 파일로 나온다).
-    트리에 남은 판 그대로 풀어 diff 에서 사라진 충돌 파일은 부르는 쪽이 앞서 본 커밋과의 차이로 담는다(hidden_conflicts).
+    트리에 남은 판 그대로 풀어 diff 에서 사라진 충돌 파일은 부르는 쪽이 앞서 본 커밋이나 base 쪽 부모와의 차이로 담는다
+    (hidden_conflicts).
     base 가 아닌 브랜치를 merge 한 커밋은 치지 않는다. merge 한 origin/<base> 의 끝이 아니라 merge 가 들인 부모를 쓰는 것은
     merge 뒤에 base 가 더 나아가도 그 사이 변경이 지운 줄로 들지 않게 하려는 것이다.
     (시작할 곳, 합친 base 쪽 부모, 알림, 충돌한 파일들). base 쪽 merge 가 없으면 (since, None, "", []). merge-tree 로 합치지
@@ -1612,13 +1613,16 @@ def merged_start(cwd, since, refs):
                         "옵션이 없다) base 와의 전체를 담았다" % (short(since), short(side), why)), []
 
 
-def hidden_conflicts(cwd, since, rng, conflicts):
-    """충돌한 파일 가운데 합친 트리와 HEAD 가 같아 diff 에서 사라졌지만 앞서 본 커밋(since)과는 다른 것. 충돌 표시 없이
-    base 쪽 판을 트리에 남기는 충돌(이 작업이 지운 파일을 base 가 고친 modify/delete 등)을 그 판으로 풀면 생긴다. 이 작업이
-    앞서 본 것을 되돌린 풀이라 리뷰 입력에 남겨야 한다. 앞서 본 판이 남아 그대로 풀었으면 이 작업은 아무것도 바꾸지 않았다."""
+def hidden_conflicts(cwd, since, side, rng, conflicts):
+    """충돌한 파일 가운데 합친 트리와 HEAD 가 같아 diff 에서 사라진 것과, 그 풀이를 보일 견줄 커밋. 충돌 표시 없이 한쪽 판을
+    트리에 남기는 충돌(modify/delete, 바이너리)을 그 판으로 풀면 생긴다. 앞서 본 커밋(since)과 다르면 이 작업이 앞서 본
+    것을 되돌린 풀이(이 작업이 지운 파일을 base 판으로 살림)라 since 와 견준다. since 와 같으면 base 쪽 변경을 버린 풀이
+    (base 가 지운 파일을 이 작업의 판으로 남김)라 base 쪽 부모(side)와 견준다. 둘 다와 같으면 보일 것이 없다. {경로: 커밋}."""
     if not conflicts:
-        return []
-    return sorted((set(conflicts) - changed(cwd, *rng)) & changed(cwd, since, "HEAD"))
+        return {}
+    hidden = set(conflicts) - changed(cwd, *rng)
+    mine, theirs = changed(cwd, since, "HEAD"), changed(cwd, side, "HEAD")
+    return {p: since if p in mine else side for p in sorted(hidden) if p in mine or p in theirs}
 
 
 def only_files(patch, paths):
@@ -1657,8 +1661,8 @@ def review_files(cwd, state, base):
     spec_range = [spec_from, "HEAD"] if spec_from else [base + "...HEAD"]
     bug_range = [bug_from, "HEAD"] if bug_from else [base + "...HEAD"]
     # 합친 트리와 HEAD 가 같아 사라진 충돌 파일은 앞서 본 커밋과 HEAD 의 차이로 보인다
-    spec_hidden = hidden_conflicts(top, since, spec_range, spec_conflicts)
-    bug_hidden = hidden_conflicts(top, last, bug_range, bug_conflicts)
+    spec_hidden = hidden_conflicts(top, since, spec_side, spec_range, spec_conflicts)
+    bug_hidden = hidden_conflicts(top, last, bug_side, bug_range, bug_conflicts)
     bug_names = changed(top, *bug_range) | set(bug_hidden)
     # 표시는 base 의 .gitattributes 에서만 읽는다. 브랜치가 스스로 표시를 더해 자기 파일을 리뷰에서 빼지 못하게 한다.
     # 이 브랜치가 더한 표시는 병합된 뒤의 작업부터 듣는다. base 의 표시를 읽지 못하면(옛 git) 아무것도 빼지 않는다
@@ -1668,10 +1672,11 @@ def review_files(cwd, state, base):
     skip = {} if unread_marks else skip
     spec_diff, old_git = review_diff(top, base, spec_range, skip)
     bug, _ = review_diff(top, base, bug_range, skip)
-    if spec_hidden:
-        spec_diff += only_files(review_diff(top, base, [since, "HEAD"], skip)[0], spec_hidden)
-    if bug_hidden:
-        bug += only_files(review_diff(top, base, [last, "HEAD"], skip)[0], bug_hidden)
+    for source in dict.fromkeys(spec_hidden.values()):
+        spec_diff += only_files(review_diff(top, base, [source, "HEAD"], skip)[0],
+                                {p for p, c in spec_hidden.items() if c == source})
+    for source in dict.fromkeys(bug_hidden.values()):
+        bug += only_files(review_diff(top, base, [source, "HEAD"], skip)[0], {p for p, c in bug_hidden.items() if c == source})
     folder = os.path.join(top, ".fade-review")
     os.makedirs(folder, exist_ok=True)
     shutil.rmtree(os.path.join(folder, "parts"), ignore_errors=True)
@@ -1708,10 +1713,12 @@ def review_files(cwd, state, base):
                                        else "base 와의 전체"))
     for text in dict.fromkeys(n for n in (spec_note, bug_note) if n):
         print(text)
-    hidden = sorted(set(spec_hidden) | set(bug_hidden))
+    hidden = dict(spec_hidden, **bug_hidden)
     if hidden:
-        print("충돌을 합친 트리에 남은 판 그대로 풀어 diff 에서 사라진 파일 %d개는 앞서 본 커밋과의 차이로 담았다: %s"
-              % (len(hidden), ", ".join(hidden)))
+        print("충돌 표시 없는 충돌(modify/delete, 바이너리)을 한쪽 판 그대로 풀어 diff 에서 사라진 파일 %d개를 담았다: %s"
+              % (len(hidden), ", ".join("%s(%s)" % (p, "앞서 본 %s 와의 차이" % short(c) if c in (since, last) else
+                                                  "base 쪽 %s 와의 차이. base 의 변경을 버린 풀이다" % short(c))
+                                        for p, c in sorted(hidden.items()))))
     if merged_only:
         print("merge 만 했고 입력이 비었다: 앞 리뷰(%s) 뒤로 base 를 merge 한 것 말고 이 작업이 고친 것이 없다. 버그 축 "
               "리뷰어(`fade:bug-reviewer`)를 띄우지 않고 그 사실을 리뷰 요약에 적어 남긴다. %s"
@@ -1741,7 +1748,7 @@ def review_files(cwd, state, base):
 
 def merged_text(side):
     """review-files 의 범위 글에 붙일 「에 merge 한 base 쪽 <커밋> 을 합친 트리」. merge 가 없으면 빈 글."""
-    return "에 merge 한 base 쪽 %s 를 합친 트리" % short(side) if side else ""
+    return " 에 merge 한 base 쪽 %s 를 합친 트리" % short(side) if side else ""
 
 
 def excluded_text(excluded):
@@ -2247,6 +2254,9 @@ def main(argv):
     elif cmd == "review-files":
         folder = review_files(cwd, state, args[0])
         save(cwd, state)
+        if state["review_files"]["merged_only"]:
+            print("%s 에 빈 bug.patch, show.txt, diff.patch 를 썼다. 위 안내대로 리뷰를 남긴다" % folder)
+            return
         print("%s 에 bug.patch(버그 축), show.txt, diff.patch(명세 리뷰어)를 썼다. 버그 축은 bug.patch 를 끝까지 읽는다. "
               "명세 리뷰어를 띄우면 계획서 원문을 %s 로 쓰고 세 경로를 준다" % (folder, os.path.join(folder, "plan.md")))
         return

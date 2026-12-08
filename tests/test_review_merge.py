@@ -126,7 +126,6 @@ class MergeInputTest(Base, unittest.TestCase):
             self.assertIn("-<<<<<<< ", text, name)  # merge-tree 가 쓴 충돌 표시는 지운 줄로 나온다
             self.assertNotIn("a5 = '다른 줄'", text, name)  # 충돌 없이 들어온 base 쪽 줄은 들지 않는다
             self.assertNotIn("other.py", text, name)
-            self.assertNotIn("|||||||", text, name)  # 사용자 설정이 diff3 여도 표시 방식은 merge 로 고정한다
 
     def test_충돌_표시_없는_충돌을_base_판으로_풀어도_입력에_든다(self):
         # 이 작업이 지운 파일을 base 가 고쳤다(modify/delete). merge-tree 는 고친 판을 표시 없이 트리에 남기니, base 판을
@@ -146,8 +145,9 @@ class MergeInputTest(Base, unittest.TestCase):
         self.assertNotIn("merge 만 했고", out)
         self.assertFalse(state(self.cwd)["review_files"]["merged_only"])
 
-    def test_충돌을_앞서_본_판_그대로_풀었으면_merge_만_한_것이다(self):
-        # 이 작업이 고친 파일을 base 가 지웠다(modify/delete). 트리에는 이 작업의 판이 남고, 그대로 풀면 앞서 본 것과 같다
+    def test_base_가_지운_파일을_이_작업의_판으로_남긴_풀이는_base_쪽과의_차이로_든다(self):
+        # 이 작업이 고친 파일을 base 가 지웠다(modify/delete). 트리에는 이 작업의 판이 남아 그대로 풀면 합친 트리와도 앞서 본
+        # 커밋과도 같다. base 의 삭제를 버린 풀이이니 base 쪽 부모와의 차이로 보인다
         self.review("0", "버그 축만 볼 크기", "--spec")
         git(self.up, "rm", "-q", "a.py")
         git(self.up, "commit", "-q", "-m", "다른 PR 이 지움")
@@ -155,10 +155,29 @@ class MergeInputTest(Base, unittest.TestCase):
         git(self.cwd, "add", "a.py")
         git(self.cwd, "commit", "-q", "--no-edit")
         out, diff, bug = self.review_files()
-        self.assertEqual(bug, "")
-        self.assertEqual(diff, "")
-        self.assertIn("merge 만 했고 입력이 비었다", out)
-        self.assertNotIn("앞서 본 커밋과의 차이로 담았다", out)
+        for text, name in ((diff, "diff.patch"), (bug, "bug.patch")):
+            self.assertIn("new file mode", text, name)
+            self.assertIn("+a0 = '작업'", text, name)
+        self.assertIn("base 의 변경을 버린 풀이다", out)
+        self.assertNotIn("merge 만 했고", out)
+
+    def test_바이너리_충돌을_앞서_본_판_그대로_풀었으면_base_쪽과의_차이로_든다(self):
+        with open(os.path.join(self.cwd, "img.bin"), "wb") as f:
+            f.write(b"\0ours")
+        git(self.cwd, "add", "img.bin")
+        git(self.cwd, "commit", "-q", "-m", "그림")
+        self.review("0", "버그 축만 볼 크기", "--spec")
+        with open(os.path.join(self.up, "img.bin"), "wb") as f:
+            f.write(b"\0theirs")
+        git(self.up, "add", "img.bin")
+        git(self.up, "commit", "-q", "-m", "다른 PR 의 그림")
+        self.merge(conflict=True)
+        git(self.cwd, "checkout", "-q", "--ours", "img.bin")
+        git(self.cwd, "add", "img.bin")
+        git(self.cwd, "commit", "-q", "--no-edit")
+        out, _, bug = self.review_files()
+        self.assertIn("b/img.bin", bug)
+        self.assertNotIn("merge 만 했고", out)
 
     def test_diff3_설정이어도_충돌_표시는_merge_방식이다(self):
         git(self.cwd, "config", "merge.conflictStyle", "diff3")
