@@ -326,8 +326,18 @@ class BaseMergeTest(Base):
         c = job(self.cwd, "check")
         for name, text in (("show", must(job(self.cwd, "show")).stdout), ("check", c.stdout + c.stderr)):
             self.assertEqual(run_lines(text), [], (name, text))
-            self.assertIn("ask --stop", text, name)
-            self.assertIn(LONG, text, name)  # 맞지 않는 파일
+            self.assertIn("패치 전도 패치 뒤도 아닌 파일: %s). 돌릴 명령이 없다. 워커가" % LONG, text, name)
+            self.assertNotIn("job.py answered", text, name)  # 이 상태에서 answered 는 거부된다
+
+    def test_show_는_다시_물은_뒤_닫은_질문의_옛_명령을_보이지_않는다(self):
+        q1, _ = self.hand_long()
+        now = self.merge_base_change(lambda l: l.__setitem__(9, "line10 base\n"))
+        draft = list(now)
+        draft[9] = "line10 base 고침\n"
+        q2, p2 = self.hand(LONG, self.draft("".join(draft), "long2.py"))
+        self.assertIn("닫은 질문: %d." % q1["id"], must(job(self.cwd, "show")).stdout)
+        self.assertEqual(run_lines(must(job(self.cwd, "show")).stdout),
+                         [["git", "-C", os.path.realpath(self.cwd), "apply", p2]])
 
     def test_적용_판정이_서는_앞_질문은_새_패치로_닫지_않는다(self):
         q1, _ = self.hand_long()  # 패치 전 그대로라 정방향이 걸린다
@@ -456,7 +466,17 @@ class ShowNowTest(Base):
         self.apply(patch)
         for name, text in self.views().items():
             self.assertEqual(run_lines(text), [], name)
-            self.assertIn("job.py answered %d" % q["id"], text, name)
+            self.assertIn("지금 상태: 패치가 적용돼 있다. 돌릴 명령이 없다. job.py answered %d" % q["id"], text, name)
+            self.assertEqual(text.count("job.py answered %d" % q["id"]), 1, (name, text))  # 같은 안내를 두 번 붙이지 않는다
+
+    def test_답을_받은_질문의_이력에는_옛_명령을_보이지_않는다(self):
+        q, patch = self.hand(GUARD, self.draft("print('guard')\nprint('2')\n"))
+        self.apply(patch)
+        must(job(self.cwd, "answered", str(q["id"]), "적용했다"))
+        show = must(job(self.cwd, "show")).stdout
+        self.assertIn("물은 것: %d." % q["id"], show)
+        self.assertEqual(run_lines(show), [], show)
+        self.assertIn(patch, show)  # 패치 경로는 이력에 남는다
 
     def test_질문_원문은_바꾸지_않는다(self):
         q, patch = self.hand(GUARD, self.draft("print('guard')\nprint('2')\n"))
