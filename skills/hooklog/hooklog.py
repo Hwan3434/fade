@@ -46,7 +46,7 @@ PATTERNS = [(hook, kind, re.compile(".+?".join(re.escape(piece) for piece in re.
 CRASH = re.compile(r"fade (%s): " % "|".join(map(re.escape, HOOKS)))
 DEAD_FILE = re.compile(r"[^\s\"']*fade[^\s\"']*/hooks/(%s)\.py\b" % "|".join(map(re.escape, HOOKS)))
 DENIED = re.compile(r"PreToolUse:\S+ hook error: ")
-STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z")
+STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z")  # 줄의 timestamp 와 같은 꼴이어야 글자로 견줄 수 있다
 CUT = {"reason": 800, "command": 400, "before": 200, "after": 300}
 
 
@@ -103,8 +103,9 @@ def command_of(tool_input):
     return json.dumps(tool_input, ensure_ascii=False)
 
 
-def scan(path, since):
-    """한 파일의 일들. (키, 일) 목록. 키는 (종류, 훅, toolUseID) 다."""
+def scan(path, since, until):
+    """한 파일의 일들(since 뒤, until 까지). (키, 일) 목록. 키는 (종류, 훅, toolUseID) 다.
+    until 뒤의 일은 이번에 알린 표시 시각 뒤라 다음 훑기에 나온다."""
     rows = load(path)
     uses, results, found = {}, {}, []
     for i, (n, entry) in enumerate(rows):
@@ -156,7 +157,7 @@ def scan(path, since):
                 dead = DEAD_FILE.search(a.get("stderr") or "")
                 if dead:
                     hits.append(("죽음", dead.group(1), tid, a["stderr"]))
-        if not hits or entry["timestamp"] <= since:
+        if not hits or not since < entry["timestamp"] <= until:
             continue
         for kind, hook, tid, reason in hits:
             at = uses.get(tid)
@@ -193,7 +194,7 @@ def openable(path):
 def main(argv):
     if argv[:1] == ["mark"]:
         if len(argv) != 2 or not STAMP.fullmatch(argv[1]):
-            print("쓰는 법: hooklog.py mark <시각, 예: 2026-12-07T10:00:00.000Z>", file=sys.stderr)
+            print("쓰는 법: hooklog.py mark <훑기가 알린 시각, 예: 2026-12-07T10:00:00.000Z>", file=sys.stderr)
             return 2
         os.makedirs(os.path.dirname(mark_path()), exist_ok=True)
         with open(mark_path(), "w", encoding="utf-8") as f:
@@ -214,7 +215,7 @@ def main(argv):
             if since and datetime.datetime.fromtimestamp(os.path.getmtime(path), datetime.timezone.utc) \
                     .strftime("%Y-%m-%dT%H:%M:%S.999Z") <= since:
                 continue  # 표시 뒤에 바뀌지 않은 파일
-            for key, event in scan(path, since):
+            for key, event in scan(path, since, now):
                 events.setdefault(key, event)
         except OSError:
             continue

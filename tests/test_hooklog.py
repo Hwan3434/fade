@@ -199,8 +199,19 @@ class FindTest(Base):
         s.hook_deny("t2", "gh pr merge 1", "fade job 의 병합 조건이 채워지지 않았다.\n- 리뷰: 기록이 없다")
         s.hook_deny("t3", "cat > a", "fade 가 입력 없는 cat 을 막았다(`cat > a`). x")
         s.hook_deny("t4", "job.py review", "앞 리뷰 뒤의 세션 기록에 버그 축 리뷰어 `fade:bug-reviewer` 를 부른 흔적이 없다. x")
+        s.hook_deny("t5", "git commit", "`git commit` 는 ~/.claude/settings.json 의 permissions.deny `Bash(git commit:*)` 에 "
+                    "걸린다. git 의 전역 옵션이나 옵션 순서를 바꿔도 같은 명령이다. 형태를 바꿔 다시 시도하지 않는다.")
+        s.hook_deny("t6", "gh pr merge 1 'x", "fade 병합 훅이 이 명령 줄을 해석하지 못했다. x")
+        s.hook_deny("t7", "gh pr create", "fade job: 이 작업의 HEAD 가 origin/main 와 충돌한다(a.py). x")
+        s.hook_deny("t8", "job.py proposed 0 x", "작업 시작 뒤의 세션 기록에 `fade:hardener` 를 부른 흔적(오류 아닌 Agent 호출)이 없다. x")
+        s.hook_deny("t9", "job.py review", "bug.patch 가 이 커밋(abc)에서 만든 것이 아니다. `job.py review-files <base>` 로 다시 "
+                    "만들고, `fade:bug-reviewer` 가 x")
+        s.hook_deny("t10", "job.py review", "앞 리뷰 뒤에 `fade:bug-reviewer` 를 부른 흔적(오류 아닌 Agent 호출 2개)은 있는데 그 "
+                    "리뷰어 기록을 못 찾았다. x")
         s.write(self.session())
-        self.assertEqual([e["hook"] for e in self.events()], ["review_gate", "merge_gate", "stdin_gate", "review_gate"])
+        self.assertEqual([e["hook"] for e in self.events()], ["review_gate", "merge_gate", "stdin_gate", "review_gate",
+                                                               "ask_gate", "merge_gate", "merge_gate", "review_gate",
+                                                               "review_gate", "review_gate"])
 
 
 class NotFadeTest(Base):
@@ -225,6 +236,10 @@ class NotFadeTest(Base):
         s.use("t8", "x")
         s.crash("t8", "fade lead_guard: 옛 훅\n")
         s.crash("t8", "other hook: fade merge_gate: x\n")
+        s.use("t9", "y")
+        s.attach({"type": "hook_non_blocking_error", "hookName": "PreToolUse:Bash", "toolUseID": "t9",
+                  "hookEvent": "PreToolUse", "stderr": "Failed with non-blocking status code: Traceback:\n  File "
+                  "\"%s/workspace/.claude/hooks/destructive_gate.py\", line 2" % self.home})  # fade 와 이름만 같은 사용자 훅
         s.attach({"type": "hook_system_message", "content": "Tip: Run /ultrareview", "hookName": "PostToolUse:Bash",
                   "toolUseID": "t8", "hookEvent": "PostToolUse"})
         s.write(self.session())
@@ -261,9 +276,21 @@ class MarkTest(Base):
         self.assertEqual([l for l in r.stdout.splitlines() if l.startswith("{")], [])
 
     def test_mark_는_시각_꼴이_아니면_거부한다(self):
-        r = self.run_log("mark", "어제")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertFalse(os.path.exists(self.mark))
+        # 밀리초가 없으면 줄의 시각(…00.500Z)과 글자로 견줄 때 '.' 이 'Z' 보다 앞서 표시 뒤의 일을 뺀다
+        for bad in ("어제", "2026-12-07T10:00:00Z", "2026-12-07"):
+            r = self.run_log("mark", bad)
+            self.assertNotEqual(r.returncode, 0, bad)
+            self.assertFalse(os.path.exists(self.mark), bad)
+
+    def test_알린_표시_시각_뒤의_일은_이번에_내지_않는다(self):
+        # 훑는 사이 다른 세션에서 난 일은 알린 시각 뒤라, 그 시각으로 옮겨도 다음 훑기에 다시 나온다. 이번에는 내지 않는다
+        s = Session()
+        s.use("t1", "rm -rf a")
+        s.raw(json.dumps({"type": "user", "timestamp": "2999-01-01T00:00:00.000Z", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "PreToolUse:Bash hook error: " + DESTRUCTIVE,
+             "is_error": True}]}}, ensure_ascii=False))
+        s.write(self.session())
+        self.assertEqual(self.events(), [])
 
     def test_표시_파일_기본_자리는_홈의_claude_fade_아래다(self):
         env = dict(self.env)
@@ -304,7 +331,11 @@ class OutputTest(Base):
         s.raw("\xff 깨짐")
         s.raw("null")
         s.raw('{"type": "user", "message": null}')
-        s.raw('{"type": "user", "message": {"content": [{"type": "tool_result", "content": null, "is_error": true}]}}')
+        for content in ("null", "[null, 3]", "{}"):
+            s.raw('{"type": "user", "timestamp": "%s", "message": {"content": [{"type": "tool_result", "tool_use_id": "t0", '
+                  '"content": %s, "is_error": true}]}}' % (stamp(0), content))
+        s.raw('{"type": "attachment", "timestamp": "%s", "attachment": {"type": "hook_success", "toolUseID": "t0", '
+              '"stdout": "[1]", "stderr": null}}' % stamp(0))
         s.hook_deny("t1", "rm -rf a", DESTRUCTIVE)
         s.write(self.session())
         with open(self.session(), "ab") as f:
