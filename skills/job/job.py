@@ -1612,10 +1612,13 @@ def merged_start(cwd, since, refs):
                         "옵션이 없다) base 와의 전체를 담았다" % (short(since), short(side), why)), []
 
 
-def hidden_conflicts(cwd, rng, conflicts):
-    """충돌한 파일 가운데 합친 트리와 HEAD 가 같아 diff 에서 사라진 것. 충돌 표시 없이 한쪽 판을 트리에 남기는
-    충돌(modify/delete, 바이너리 등)을 그 판으로 풀면 생긴다. 이 작업이 앞서 본 것을 되돌린 풀이라 리뷰 입력에 남겨야 한다."""
-    return sorted(set(conflicts) - changed(cwd, *rng)) if conflicts else []
+def hidden_conflicts(cwd, since, rng, conflicts):
+    """충돌한 파일 가운데 합친 트리와 HEAD 가 같아 diff 에서 사라졌지만 앞서 본 커밋(since)과는 다른 것. 충돌 표시 없이
+    base 쪽 판을 트리에 남기는 충돌(이 작업이 지운 파일을 base 가 고친 modify/delete 등)을 그 판으로 풀면 생긴다. 이 작업이
+    앞서 본 것을 되돌린 풀이라 리뷰 입력에 남겨야 한다. 앞서 본 판이 남아 그대로 풀었으면 이 작업은 아무것도 바꾸지 않았다."""
+    if not conflicts:
+        return []
+    return sorted((set(conflicts) - changed(cwd, *rng)) & changed(cwd, since, "HEAD"))
 
 
 def only_files(patch, paths):
@@ -1654,8 +1657,8 @@ def review_files(cwd, state, base):
     spec_range = [spec_from, "HEAD"] if spec_from else [base + "...HEAD"]
     bug_range = [bug_from, "HEAD"] if bug_from else [base + "...HEAD"]
     # 합친 트리와 HEAD 가 같아 사라진 충돌 파일은 앞서 본 커밋과 HEAD 의 차이로 보인다
-    spec_hidden = hidden_conflicts(top, spec_range, spec_conflicts)
-    bug_hidden = hidden_conflicts(top, bug_range, bug_conflicts)
+    spec_hidden = hidden_conflicts(top, since, spec_range, spec_conflicts)
+    bug_hidden = hidden_conflicts(top, last, bug_range, bug_conflicts)
     bug_names = changed(top, *bug_range) | set(bug_hidden)
     # 표시는 base 의 .gitattributes 에서만 읽는다. 브랜치가 스스로 표시를 더해 자기 파일을 리뷰에서 빼지 못하게 한다.
     # 이 브랜치가 더한 표시는 병합된 뒤의 작업부터 듣는다. base 의 표시를 읽지 못하면(옛 git) 아무것도 빼지 않는다
