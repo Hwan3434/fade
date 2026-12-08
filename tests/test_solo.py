@@ -226,6 +226,11 @@ class PermissionTest(Base):
         self.assertEqual(self.ask()["decision"]["behavior"], "deny")
 
 
+LAUNCHED = "를 담은 경로의 삭제"  # (가) 세션을 띄운 폴더를 담은 경로
+JOB_RECORD = "job 기록이 있는 세션의 현재 워크트리"  # (나)
+UNKNOWN_LAUNCH = "세션을 띄운 폴더(CLAUDE_PROJECT_DIR)를 몰라"  # CLAUDE_PROJECT_DIR 가 없을 때의 옛 규칙
+
+
 class SelfWorktreeTest(unittest.TestCase):
     """세션을 띄운 폴더(CLAUDE_PROJECT_DIR)를 담은 경로와, 세션의 현재 폴더가 든 job 기록 있는 워크트리의 삭제만 막는다.
     CLAUDE_PROJECT_DIR 가 없으면 세션의 현재 폴더가 든 워크트리의 삭제를 모두 막는다."""
@@ -251,11 +256,12 @@ class SelfWorktreeTest(unittest.TestCase):
         r = hook(DESTRUCTIVE, json.dumps(payload), env=env)
         return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
 
-    def assertDenied(self, command, cwd, launch=None):
+    def assertDenied(self, command, cwd, launch, why):
+        """why 는 막은 규칙을 가리는 거부 글 조각이다."""
         out = self.run_hook(command, cwd, launch)
         self.assertIsNotNone(out, (command, cwd, launch))
         self.assertEqual(out["permissionDecision"], "deny", command)
-        self.assertIn("세션", out["permissionDecisionReason"], command)
+        self.assertIn(why, out["permissionDecisionReason"], command)
 
     def write_job_record(self, worktree, text="{}"):
         """job 기록 파일만 둔다. 훅은 파일이 있는지만 보고 내용은 읽지 않는다."""
@@ -278,22 +284,22 @@ class SelfWorktreeTest(unittest.TestCase):
 
     def test_세션을_띄운_워크트리를_지우는_명령을_막는다(self):
         for command, cwd in self.self_removals():
-            self.assertDenied(command, cwd, launch=self.wt)
+            self.assertDenied(command, cwd, self.wt, LAUNCHED)
 
     def test_세션을_띄운_폴더나_그것을_담은_폴더의_삭제는_현재_폴더가_어디든_막는다(self):
         for cwd in (self.main, self.wt, self.scratch):
             for command in ("rm -rf %s" % self.main, "rm -rf %s" % os.path.dirname(self.main),
                             "cd %s && rm -rf *" % self.main, "cd %s && rm -rf ." % self.main):
-                self.assertDenied(command, cwd, launch=self.main)
-        self.assertDenied("rm -rf *", self.main, launch=self.main)
-        self.assertDenied("git worktree remove %s" % self.wt, self.main, launch=self.wt)
+                self.assertDenied(command, cwd, self.main, LAUNCHED)
+        self.assertDenied("rm -rf *", self.main, self.main, LAUNCHED)
+        self.assertDenied("git worktree remove %s" % self.wt, self.main, self.wt, LAUNCHED)
 
     def test_세션을_띄운_폴더가_git_레포가_아니어도_막는다(self):
         plain = tempfile.TemporaryDirectory()
         self.addCleanup(plain.cleanup)
         launch = os.path.realpath(plain.name)
-        self.assertDenied("rm -rf %s" % launch, self.scratch, launch=launch)
-        self.assertDenied("rm -rf .", launch, launch=launch)
+        self.assertDenied("rm -rf %s" % launch, self.scratch, launch, LAUNCHED)
+        self.assertDenied("rm -rf .", launch, launch, LAUNCHED)
 
     def test_job_기록_없는_시험용_레포는_현재_폴더라도_지울_수_있다(self):
         sub = os.path.join(self.scratch, "ig")
@@ -312,7 +318,7 @@ class SelfWorktreeTest(unittest.TestCase):
     def test_현재_폴더가_든_워크트리에_job_기록이_있으면_막는다(self):
         self.write_job_record(self.wt, "깨진 JSON")  # 내용은 보지 않는다
         for command, cwd in self.self_removals():
-            self.assertDenied(command, cwd, launch=self.main)
+            self.assertDenied(command, cwd, self.main, JOB_RECORD)
 
     def test_다른_워크트리의_job_기록은_보지_않는다(self):
         self.write_job_record(self.wt)
@@ -321,8 +327,8 @@ class SelfWorktreeTest(unittest.TestCase):
     def test_세션을_띄운_폴더를_모르면_현재_폴더가_든_워크트리의_삭제를_막는다(self):
         for launch in (None, ""):
             for command, cwd in self.self_removals():
-                self.assertDenied(command, cwd, launch=launch)
-            self.assertDenied("rm -rf %s" % self.scratch, self.scratch, launch=launch)
+                self.assertDenied(command, cwd, launch, UNKNOWN_LAUNCH)
+            self.assertDenied("rm -rf %s" % self.scratch, self.scratch, launch, UNKNOWN_LAUNCH)
 
     def test_다른_폴더에서_하는_정리와_워크트리_안의_지우기는_막지_않는다(self):
         for launch in (None, self.main):
