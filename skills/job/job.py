@@ -365,21 +365,25 @@ def landed(cwd, state, locked=False):
 
 def note_merged(cwd, sid, merged):
     """훅이 기록에 병합을 적는다. 잠금을 기다리지 않고 잡아(못 잡으면 쓰지 않는다), 기록을 다시 읽어 같은 작업이고 병합이
-    아직 비어 있을 때만 쓴다. recover 는 부르지 않는다. 써 보기 세션은 써 볼 레포 밖의 기록에 쓰지 않는다."""
+    아직 비어 있을 때만 쓴다. recover 는 부르지 않는다. 써 보기 세션은 써 볼 레포 밖의 기록에 쓰지 않는다.
+    gh 를 기다리는 사이 워크트리가 지워졌거나 기록을 읽지 못하면 쓰지 않는다. 훅이 죽어 같은 줄의 다른 판정까지 잃지 않게 한다."""
     if outside_trial(cwd):
         return
     p = state_path(cwd)
-    with open(p + ".lock", "a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return
-        with open(p, encoding="utf-8") as f:
-            now = json.load(f)
-        if (now.get("id") or job_id(now["started"])) != sid or now.get("merged"):
-            return
-        now["merged"] = merged
-        write(cwd, now)
+    try:
+        with open(p + ".lock", "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            with open(p, encoding="utf-8") as f:
+                now = json.load(f)
+            if (now.get("id") or job_id(now["started"])) != sid or now.get("merged"):
+                return
+            now["merged"] = merged
+            write(cwd, now)
+    except (OSError, ValueError, KeyError, TypeError):
+        return
 
 
 def outside_trial(cwd):

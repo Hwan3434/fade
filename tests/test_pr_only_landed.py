@@ -139,9 +139,12 @@ class StartTest(Base):
     def test_gh_를_부를_수_없어도_거부하고_PR_상태를_보지_못했다고_알린다(self):
         self.move()
         os.symlink(shutil.which("git"), os.path.join(self.bin.name, "git"))  # git 만 있고 gh 는 없는 PATH
+        before = self.raw()
         r = self.start(dict(os.environ, PATH=self.bin.name))
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("보지 못했다", r.stderr)
+        self.assertIn("이 워크트리에는 이미 시작한 작업이 있다", r.stderr)
+        self.assertIn("PR 7 의 상태를 gh 로 보지 못했다", r.stderr)
+        self.assertEqual(self.raw(), before)
 
     def test_merged_명령은_branch_칸을_고쳐_쓰지_않고_그_뒤_start_는_새_기록이다(self):
         self.move()
@@ -276,6 +279,29 @@ class WriteGuardTest(Base):
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.assertIsNone(self.permission(self.env(MERGED)))
         self.assertEqual(self.raw(), before)
+
+    def note(self, sid):
+        """훅이 적는 길(job.note_merged)을 이 프로세스에서 부른다."""
+        sys.path.insert(0, os.path.dirname(JOB))
+        import job as jobpy
+        jobpy.note_merged(self.wt, sid, {"commit": OID, "ci": CI_TEXT})
+
+    def test_다시_읽은_기록이_다른_작업이거나_병합이_이미_적혀_있으면_덮지_않는다(self):
+        before = self.raw()
+        self.note("다른 작업의 id")  # gh 를 보는 사이 start 가 새 기록을 만든 경우
+        self.assertEqual(self.raw(), before)
+        sid = self.state()["id"]
+        job(self.wt, "merged", "abc1234")
+        merged = self.raw()
+        self.note(sid)
+        self.assertEqual(self.raw(), merged)
+        self.note_after_delete(sid)
+
+    def note_after_delete(self, sid):
+        """gh 를 기다리는 사이 기록이 지워져도 훅이 죽지 않고 쓰지 않는다."""
+        os.remove(self.state_path)
+        self.note(sid)
+        self.assertFalse(os.path.exists(self.state_path))
 
     def test_써_보기_세션의_레포_밖_기록에는_쓰지_않는다(self):
         self.move()
