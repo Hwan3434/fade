@@ -88,6 +88,7 @@ An explainer page that spells out the same structure is at [docs/overview.html](
 | `harden` | Blocks a mistake the AI made with a check (lint, test, hook, permission setting) instead of prose in the instructions |
 | `debug` | Starts from one failing command and diagnoses a bug in a fixed order |
 | `grill` | Asks every remaining decision before execution |
+| `hooklog` | Collects, from the session transcripts on that PC, the times since the last upload that a fade hook blocked needlessly or died with an error, and files only the ones the user confirms as issues in the fade repo. Fix-worthy items from every PC end up in one place |
 
 The detailed order is in each skill's `SKILL.md`.
 
@@ -115,7 +116,7 @@ Subagents the skills launch. Only `hardener` fixes its model: choosing which che
 | `hooks/ask_gate.py` | Matches the Bash rules in the settings' `permissions.ask` and `permissions.deny` again with git's global options (`-c`, `-C`, `--no-pager` and the like) removed and option order ignored, so commands that slip past the plain prefix match, such as `git -c user.name=x rebase` or `git reset -q --hard`, still ask for confirmation or get refused. A command caught by both is refused. The rules are read from the user and project settings files (shared and local) where Claude Code reads them, not listed separately. Managed settings are not read. For deny rules, a global option written verbatim in a settings rule (allow, ask or deny) is kept as part of the command, so with settings that deny `git push:*` and allow only `git -c credential.helper='!gh auth git-credential' push`, that push goes through while `git -c user.name=x push` is refused. A command carrying any written global option does not match a deny rule without that option, so adding an unwritten option alongside it (`git -c credential.helper=… -c user.name=x push`) or putting it on another subcommand (`git -c credential.helper=… add -A`) is not refused. When the command touches a worktree with a `job` record, or the session was started in one, it refuses instead of asking, and a refused rebase comes with the way out: merge the base |
 | `hooks/destructive_gate.py` | Blocks a few irreversible commands, such as deleting the home folder or force-pushing to the default branch, and any command that deletes the worktree holding the session's current folder |
 | `hooks/stdin_gate.py` | Blocks a `cat > file` that has no file to read, no input redirect and no pipe, so it reads only standard input, and says to write with a heredoc or the Write tool. The Bash tool cannot feed that input, so the command either hangs until the timeout or leaves an empty file. Commands with parentheses, braces or backticks outside heredoc bodies, and everything after a loop or an if starts, are not judged |
-| `bin/` | The entry point that lets `job.py` be called without a path |
+| `bin/` | The entry points that let `job.py` and `hooklog.py` be called without a path |
 | `tests/` | Tests for all of the above. Run on every PR. `python3 tests/run.py` runs each module in its own process, in parallel (`-v` for verbose output) |
 
 - `merge_gate`, `review_gate`, `stash_gate`, `permission_gate` and `agent_report` act only in a worktree that has a `job` record. Where `job` is not used, they do nothing.
