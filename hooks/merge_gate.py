@@ -471,6 +471,13 @@ def rebases(command, cwd):
         return False
 
 
+def merged_from(wt):
+    """들이는 브랜치가 체크아웃된 워크트리 wt 의 job. 그 워크트리가 지금 기록의 base 에 있으면 None 이다. 병합 전 기록은
+    브랜치를 옮겨도 그 워크트리의 job 이지만, base 를 들이는 것(다른 작업이 base 를 merge 하는 길)은 그 작업의 병합이 아니다."""
+    found = job_at(wt)
+    return None if found and job.branch(wt) == found[0].get("base") else found
+
+
 def git_targets(here, seg):
     """`git merge`·`git push` 조각이 작업 브랜치를 다른 브랜치로 들이는 job 마다 (기록, 워크트리, 빠진 것들)."""
     seg = seg[:1] + git_words(seg)
@@ -487,7 +494,7 @@ def git_targets(here, seg):
     if seg[1] in ("merge", "pull"):
         # pull 은 첫 인자가 원격이고 그 뒤가 합칠 브랜치다. 체크아웃한 브랜치가 없으면(detached) 합치는 곳은 브랜치가 아니다
         dest = job.branch(here)
-        found = [into(job_at(worktree_of(here, b)), dest) for b in (args if seg[1] == "merge" else args[1:])]
+        found = [into(merged_from(worktree_of(here, b)), dest) for b in (args if seg[1] == "merge" else args[1:])]
     else:
         found = []
         for spec in args[1:]:
