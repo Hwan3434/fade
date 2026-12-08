@@ -94,10 +94,10 @@ class MergeGateTest(unittest.TestCase):
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertIn("PR 까지만", out["permissionDecisionReason"])
 
-    def test_다른_브랜치에서는_말하지_않는다(self):
+    def test_병합이_기록되지_않은_작업은_다른_브랜치로_옮겨도_막는다(self):
         job(self.cwd, "start", "--base=main", "작업")
         commit_and_switch(self.cwd, "other")
-        self.assertIsNone(self.gate("gh pr merge 3 --squash"))
+        self.assertEqual(self.gate("gh pr merge 3 --squash")["permissionDecision"], "deny")
 
     def test_시작한_뒤_브랜치를_바꿔도_그_뒤의_기록을_따라간다(self):
         job(self.cwd, "start", "--base=main", "작업")

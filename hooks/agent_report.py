@@ -4,7 +4,7 @@
 남기는 것은 fade:reviewer, fade:bug-reviewer, fade:tester 의 마지막 보고다. 뒤의 에이전트가 리뷰어와 테스터가
 실제로 한 말을 읽게 하려는 것이다. 보고는 두 길로 온다. 에이전트가 SubagentHandback 으로 넘긴 글(tool_input.message),
 그리고 Agent 도구가 끝나며 돌려준 글(tool_response.status 가 completed 일 때의 content 의 text 조각들).
-세션 폴더(cwd)의 워크트리에 지금 브랜치의 job 기록(병합이 기록된 작업도)이 있을 때만
+세션 폴더(cwd)의 워크트리에 job 기록(병합이 기록된 작업은 기록의 브랜치가 지금 브랜치일 때만)이 있을 때만
 `job.py folder reports` 가 찍는 폴더(워크트리가 지워져도 남는다)에 `<두 자리 순번>-<에이전트 이름>-<에이전트 id>.md` 로
 쓴다. 파일에는 보고 글만 담는다.
 조용히 넘기는 것: 다른 에이전트, 아직 끝나지 않은 Agent 호출(async_launched), job 기록이 없는 폴더, 비었거나 글이 아닌 보고,

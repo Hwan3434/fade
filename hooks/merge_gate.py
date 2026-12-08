@@ -418,12 +418,13 @@ def worktree_of(cwd, branch):
 
 
 def job_at(cwd, merged_too=False):
-    """cwd 의 워크트리에 지금 브랜치의 job 기록이 있으면 (기록, 워크트리), 아니면 None. 병합이 기록된 작업은
-    merged_too 일 때만 친다(승인 창 훅은 병합 뒤에도 사람이 없다)."""
+    """cwd 의 워크트리에 job 기록이 있으면 (기록, 워크트리), 아니면 None. 기록은 워크트리마다 하나라, 병합 전 기록은
+    브랜치 이름을 바꿨거나 다른 브랜치로 옮겼어도 이 워크트리의 job 이다. 병합이 기록된 작업은 merged_too 일 때만 치고
+    (승인 창 훅은 병합 뒤에도 사람이 없다), 기록의 브랜치가 지금 브랜치일 때만 친다(같은 워크트리를 다른 일에 다시 쓴 경우)."""
     if not cwd or not os.path.isdir(cwd) or not job.git_dir(cwd):
         return None
     state = job.load(cwd)
-    if state is None or (state["merged"] and not merged_too) or state.get("branch") != job.branch(cwd):
+    if state is None or (state["merged"] and (not merged_too or state.get("branch") != job.branch(cwd))):
         return None
     return state, cwd
 
@@ -439,11 +440,12 @@ def wrong_base(state, dest):
 
 def into(found, dest):
     """job (기록, 워크트리)을 dest 브랜치로 합칠 때의 (기록, 워크트리, 빠진 것들). 작업 브랜치 자신이나 브랜치가 아닌 곳이면 None.
-    자신은 지금 브랜치뿐이다. 앞 이름(branches)에는 base 가 아닌 main 처럼 작업을 시작한 브랜치가 들 수 있다."""
+    자신은 워크트리의 지금 브랜치뿐이다. 기록의 branch 칸과 앞 이름(branches)은 이름을 바꾸기 전 이름이거나, base 가 아닌
+    main 처럼 작업을 시작한 브랜치일 수 있다."""
     if not found or not dest:
         return None
     state, wt = found
-    if dest == state.get("branch"):
+    if dest == job.branch(wt):
         return None
     wrong = wrong_base(state, dest)
     return state, wt, [wrong] if wrong else job.missing(state, wt)
@@ -479,6 +481,13 @@ def rebases(command, cwd):
         return False
 
 
+def merged_from(wt):
+    """들이는 브랜치가 체크아웃된 워크트리 wt 의 job. 그 워크트리가 지금 기록의 base 에 있으면 None 이다. 병합 전 기록은
+    브랜치를 옮겨도 그 워크트리의 job 이지만, base 를 들이는 것(다른 작업이 base 를 merge 하는 길)은 그 작업의 병합이 아니다."""
+    found = job_at(wt)
+    return None if found and job.branch(wt) == found[0].get("base") else found
+
+
 def git_targets(here, seg):
     """`git merge`·`git push` 조각이 작업 브랜치를 다른 브랜치로 들이는 job 마다 (기록, 워크트리, 빠진 것들)."""
     seg = seg[:1] + git_words(seg)
@@ -495,7 +504,7 @@ def git_targets(here, seg):
     if seg[1] in ("merge", "pull"):
         # pull 은 첫 인자가 원격이고 그 뒤가 합칠 브랜치다. 체크아웃한 브랜치가 없으면(detached) 합치는 곳은 브랜치가 아니다
         dest = job.branch(here)
-        found = [into(job_at(worktree_of(here, b)), dest) for b in (args if seg[1] == "merge" else args[1:])]
+        found = [into(merged_from(worktree_of(here, b)), dest) for b in (args if seg[1] == "merge" else args[1:])]
     else:
         found = []
         for spec in args[1:]:

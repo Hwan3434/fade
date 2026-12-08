@@ -165,6 +165,17 @@ class CheckTest(Base):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn(UNKNOWN, r.stdout + r.stderr)
 
+    def test_이름을_바꾸기_전_이름으로_연_이_작업의_PR_은_섞인_것으로_치지_않는다(self):
+        # job.py pr 로 기록하지 않은 PR. 이름을 바꾼 뒤 기록을 저장하기 전에도 기록의 옛 이름으로 이 작업의 PR 을 알아본다
+        b = self.own()
+        env = self.env({b: pulls("feat/b", 2)})
+        self.assertEqual(job(self.cwd, "start", "--base=main", "B", env=env).returncode, 0)
+        git(self.cwd, "branch", "-m", "feat/b2")
+        r = job(self.cwd, "check", env=env)
+        self.assertEqual(r.returncode, 1, r.stderr)  # fill 하지 않아 병합 조건이 비었다
+        self.assertNotIn(UNKNOWN, r.stdout + r.stderr)
+        self.assertNotIn(STACKED, r.stdout)
+
     def test_이미_열린_이_작업의_PR_은_섞인_것으로_치지_않는다(self):
         b = self.own()
         env = self.env({b: pulls("feat/b", 2)})
