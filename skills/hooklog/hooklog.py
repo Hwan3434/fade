@@ -183,6 +183,13 @@ def clean(value, size=None):
     return text if size is None or len(text) <= size else text[:size] + " …"
 
 
+def openable(path):
+    """세션 기록 파일 경로는 앞의 홈만 ~ 로 줄인다. 프로젝트 폴더 이름 속 홈(-Users-<이름>-)까지 가리면 열 수 없다.
+    이 경로는 스킬이 문맥을 더 읽을 때만 쓰고 이슈에는 쓰지 않는다(SKILL.md)."""
+    home = os.path.expanduser("~").rstrip("/")
+    return "~" + path[len(home):] if home and path.startswith(home + "/") else path
+
+
 def main(argv):
     if argv[:1] == ["mark"]:
         if len(argv) != 2 or not STAMP.fullmatch(argv[1]):
@@ -212,8 +219,9 @@ def main(argv):
         except OSError:
             continue
     for event in sorted(events.values(), key=lambda e: (e["time"], e["file"], e["line"])):
-        print(json.dumps({k: clean(v, CUT.get(k)) if isinstance(v, str) else v for k, v in event.items()},
-                         ensure_ascii=False))
+        out = {k: clean(v, CUT.get(k)) if isinstance(v, str) else v for k, v in event.items()}
+        out["file"] = openable(event["file"])
+        print(json.dumps(out, ensure_ascii=False))
     print("%s 뒤에 fade 훅이 막거나 죽은 일: %s" % (since or "처음", "%d개" % len(events) if events else "없다"))
     print("여기까지 봤다. 표시를 옮기려면: hooklog.py mark " + now)
     return 0
