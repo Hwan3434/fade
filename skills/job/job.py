@@ -363,7 +363,7 @@ def uncommitted(cwd):
         sub, path = row.split(" ")[2], row.split(" ", fields)[fields]
         if row[0] == "2":
             next(rows, None)
-        if sub.startswith("S..") and row[2] == ".":  # 서브모듈 안에 추적하지 않는 파일만 있다(S..U)
+        if sub == "S..U" and row[2:4] == ".M":  # 서브모듈 안에 추적하지 않는 파일만 있다. 지운 서브모듈(.D S...)은 잡는다
             continue
         paths.append(path)
         if sub.startswith("S") and sub[2] == "M":
