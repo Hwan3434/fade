@@ -3,8 +3,11 @@
 
 fade 를 깐 모든 세션의 Bash 호출에 걸린다. job 기록과 상관없다. 막기만 하고 허용은 하지 않는다.
 막는 것: 루트, 홈과 그 위 폴더, ~/.ssh 의 재귀 삭제, 기본 브랜치로의 force push, 장치에 쓰는 dd, mkfs,
-세션의 현재 폴더가 든 워크트리를 지우는 것(`git worktree remove`, 그 워크트리나 그것을 담은 폴더의 재귀 rm).
-자기 폴더를 지우면 세션이 깨지고 그 안의 job 기록이 사라진다. 다른 폴더(메인 체크아웃 등)에서 하는 정리는 막지 않는다.
+세션이 깨지거나 job 기록이 사라지는 폴더 삭제(`git worktree remove`, 재귀 rm). 그런 삭제는 둘이다.
+(가) 세션을 띄운 폴더(CLAUDE_PROJECT_DIR)나 그것을 담은 폴더의 삭제: 세션의 셸이 돌아갈 자리가 없어진다. 그 폴더가 git 레포가
+아니어도, 그 안을 비우는 `rm -rf *` 도 막는다. (나) 세션의 현재 폴더가 든 워크트리에 job 기록이 있을 때 그 워크트리나 그것을
+담은 폴더의 삭제: 그 job 기록이 사라진다. 둘 다 아니면 현재 폴더가 든 시험용 레포라도 막지 않는다.
+CLAUDE_PROJECT_DIR 가 없거나 비었으면 세션을 띄운 폴더를 모르니 현재 폴더가 든 워크트리의 삭제를 job 기록과 상관없이 막는다.
 세션의 현재 폴더는 훅 입력의 cwd 다. 같은 명령 줄의 cd 는 지울 경로를 푸는 데만 쓴다.
 명령 해석은 병합 훅과 같다. 인용된 글자와 heredoc 본문은 명령으로 치지 않는다.
 이 훅이 오류로 죽으면 판정하지 않고 평소 권한 흐름으로 넘긴다. 실수를 막는 난간이지 보안 경계가 아니다.
@@ -16,6 +19,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import merge_gate  # noqa: E402
+
+job = merge_gate.job
 
 SAFE_DEVICES = {"/dev/null", "/dev/stdout", "/dev/stderr"}
 UNKNOWN = "/<알 수 없는 폴더>/x"  # 폴더를 알 수 없을 때 상대 경로를 풀어 볼 자리
@@ -142,21 +147,42 @@ def own_worktree(cwd):
     return os.path.realpath(top) if top else None
 
 
+def contains(parent, path):
+    """parent 를 지우면 path 가 사라지는가."""
+    return path == parent or path.startswith(parent.rstrip("/") + "/")
+
+
+def self_problem(real, cwd, own):
+    """real(지우는 경로의 실제 경로)이 세션을 깨거나 job 기록을 없애면 그 까닭. own 은 [현재 폴더가 든 워크트리] 를 한 번만
+    구해 담는 칸이다."""
+    launch = os.environ.get("CLAUDE_PROJECT_DIR")
+    launch = os.path.realpath(launch) if launch else None
+    if launch and contains(real, launch):
+        return "세션을 띄운 폴더(%s)를 담은 경로의 삭제. 지우면 세션의 셸이 돌아갈 자리가 없어진다" % launch
+    if not own:
+        own.append(own_worktree(cwd))
+    if not own[0] or not contains(real, own[0]):
+        return None
+    if launch is None:
+        return "세션의 현재 폴더가 든 워크트리(%s)의 삭제. 세션을 띄운 폴더(CLAUDE_PROJECT_DIR)를 몰라 막는다" % own[0]
+    if os.path.exists(job.state_path(own[0]) or ""):
+        return "job 기록이 있는 세션의 현재 워크트리(%s)의 삭제. 지우면 그 job 기록이 사라진다" % own[0]
+    return None
+
+
 def problem(command, cwd, home):
     """막을 명령이면 (무엇, 그 조각), 아니면 None. 명령 해석(cd 따라가기, git -C, 리다이렉트 떼기)은 병합 훅의
     located 를 그대로 쓴다. 글자로 적은 없는 폴더는 && 로 이을 때만 그 경로로 푼다(mkdir -p out && cd out && rm -rf *).
     폴더를 알 수 없는 조각(셸 변수나 명령 치환으로 cd 한 뒤, && 가 아닌 것으로 이은 없는 폴더로의 cd 뒤)의 상대 경로는
     그 폴더째나 그 위를 지우는 것(`.`, `*`, `..`)이면 막는다. 비어 있는 셸 변수로 cd 하면 홈으로 가고, 실패한 cd 뒤의
     ; 는 앞 폴더에서 돌아서다."""
-    own = []  # 세션 폴더의 워크트리. 지우는 조각이 있을 때만 git 을 부른다
+    own = []  # 세션의 현재 폴더가 든 워크트리. 지우는 조각이 있을 때만 git 을 부른다
     for here, seg in merge_gate.located(command, cwd, lexical=True):
         name, args = os.path.basename(seg[0]), seg[1:]
         found = None
         for path in removed(name, args, here, home):
-            own = own or [own_worktree(cwd)]
-            real = os.path.realpath(path)
-            if own[0] and (real == own[0] or own[0].startswith(real.rstrip("/") + "/")):
-                found = "세션의 현재 폴더가 든 워크트리(%s)의 삭제. 지우면 세션이 깨지고 그 안의 job 기록이 사라진다" % own[0]
+            found = self_problem(os.path.realpath(path), cwd, own)
+            if found:
                 break
         if found:
             pass
