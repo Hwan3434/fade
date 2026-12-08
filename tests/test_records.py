@@ -704,5 +704,53 @@ class ReportOrderTest(Base):
         self.assertNotIn("맨 위", said)
 
 
+class SaidTest(Base):
+    """기록 명령이 찍는 확인 줄은 사용자가 넣은 글(기준 이름, 명령, 제목, 이유, 요약)의 토큰과 홈 경로를 tried 처럼 가린다.
+    fade 가 만든 경로(log 의 로그 파일 경로)는 절대 경로 그대로 둔다. 확인 줄은 세션 화면과 세션 기록 파일에 남는다."""
+
+    def setUp(self):
+        super().setUp()
+        # 홈을 레포의 부모 폴더로 둔다. 그래야 홈 아래에 있는 로그 파일 경로가 줄여지지 않는지도 본다
+        self.folder = job(self.cwd, "folder").stdout.strip()
+        self.home_path = os.path.dirname(self.folder.split(os.sep + ".git" + os.sep)[0])
+        self.env = dict(os.environ, HOME=self.home_path)
+        # 홈 경로는 앞에 두어 줄이기 전에 들게 하고, 토큰은 80자 근처에 오게 채운다. 줄인 뒤에 가리면 잘린 토큰의 앞부분이 남는다
+        self.secret = "%s/a.txt %s Bearer %s" % (self.home_path, "x" * max(1, 55 - len(self.home_path)), OPAQUE)
+
+    def said(self, *args):
+        r = job(self.cwd, *args, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for leak in (OPAQUE[:7], self.home_path + "/a"):
+            self.assertNotIn(leak, r.stdout, args)
+        self.assertIn("~/a.txt", r.stdout, args)  # 홈 경로가 잘려 나간 것이 아니라 줄여져 남았다
+        return r.stdout
+
+    def test_evidence_와_log_의_확인_줄은_기준_이름을_가리고_로그_경로는_그대로_둔다(self):
+        self.said("evidence", self.secret, try_file(self.cwd))
+        out = self.said("log", self.secret, "echo Bearer %s" % OPAQUE)
+        self.assertIn(os.path.join(self.folder, "logs", "01.log"), out)  # fade 가 만든 경로는 절대 경로 그대로다
+        out = self.said("log", "기준 %s/a.txt Bearer %s" % (self.home_path, OPAQUE), "true")
+        self.assertIn("기준 ~/a.txt Bearer " + HIDDEN, out)
+
+    def test_사용자_글을_찍는_다른_확인_줄도_가린다(self):
+        self.said("evidence", self.secret, try_file(self.cwd))
+        for args in (("no-test", self.secret), ("drop", self.secret), ("try-na", self.secret),
+                     ("slip", "user", self.secret), ("merged", self.secret, self.secret)):
+            self.said(*args)
+
+    def test_start_의_확인_줄도_제목을_가린다(self):
+        repo = git_repo()
+        self.addCleanup(repo.cleanup)
+        commit_and_switch(repo.name, "feat/y")
+        r = job(repo.name, "start", "--base=main", "%s/a.txt Bearer %s 를 고친다" % (self.home_path, OPAQUE), env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn(OPAQUE, r.stdout)
+        self.assertNotIn(self.home_path + "/a", r.stdout)
+        self.assertIn("~/a.txt Bearer " + HIDDEN, r.stdout)
+
+    def test_pr_의_확인_줄도_주소를_가린다(self):
+        self.said("pr", self.secret)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -430,7 +430,7 @@ class ShowTest(Base):
             self.assertIn(word, line[0])
         [line] = [x for x in out.splitlines() if "기준 2" in x]
         self.assertIn("`화면.png`", line)  # 파일이면 파일 이름만
-        for word in (".log", "fade-try", self.cwd, "try.png", "src/a.py"):
+        for word in (".log", "fade-jobs", self.cwd, "try.png", "src/a.py"):
             self.assertNotIn(word, out)
         self.assertIn("명령으로 써 봄", out)
 

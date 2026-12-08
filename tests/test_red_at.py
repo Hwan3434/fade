@@ -203,9 +203,29 @@ class RedAtTest(Base):
         self.assertIn(".env", r.stderr)
         self.assertIn("지우지 말고", r.stderr)  # git 의 「move or remove」대로 지우면 비밀 값을 잃는다
         self.assertNotIn("돌아왔다", r.stderr)  # 옮기기 전에 거부했으니 돌아올 일이 없었다
+        self.assertIn("옮기지 않았다", r.stderr)
         with open(os.path.join(self.cwd, ".env")) as f:
             self.assertEqual(f.read(), "비밀\n")
         self.assertEqual(self.snapshot(), before)
+        self.assertIsNone(self.state()["red"])
+
+    def test_옮긴_뒤_테스트_파일을_얹지_못하면_옮겼다가_돌아왔다고_알린다(self):
+        # post-checkout 훅의 종료 코드가 checkout 의 종료 코드가 된다. 파일 체크아웃(셋째 인자 0)일 때만 실패시켜,
+        # 커밋으로 옮기기(첫 단계)와 돌아가기는 되고 테스트 파일 얹기(둘째 단계)만 실패하게 한다
+        hook = os.path.join(self.cwd, ".git", "hooks", "post-checkout")
+        with open(hook, "w") as f:
+            f.write('#!/bin/sh\n[ "$3" = 0 ] && { echo 얹기 실패 >&2; exit 1; }\nexit 0\n')
+        os.chmod(hook, 0o755)
+        self.git("config", "core.hooksPath", ".git/hooks")  # 전역 core.hooksPath 가 있어도 이 훅을 쓴다
+        self.implement_and_test()
+        before = self.snapshot()
+        r = job(self.cwd, "red", TEST, "--at=" + self.base, "--paths", "t.sh")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("얹기 실패", r.stderr)
+        self.assertNotIn("옮기지 않았다", r.stderr)  # 실제로는 옮겼다
+        self.assertIn("돌아왔다", r.stderr)
+        self.assertIn("브랜치 feat/x", r.stderr)
+        self.assertEqual(self.snapshot(), before)  # 정말 돌아와 있다
         self.assertIsNone(self.state()["red"])
 
 

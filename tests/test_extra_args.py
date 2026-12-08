@@ -15,6 +15,9 @@ FULL = {"start": ["제목"], "scope": ["merge"], "red": ["false"], "green": [], 
         "folder": ["try"]}
 
 
+MOST_ZERO = {"green": 0, "check": 0, "show": 0}  # 값을 하나도 받지 않아 따옴표로 묶을 값이 없는 명령
+
+
 class ExtraArgsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -81,19 +84,77 @@ class ExtraArgsTest(unittest.TestCase):
         self.assertIn('P=(--base=main --pr-only); job.py start ... "${P[@]}"', r.stderr)
         self.assertIn("job.py start ... -- '--base=main --pr-only'", r.stderr)
 
-    def test_넘친_뭉친_인자의_안내도_그_명령과_그_인자로_낸다(self):
-        # 옵션이 없는 명령이라 뭉친 옵션 거부에는 걸리지 않고 넘침으로 거부된다
-        r = job(self.cwd, "green", "--paths a b")
+    def guide(self, r, cmd):
+        """거부 글에서 맨 끝 사용법 줄을 뺀 안내. 사용법 글에도 「받지 않는다」, 「따옴표」 같은 말이 있어 안내만 본다."""
         self.assertNotEqual(r.returncode, 0, r.stdout)
-        self.assertIn("남는 인자: --paths a b", r.stderr)
-        self.assertIn('P=(--paths a b); job.py green ... "${P[@]}"', r.stderr)
-        # 그 명령이 받지 않는 이름도 넘치면 같은 꼴의 안내를 붙인다
-        r = job(self.cwd, "review", "0", "요약", "--bogus a")
-        self.assertNotEqual(r.returncode, 0, r.stdout)
-        self.assertIn('P=(--bogus a); job.py review ... "${P[@]}"', r.stderr)
-        r = job(self.cwd, "start", "--base=main", "제목", "--bogus a")
-        self.assertNotEqual(r.returncode, 0, r.stdout)
-        self.assertIn('P=(--bogus a); job.py start ... "${P[@]}"', r.stderr)
+        text, last = r.stderr.rstrip("\n").rsplit("\n", 1)
+        self.assertTrue(last.startswith("job.py %s " % cmd), r.stderr)
+        return text
+
+    def test_넘친_인자가_그_명령이_받지_않는_옵션으로_시작하면_받지_않는다고_알리고_배열_예시를_내지_않는다(self):
+        # 배열로 넘겨도 그 명령이 받지 않는 옵션이라 다시 거부된다
+        for cmd, args, option in (("green", ["--paths a b"], "--paths"),
+                                  ("start", ["--base=main", "제목", "--at x"], "--at"),
+                                  ("review", ["0", "요약", "--bogus a"], "--bogus")):
+            text = self.guide(job(self.cwd, cmd, *args), cmd)
+            self.assertIn("남는 인자: " + args[-1], text)
+            self.assertIn("job.py %s 에는 %s 옵션이 없다" % (cmd, option), text)
+            self.assertNotIn("P=(", text, cmd)
+            self.assertNotIn("따옴표로 묶어", text, cmd)  # 이미 하나로 뭉친 인자다
+
+    def test_넘친_인자가_이미_하나로_든_글이면_따옴표로_묶으라고_하지_않는다(self):
+        text = self.guide(job(self.cwd, "review", "0", "요약", "요약의 뒷말"), "review")
+        self.assertIn("남는 인자: 요약의 뒷말", text)
+        self.assertNotIn("따옴표로 묶어", text)
+        # 대시 두 개 뒤에서 넘친 그 명령의 옵션 이름도 배열 예시는 내지 않는다(값으로 준 글이다)
+        text = self.guide(job(self.cwd, "review", "0", "--", "요약", "--spec 을 붙였다"), "review")
+        self.assertNotIn("P=(", text)
+        self.assertNotIn("옵션이 없다", text)  # review 는 --spec 을 받는다
+        # 낱말 하나가 섞였으면 따옴표 없이 나뉜 값이니 따옴표를 권한다
+        text = self.guide(job(self.cwd, "review", "0", "요약", "--bogus a", "b"), "review")
+        self.assertIn("따옴표로 묶어", text)
+        # 값을 받지 않는 명령에는 묶을 값이 없다
+        self.assertNotIn("따옴표로 묶어", self.guide(job(self.cwd, "green", "남는값"), "green"))
+
+    def test_끝_공백이_붙은_받는_옵션을_받지_않는_옵션이라고_하지_않는다(self):
+        text = self.guide(job(self.cwd, "start", "제목", "--base=main "), "start")
+        self.assertNotIn("옵션이 없다", text)
+
+    def test_옵션_이름으로_시작하는_글이_뭉치면_배열_예시_대신_대시_두_개_안내를_낸다(self):
+        before = self.state_bytes()
+        text = self.guide(job(self.cwd, "start", "--base=main", "--pr-only 를 고친다"), "start")
+        self.assertIn("job.py start ... -- '--pr-only 를 고친다'", text)
+        self.assertNotIn("P=(", text)
+        text = self.guide(job(self.cwd, "review", "0", "--spec 리뷰어도 봤다"), "review")
+        self.assertIn("job.py review ... -- '--spec 리뷰어도 봤다'", text)
+        self.assertNotIn("P=(", text)
+        self.assertEqual(self.state_bytes(), before)
+
+    def test_뭉친_인자에_그_명령이_받지_않는_옵션이_있으면_받지_않는다고_알린다(self):
+        text = self.guide(job(self.cwd, "review", "0", "--spec --bogus"), "review")
+        self.assertIn("job.py review 에는 --bogus 옵션이 없다", text)
+        self.assertNotIn("P=(", text)
+        # 값을 받지 않는 옵션의 = 꼴은 배열로 넘겨도 모르는 옵션으로 다시 거부된다
+        text = self.guide(job(self.cwd, "review", "0", "--minor=1 --spec"), "review")
+        self.assertIn("job.py review 에는 --minor=1 옵션이 없다", text)
+        self.assertNotIn("P=(", text)
+
+    def test_start_는_제목이_없으면_제목이_없다고_거부한다(self):
+        repo = git_repo()
+        self.addCleanup(repo.cleanup)
+        commit_and_switch(repo.name, "feat/y")
+        for args in ((), ("",), ("  ",), ("--pr-only",)):
+            text = self.guide(job(repo.name, "start", "--base=main", *args), "start")
+            self.assertIn("작업 제목이 없다", text, args)
+            self.assertNotIn("하나다", text, args)
+
+    def test_사용법은_그_명령의_사용법을_끝까지_보인다(self):
+        r = job(self.cwd, "green", "남는값")
+        self.assertTrue(r.stderr.rstrip().endswith("어느 파일이 테스트인지 레포마다 달라 가르지 못한다"), r.stderr)
+        r = job(self.cwd, "red", "false", "남는값")
+        self.assertTrue(r.stderr.rstrip().endswith("되돌리는 법을 알리고 멈춘다"), r.stderr)
+        last = r.stderr.rstrip().rsplit("\n", 1)[1]
+        self.assertNotIn("job.py green", last)  # 다음 명령의 사용법까지 가지 않는다
 
     def test_값을_받는_옵션이_띄어_쓴_값과_뭉치면_예시는_등호로_붙인다(self):
         # P=(--dropped 2) 를 따라 하면 맨 --dropped 로 다시 거부되니 --dropped=2 로 보인다
@@ -119,7 +180,7 @@ class ExtraArgsTest(unittest.TestCase):
             r = job(self.cwd, cmd, *args, "남는값")
             self.assertNotEqual(r.returncode, 0, (cmd, r.stdout))
             self.assertIn("남는 인자: 남는값", r.stderr, cmd)
-            self.assertIn("따옴표", r.stderr, cmd)
+            self.assertIn("따옴표로 묶어" if MOST_ZERO.get(cmd) is None else "남는 인자를 빼거나", self.guide(r, cmd), cmd)
             self.assertIn("job.py " + cmd + " ", r.stderr + " ", cmd)  # 그 명령의 사용법
             self.assertNotIn("배열", r.stderr, cmd)  # 뭉친 옵션 꼴이 아니면 zsh 안내를 붙이지 않는다
         self.assertEqual(self.state_bytes(), before)

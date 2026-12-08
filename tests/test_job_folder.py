@@ -66,7 +66,7 @@ class JobFolderTest(unittest.TestCase):
         must(job(wt, "tried", "써 봄", shot))
         must(job(wt, "log", "기준", "echo 실제=1"))
         self.report(wt)
-        saved = job(wt, "show", "--save").stdout.strip().split(": ", 1)[1]
+        saved = job(wt, "show", "--save").stdout.strip()
         files = self.recorded(wt)
         reports = self.folder(wt, "reports")
         self.assertEqual(len(os.listdir(reports)), 1)
@@ -105,7 +105,7 @@ class JobFolderTest(unittest.TestCase):
         open(shot, "w").close()
         must(job(self.main, "tried", "써 봄", shot))
         must(job(self.main, "log", "기준", "echo 1"))
-        saved = job(self.main, "show", "--save").stdout.strip().split(": ", 1)[1]
+        saved = job(self.main, "show", "--save").stdout.strip()
         for path in self.recorded(self.main) + [saved]:
             self.assertTrue(inside(path, work), path)
 
@@ -188,7 +188,7 @@ class JobFolderTest(unittest.TestCase):
         self.assertEqual(len(os.listdir(reports)), 1)
         r = job(self.main, "show", "--save")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(inside(r.stdout.strip().split(": ", 1)[1], before))
+        self.assertTrue(inside(r.stdout.strip(), before))
         r = job(self.main, "check")  # 빠진 것은 있지만 죽지 않는다. 죽어도 종료 코드는 1 이라 출력으로 가른다
         self.assertEqual(r.returncode, 1)
         self.assertNotIn("Traceback", r.stderr)
