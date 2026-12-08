@@ -1,8 +1,7 @@
 import json
-import os
 import unittest
 
-from helpers import PERMISSION, commit_and_switch, git_repo, hook, job, mistakes
+from helpers import PERMISSION, commit_and_switch, git_repo, hook, job
 
 
 class PermissionGateTest(unittest.TestCase):
@@ -38,25 +37,7 @@ class PermissionGateTest(unittest.TestCase):
         job(self.cwd, "start", "--base=main", "작업")
         job(self.cwd, "merged", "abc1234")
         commit_and_switch(self.cwd, "other")
-        before = len(mistakes())
         self.assertIsNone(self.ask())
-        self.assertEqual(len(mistakes()), before)
-
-    def test_거부하면_실수_기록에_남긴다(self):
-        job(self.cwd, "start", "--base=main", "작업")
-        before = len(mistakes())
-        self.ask("git push --force origin feat/x")
-        rows = mistakes()[before:]
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["source"], "permission")
-        self.assertIn("git push --force origin feat/x", rows[0]["what"])
-
-    def test_실수_기록을_쓸_수_없어도_거부한다(self):
-        job(self.cwd, "start", "--base=main", "작업")
-        blocker = os.path.join(self.cwd, "file")
-        open(blocker, "w").close()
-        out = self.ask(env=dict(os.environ, FADE_MISTAKES=os.path.join(blocker, "mistakes.jsonl")), crash=True)
-        self.assertEqual(out["decision"]["behavior"], "deny")
 
     def test_입력이_깨져도_막지_않는다(self):
         r = hook(PERMISSION, "{깨진", crash=True)

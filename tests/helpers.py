@@ -22,11 +22,6 @@ ASK = os.path.join(ROOT, "hooks", "ask_gate.py")
 AGENTS = os.path.join(ROOT, "agents")
 READMES = ("README.md", "README.en.md")
 
-# 테스트가 부르는 job.py 와 훅이 사용자의 실제 실수 기록(~/.claude/fade/mistakes.jsonl)에 쓰지 않게,
-# 이 모듈을 읽는 순간 모든 하위 프로세스가 물려받을 기록 경로를 임시 폴더로 바꾼다.
-_MISTAKES_DIR = tempfile.TemporaryDirectory()
-os.environ["FADE_MISTAKES"] = os.path.join(_MISTAKES_DIR.name, "mistakes.jsonl")
-
 # 훅은 세션을 띄운 폴더(CLAUDE_PROJECT_DIR)로도 job 기록을 찾는다. 테스트를 띄운 세션의 폴더(job 워크트리일 수 있다)에
 # 판정이 기대지 않게 지운다. 그 값이 필요한 테스트는 env 로 직접 준다.
 os.environ.pop("CLAUDE_PROJECT_DIR", None)
@@ -49,15 +44,6 @@ _count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
 for _i, (_key, _value) in enumerate((("maintenance.auto", "false"), ("gc.auto", "0")), _count):
     os.environ["GIT_CONFIG_KEY_%d" % _i], os.environ["GIT_CONFIG_VALUE_%d" % _i] = _key, _value
 os.environ["GIT_CONFIG_COUNT"] = str(_count + 2)
-
-
-def mistakes(path=None):
-    """실수 기록의 줄들. 파일이 없으면 빈 목록."""
-    path = path or os.environ["FADE_MISTAKES"]
-    if not os.path.exists(path):
-        return []
-    with open(path, encoding="utf-8") as f:
-        return [json.loads(line) for line in f if line.strip()]
 
 
 def git_repo():

@@ -66,7 +66,7 @@ flowchart TD
 - 레포를 지키는 일(정적 검사, 훅, 린트, 테스트)은 그 레포가 맡는다. fade 는 그 위에서 job 이 일하는 방식만 담는다.
 - 일하는 방식도 글보다 구조로 지킨다. `job.py` 는 명령을 직접 돌려 확인한 것만 기록하고, 병합 직전에 훅이 그 기록과 CI 를 본다.
 - 검사로 막을 수 있는 규칙은 스킬에서 빼고 검사로 보낸다. 그 레포의 검사가 먼저이고, 사람마다 다른 것은 그 사람의 설정이다.
-- 레포마다, 사람마다 다른 값(base 브랜치, 병합 방식, 브랜치 이름, 모델)은 적지 않는다. 그 레포의 규칙과 그 사람의 설정이 정한다. 모델은 `hardener` 하나만 적는다.
+- 레포마다, 사람마다 다른 값(base 브랜치, 병합 방식, 브랜치 이름, 모델)은 적지 않는다. 그 레포의 규칙과 그 사람의 설정이 정한다. 모델은 적지 않는다.
 - 줄을 더하려면 그 줄이 막는 실패가 실제 세션에서 확인되어야 한다. 훅도 같다.
 - 훅은 실수를 막는 난간이지 보안 경계가 아니다. `bash -c` 나 스크립트로 감춘 명령은 잡지 못하고, 잡으려 하지도 않는다.
 - 검사가 갖춰진 레포에서만 제대로 돈다.
@@ -82,7 +82,7 @@ flowchart TD
 
 | 스킬 | 하는 일 |
 |---|---|
-| `job` | 업무의 최소 단위. 계획서 하나를 받아 테스트 먼저, 구현, 증거, 직접 써 보기, 코드 리뷰, PR, 검사 제안, 병합, 여러 레포 대조, 보고까지 혼자 끝낸다. 정할 것은 권장안으로 정해 PR 본문에 남기고, 멈출 때만 질문을 남긴다. 「PR 까지만」처럼 범위를 줄이면 그만큼만 한다 |
+| `job` | 업무의 최소 단위. 계획서 하나를 받아 테스트 먼저, 구현, 증거, 직접 써 보기, 코드 리뷰, PR, 병합, 여러 레포 대조, 보고까지 혼자 끝낸다. 정할 것은 권장안으로 정해 PR 본문에 남기고, 멈출 때만 질문을 남긴다. 「PR 까지만」처럼 범위를 줄이면 그만큼만 한다 |
 | `take` | 무엇이 들어와도(티켓, 에러, 대화, 기획 문서) 받아 영향 레포마다 이슈로 접수하고, 코드를 읽어 레포별 계획서로 가르고, 레포마다 워크트리에 job 세션(워커)을 띄워 병합까지 보낸다. 여러 레포의 대조는 마지막으로 병합한 job 이 한다 |
 | `try` | 결과물을 사용자가 쓰는 방식 그대로 써 보고 화면과 로그를 남긴다 |
 | `harden` | AI 가 한 실수를 지침의 글이 아니라 검사(린트, 테스트, 훅, 권한 설정)로 막는다 |
@@ -94,14 +94,13 @@ flowchart TD
 
 ## 에이전트
 
-스킬이 띄우는 서브에이전트다. 모델은 `hardener` 만 정한다. 실수를 어느 검사로 막을지 고르는 판단이라 세션 모델이 낮아도 Opus 로 돈다. 나머지는 세션 모델을 따른다.
+스킬이 띄우는 서브에이전트다. 모델은 정하지 않고 세션 모델을 따른다.
 
 | 에이전트 | 하는 일 |
 |---|---|
 | `reviewer` | 구현자의 보고를 믿지 않고 계획서와 diff 를 대조한다. 읽기만 한다 |
 | `bug-reviewer` | 리뷰할 diff 를 끝 줄까지 읽고 정확성 버그만 찾는다. 읽기만 한다 |
 | `tester` | 결과물을 사용자처럼 써 보고 보고만 한다. 고치지 않는다 |
-| `hardener` | 병합 앞에서, 늦게 잡힌 것마다 그 레포의 어느 검사가 더 앞에서 잡을 수 있었는지 찾아 돌려서 확인한 것만 제안한다. 최신 base 의 검사와 열린 제안 이슈에 이미 있는 것은 다시 내지 않는다. 제안만 한다 |
 
 ## 구조
 
@@ -109,7 +108,7 @@ flowchart TD
 |---|---|
 | `skills/job/job.py` | 작업 기록. 테스트의 실패와 통과는 명령을 직접 돌려 확인한 것만 남긴다. 기록은 워크트리의 git 폴더에 있어 커밋되지 않는다. 증거 파일과 로그는 워크트리가 지워져도 남는 작업 폴더(`job.py folder`)에 둔다. 돌린 명령의 출력과 내보내는 기록(`show`)에서는 토큰으로 보이는 꼴(JWT, `Bearer` 뒤의 값)을 가린다 |
 | `hooks/merge_gate.py` | 병합 직전에 그 작업의 기록과 CI 를 본다. 빠진 것이 있으면 막는다. PR 을 열기(`gh pr create`) 직전에는 base 를 받아 와 HEAD 가 base 와 충돌하는지 보고, 충돌하면 막고 충돌한 파일과 base 를 merge 해 푸는 길을 알린다. 충돌한 PR 에서는 CI 가 돌지 않아서다. base 를 받아 오지 못하거나 git 이 판정하지 못하면 막지 않는다 |
-| `hooks/review_gate.py` | 리뷰를 기록하기 직전에 `bug-reviewer` 의 하위 에이전트 기록을 찾아 diff 를 실제로 끝까지 읽었는지 본다. 검사 제안을 기록하기 직전에는 `hardener` 를 띄웠는지 본다 |
+| `hooks/review_gate.py` | 리뷰를 기록하기 직전에 `bug-reviewer` 의 하위 에이전트 기록을 찾아 diff 를 실제로 끝까지 읽었는지 본다 |
 | `hooks/agent_report.py` | `reviewer`, `bug-reviewer`, `tester` 가 끝나며 낸 보고 글을 그 작업의 작업 폴더(`job.py folder reports`. 워크트리가 지워져도 남는다)에 남긴다. 토큰으로 보이는 꼴만 가리고 나머지는 그대로다. 막지 않는다 |
 | `hooks/permission_gate.py` | `job` 기록이 있는 워크트리에 닿는 일이나 그 워크트리에서 띄운 세션(`cd` 로 다른 폴더에 가 있어도)에서 승인 창이 뜨면 기다리지 않고 거부한다. 막힌 일이 꼭 필요하면 `job.py ask --stop` 으로 멈춘다. rebase 를 거부할 때는 base 를 merge 해 충돌을 푸는 길을 덧붙인다 |
 | `hooks/stash_gate.py` | `job` 이 도는 워크트리에서 stash 를 새로 만드는 명령(`git stash`, `git stash push`, `git stash save`)을 막는다. stash 목록은 레포의 모든 워크트리가 함께 써서, 남으면 어느 세션 것인지 가릴 수 없다. 보기와 꺼내기, 끝난 작업(병합을 기록했거나, PR 까지만인데 PR 을 올린 것), 사람이 터미널에서 직접 치는 명령은 막지 않는다 |
@@ -124,7 +123,6 @@ flowchart TD
 - **fade 를 깐 모든 세션에 걸리는 훅은 `ask_gate`, `destructive_gate`, `stdin_gate` 셋이다.**
 - 훅이 오류로 죽으면 막지 않고 평소 권한 흐름으로 넘긴다. 병합 훅이 명령 줄을 해석하지 못했는데 그 줄에 `gh pr merge` 가 명령으로 있으면, 따로 부르라고 막는다.
 - 무엇을 막고 무엇을 못 막는지는 각 훅 파일의 머리 설명에 있다. `job.py` 의 명령은 `job.py` 를 인자 없이 부르면 나온다.
-- 실수는 `~/.claude/fade/mistakes.jsonl` 에 쌓인다. `merge_gate`, `review_gate`, `permission_gate`, `ask_gate` 가 막을 때와 리뷰에서 고친 지적이 한 줄씩 남고, `hardener` 가 그 작업의 줄을 읽는다.
 
 ## 설치
 
@@ -140,7 +138,7 @@ claude plugin install fade@fade
 
 ## 참고한 곳
 
-- [mattpocock/skills](https://github.com/mattpocock/skills): `grill`, `debug`, `reviewer` 의 기준, `hardener`, 되돌릴 수 있는가(`job.py door`).
+- [mattpocock/skills](https://github.com/mattpocock/skills): `grill`, `debug`, `reviewer` 의 기준, 되돌릴 수 있는가(`job.py door`).
 - [obra/superpowers](https://github.com/obra/superpowers): 보고를 믿지 않는 리뷰어, 계획서 빈칸 검사.
 - [garrytan/gstack](https://github.com/garrytan/gstack): 파괴적 명령 차단 훅, `tester`, 병합 전 PR 커밋 대조.
 - [cursor/plugins](https://github.com/cursor/plugins) 의 `pstack`, [poteto/verification-skill-example](https://github.com/poteto/verification-skill-example).

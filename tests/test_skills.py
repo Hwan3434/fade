@@ -46,7 +46,7 @@ class ModelNameTest(unittest.TestCase):
         found = []
         for rel in plugin_files():
             for n, line in enumerate(read(rel).splitlines(), 1):
-                if names_model(line) and (rel, line) != ("agents/hardener.md", "model: opus"):  # test_agents 가 본다
+                if names_model(line):
                     found.append("%s:%d: %s" % (rel, n, line))
         self.assertEqual(found, [])
 
@@ -120,7 +120,7 @@ class EnvironmentWordsTest(unittest.TestCase):
 
 
 class TakeLaunchTest(unittest.TestCase):
-    """take 는 계획서를 워커에 넘겨 띄운다. 띄운 뒤의 일(써 보기, 병합, hardener, 대조, 정리)은 job 이 한다."""
+    """take 는 계획서를 워커에 넘겨 띄운다. 띄운 뒤의 일(써 보기, 병합, 대조, 정리)은 job 이 한다."""
 
     def setUp(self):
         self.text = read("skills/take/SKILL.md")
@@ -136,7 +136,7 @@ class TakeLaunchTest(unittest.TestCase):
         self.assertTrue(first.startswith(PLAN_FIRST_LINE + "\n"), first)
 
     def test_띄운_뒤의_일은_job_이_한다(self):
-        for word in ("완료 판단", "### 정리", "fade:hardener", "git worktree remove", "job.py tried", "job.py scope"):
+        for word in ("완료 판단", "### 정리", "git worktree remove", "job.py tried", "job.py scope"):
             self.assertNotIn(word, self.text, word)
 
 
@@ -202,15 +202,19 @@ class CrossCheckTest(unittest.TestCase):
 
 GONE_WORDS = ("lead" "_gate", "DISP" "ATCHED", "started" "_here", "human-done", "contrasted", "hardened", "attended",
               "job.py resume", "job.py stop", "job.py human", "사람이 볼 것", "사용자: <", "사용자 있음", "사용자 없음",
-              "사람 없는", "사람 없음", "리드만", "리드의 대조")
+              "사람 없는", "사람 없음", "리드만", "리드의 대조",
+              "hardener", "job.py proposed", "job.py slip", "job.py mark", "mistakes.jsonl", "FADE_MISTAKES", "실수 기록")
 
 
 class GoneTraceTest(unittest.TestCase):
-    """지운 개념(세션 역할, 사람 확인 기록)의 흔적이 플러그인 글과 코드, README 에 남지 않는다."""
+    """지운 개념(세션 역할, 사람 확인 기록, 병합 앞 검사 제안과 실수 기록)의 흔적이 플러그인 글과 코드, README, 소개 페이지에
+    남지 않는다."""
 
     def test_플러그인과_README_에_지운_개념이_없다(self):
         found = []
-        for rel in plugin_files() + list(READMES) + [".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"]:
+        bins = subprocess.run(["git", "ls-files", "bin"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+        for rel in plugin_files() + list(READMES) + bins + ["docs/overview.html", ".claude-plugin/plugin.json",
+                                                            ".claude-plugin/marketplace.json"]:
             for n, line in enumerate(read(rel).splitlines(), 1):
                 found += ["%s:%d: %s" % (rel, n, w) for w in GONE_WORDS if w in line]
         self.assertEqual(found, [])

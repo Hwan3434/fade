@@ -33,7 +33,6 @@ HEADS = (
     ("merge_gate", "거부", ("fade job 의 병합 조건이 채워지지 않았다.",)),
     ("merge_gate", "거부", ("fade 병합 훅이 이 명령 줄을 해석하지 못했다.",)),
     ("merge_gate", "거부", ("fade job: ", "이 작업의 HEAD 가 origin/%s 와 충돌한다(")),
-    ("review_gate", "거부", ("작업 시작 뒤의 세션 기록에 `%s` 를 부른 흔적(오류 아닌 Agent 호출)이 없다.",)),
     ("review_gate", "거부", ("bug.patch 가 이 커밋(%s)에서 만든 것이 아니다. `job.py review-files <base>` 로 다시 만들고, `%s` 가 ",)),
     ("review_gate", "거부", ("%s 뒤에 `%s` 를 부른 흔적(오류 아닌 Agent 호출 %d개)은 있는데 그 리뷰어 기록을 못 찾았다.",)),
     ("review_gate", "거부", ("%s 뒤의 세션 기록에 버그 축 리뷰어 `%s` 를 부른 흔적이 없다.",)),

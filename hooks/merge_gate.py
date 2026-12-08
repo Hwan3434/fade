@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""job 의 작업 브랜치를 합치는 병합 직전에 job 기록을 본다. 막으면 실수 기록에 한 줄 남긴다.
+"""job 의 작업 브랜치를 합치는 병합 직전에 job 기록을 본다.
 
 보는 병합은 셋이다. `gh pr merge`(CI, PR 의 최신 커밋, PR 의 대상 브랜치도 본다), 다른 브랜치를 체크아웃한 곳에서 작업
 브랜치를 합치는 `git merge`, 작업 브랜치를 다른 브랜치로 보내는 `git push <원격> <src>:<dst>`. 합쳐지는 브랜치의 job 을
@@ -715,17 +715,13 @@ def main():
         here = MERGE_WORDS.search(command) and job_at(session)
         if not here or not live(here):
             return
-        state, cwd = here
-        left = ["명령 줄을 해석하지 못해 병합 조건을 볼 수 없다"]
         reason = "fade 병합 훅이 이 명령 줄을 해석하지 못했다. `gh pr merge` 를 다른 명령과 잇지 않고 따로 부른다."
-        slip = "병합하려 했으나 막힘: " + left[0]
     else:
         if not found:
             return
-        state, cwd, left = found[0][:3]
+        left = found[0][2]
         if len(found[0]) > 3:  # 충돌한 채로 PR 을 열려 했다
             reason = "fade job: " + left[0]
-            slip = "PR 을 열려 했으나 막힘: base 와 충돌(%s)" % ", ".join(found[0][3])
         else:
             # base 가 어긋난 줄(wrong_base, base_problem)만 check 에 나오지 않는다. 그 줄이 있을 때만 그 안내를 붙인다
             off_base = any(m.startswith(WRONG_BASE.split("%s")[0]) for m in left)
@@ -733,10 +729,8 @@ def main():
                      "\n채운 뒤 `job.py check` 로 빠진 것이 없는지 보고 다시 병합한다. " + \
                      ("합치는 곳이 base 가 아니라는 줄은 check 에 나오지 않으니 기록의 base(`job.py show` 의 base 줄)에 합친다. "
                       if off_base else "") + "채울 수 없으면 병합하지 않고 보고한다."
-            slip = "병합하려 했으나 막힘: " + "; ".join(left)
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                             "permissionDecisionReason": reason}}, ensure_ascii=False), flush=True)
-    job.add_mistake(cwd, state, "gate", slip)  # 판정을 먼저 내보내 기록이 실패해도 막는다
+                                             "permissionDecisionReason": reason}}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

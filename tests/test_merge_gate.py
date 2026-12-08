@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import GATE, commit_and_switch, commit_file, fake_gh, git_repo, hook, job, mistakes
+from helpers import GATE, commit_and_switch, commit_file, fake_gh, git_repo, hook, job
 
 
 def job_dir(cwd):
@@ -38,7 +38,6 @@ class MergeGateTest(unittest.TestCase):
         job(self.cwd, "evidence", "기준", shot)
         job(self.cwd, "tried", "써 봄", shot)
         job(self.cwd, "review", "0", "작은 변경이라 버그 축만")
-        job(self.cwd, "proposed", "0", "늦게 잡힌 것이 없다")
         if door:
             job(self.cwd, "door", "two-way", "스크립트만 바뀐다")
 
@@ -147,7 +146,6 @@ class MergeGateTest(unittest.TestCase):
         job(self.cwd, "log", "기준", "echo 실제=1", "--paths", "src/a.py")
         job(self.cwd, "tried", "써 봄", shot, "--paths", "src/a.py")
         job(self.cwd, "door", "two-way", "스크립트만 바뀐다")
-        job(self.cwd, "proposed", "0", "늦게 잡힌 것이 없다")
 
     def again(self):
         job(self.cwd, "green")
@@ -200,30 +198,6 @@ class MergeGateTest(unittest.TestCase):
         out = self.gate("gh pr merge 3 --squash")
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertIn("병합해도 되는가", out["permissionDecisionReason"])
-
-    def test_막으면_실수_기록에_남긴다(self):
-        job(self.cwd, "start", "--base=main", "작업")
-        job(self.cwd, "pr", "https://github.com/o/r/pull/3")
-        before = len(mistakes())
-        self.assertEqual(self.gate("gh pr merge 3 --squash")["permissionDecision"], "deny")
-        rows = mistakes()[before:]
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["source"], "gate")
-        self.assertIn("테스트", rows[0]["what"])
-        self.assertEqual(rows[0]["pr"], "https://github.com/o/r/pull/3")
-
-    def test_막지_않으면_실수_기록에_남기지_않는다(self):
-        self.complete()
-        before = len(mistakes())
-        self.assertIsNone(self.gate("gh pr merge 3 --squash"))
-        self.assertEqual(len(mistakes()), before)
-
-    def test_실수_기록을_쓸_수_없어도_막는다(self):
-        job(self.cwd, "start", "--base=main", "작업")
-        blocker = os.path.join(self.cwd, "file")
-        open(blocker, "w").close()
-        out = self.gate("gh pr merge 3 --squash", crash=True, FADE_MISTAKES=os.path.join(blocker, "mistakes.jsonl"))
-        self.assertEqual(out["permissionDecision"], "deny")
 
     def test_여러_줄_명령의_뒷줄_병합도_본다(self):
         job(self.cwd, "start", "--base=main", "작업")

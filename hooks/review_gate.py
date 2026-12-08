@@ -14,15 +14,12 @@ fade:bug-reviewer 면 리뷰어 기록이다. 일반 에이전트에 역할 글�
 출력도 모델에 보였으니 친다. Read 의 줄 번호 머리는 떼고 견준다. 잘린 출력(토큰 한도, head)은 앞부분 줄만 들어 있어
 나머지를 읽은 것으로 치지 않는다. 본체 기록과 다른 하위 에이전트(명세 리뷰어 등) 기록은 리뷰어 출력처럼 보여도 치지 않는다.
 막는 때: 다 읽지 않음(보이지 않은 줄 범위와 그 파일, 원인으로 보이는 것을 알린다), 리뷰어를 부르지 않음, 부른 흔적(본체의
-오류 아닌 Agent 호출)은 있는데 리뷰어 기록을 못 찾음(본 파일과 찾은 표식을 알린다). 막으면 실수 기록에 한 줄 남긴다.
+오류 아닌 Agent 호출)은 있는데 리뷰어 기록을 못 찾음(본 파일과 찾은 표식을 알린다).
 `review-files` 가 레포의 .gitattributes 표시로 파일을 빼서 bug.patch 가 비었거나, 앞 리뷰 뒤로 base 를 merge 만 해서
 bug.patch 가 비었으면(기록의 merged_only) 읽을 것이 없으니 받는다.
 판정할 수 없으면(세션 기록이 없거나 못 읽음, bug.patch 가 없음, OS 임시 폴더 레포, `job.py review` 명령을 해석하지 못함,
 훅이 죽음) 막지 않되, 그 사실과 이유를 에이전트(additionalContext)와 사용자(systemMessage)에게 알린다. `job.py review`
-와 `job.py proposed` 가 아닌 명령에는 아무것도 내지 않는다. 실수를 막는 난간이지 보안 경계가 아니다.
-
-`job.py proposed` 직전에는 작업을 시작한 뒤 본체가 `fade:hardener` 를 띄웠는지(오류 아닌 Agent 호출)만 본다. 없으면 막고,
-세션 기록이 없거나 OS 임시 폴더 레포면 위와 같이 막지 않고 알린다. hardener 가 무엇을 읽었는지는 보지 않는다.
+가 아닌 명령에는 아무것도 내지 않는다. 실수를 막는 난간이지 보안 경계가 아니다.
 """
 import difflib
 import json
@@ -34,7 +31,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import merge_gate  # noqa: E402
 from merge_gate import job  # noqa: E402
 
-HARDENER = "fade:hardener"
 REVIEWER = "fade:bug-reviewer"  # Agent 도구의 subagent_type 이자 하위 기록 meta.json 의 agentType
 MARKER = "# bug-reviewer — 버그 축 리뷰"  # agents/bug-reviewer.md 본문의 머리. 하위 기록의 prompt_snapshot 에 든다
 READ_PREFIX = re.compile(r"^ *\d+\t")  # Read 결과 줄의 번호 머리(cat -n 꼴)
@@ -205,15 +201,6 @@ def readable(transcript):
         raise Unjudged("세션 기록 파일이 없다: " + transcript)
 
 
-def proposed_problem(state, wt, transcript):
-    """작업을 시작한 뒤 hardener 를 띄운 흔적이 없으면 막는 이유, 있으면 None. 판정할 수 없으면 Unjudged."""
-    readable(transcript)
-    if agent_calls(transcript, state.get("started") or 0, HARDENER):
-        return None
-    return ("작업 시작 뒤의 세션 기록에 `%s` 를 부른 흔적(오류 아닌 Agent 호출)이 없다. Agent 도구로 `%s` 를 띄워 검사 제안을 "
-            "받은 뒤 남긴다. 띄울 수 없으면 `job.py ask --stop` 으로 묻는다" % (HARDENER, HARDENER))
-
-
 def review_problem(state, wt, transcript):
     """버그 축이 diff 를 다 읽지 않았으면 막는 이유, 다 읽었으면 None. 판정할 수 없으면 Unjudged."""
     readable(transcript)
@@ -320,7 +307,7 @@ def main(data):
         return
     for here, seg in pieces:
         cmd = merge_gate.job_command(seg)
-        if cmd not in ("review", "proposed"):
+        if cmd != "review":
             continue
         # 폴더를 알 수 없으면(셸 변수, 없는 폴더) 세션 폴더의 기록으로 판정한다
         found = merge_gate.job_at(here) if here is not None else merge_gate.job_at(cwd)
@@ -331,18 +318,14 @@ def main(data):
             note("레포가 OS 임시 폴더 아래라(써 보기, 테스트) 판정하지 않는다")
             return
         try:
-            problem = (review_problem if cmd == "review" else proposed_problem)(state, wt, data.get("transcript_path"))
+            problem = review_problem(state, wt, data.get("transcript_path"))
         except Unjudged as e:
             note(str(e))
             return
         if not problem:
             continue
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                                 "permissionDecisionReason": problem}}, ensure_ascii=False), flush=True)
-        try:  # 판정을 먼저 내보냈으니 기록이 실패해도 막는다. 다른 JSON 을 더 찍지 않는다
-            job.add_mistake(wt, state, "gate", "%s 남기려 했으나 막힘: %s" % ("리뷰를" if cmd == "review" else "검사 제안을", problem))
-        except Exception as e:
-            print("fade review_gate: 실수 기록에 쓰지 못했다: %s" % e, file=sys.stderr)
+                                                 "permissionDecisionReason": problem}}, ensure_ascii=False))
         return
 
 

@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import PERMISSION, commit_and_switch, commit_file, git_repo, hook, job, mistakes, must
+from helpers import PERMISSION, commit_and_switch, commit_file, git_repo, hook, job, must
 
 GIT = ["git", "-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid"]
 GUARD = ".claude/hooks/guard.py"
@@ -145,11 +145,6 @@ class HandoffTest(Base):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("링크", r.stderr)
         self.assertEqual(self.state()["questions"], [])
-
-    def test_패치_질문은_실수_기록에_남기지_않는다(self):
-        before = len(mistakes())
-        self.hand(GUARD, self.draft("print('guard')\nprint('검사 하나 더')\n"))
-        self.assertEqual(len(mistakes()), before)
 
     def test_링크를_거친_절대_경로도_레포_안으로_읽는다(self):
         link = os.path.join(self.drafts.name, "link")

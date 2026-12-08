@@ -3,7 +3,7 @@ import json
 import tempfile
 import unittest
 
-from helpers import STDIN, hook, mistakes
+from helpers import STDIN, hook
 
 
 class StdinGateTest(unittest.TestCase):
@@ -57,11 +57,6 @@ class StdinGateTest(unittest.TestCase):
 
     def test_반복문이_뒤에_있어도_그_앞의_cat_은_막는다(self):
         self.assertBlocked("cat > f; for x in a; do echo; done")
-
-    def test_막아도_실수_기록에_남기지_않는다(self):
-        before = len(mistakes())
-        self.assertBlocked("cat > f")
-        self.assertEqual(len(mistakes()), before)
 
     # 넘기는 것
 

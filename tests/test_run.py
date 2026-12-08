@@ -31,20 +31,20 @@ class T(unittest.TestCase):
         self.assertEqual(1, 2, "일부러 실패")
 """
 
-# 같은 프로세스에서 돌면 뒤에 도는 모듈이 앞 모듈이 바꾼 환경 변수, 현재 폴더, 실수 기록 경로를 본다
+# 같은 프로세스에서 돌면 뒤에 도는 모듈이 앞 모듈이 바꾼 환경 변수, 현재 폴더, helpers 가 만든 임시 폴더를 본다
 ISOLATED = """
 import os
 import tempfile
 import unittest
 
-from helpers import MISTAKES
+from helpers import SCRATCH
 
 class T(unittest.TestCase):
     def test_공유_자원이_섞이지_않는다(self):
         self.assertNotIn("FADE_RUN_SEEN", os.environ)
         self.assertEqual(os.getcwd(), os.environ["START_CWD"])
         with open(os.path.join(os.environ["START_CWD"], "seen.txt"), "a") as f:
-            f.write(MISTAKES + "\\n")
+            f.write(SCRATCH + "\\n")
         os.environ["FADE_RUN_SEEN"] = "1"
         os.chdir(tempfile.gettempdir())
 """
@@ -54,7 +54,7 @@ import os
 import tempfile
 
 _D = tempfile.TemporaryDirectory()
-MISTAKES = os.path.join(_D.name, "mistakes.jsonl")
+SCRATCH = _D.name
 """
 
 
@@ -114,7 +114,7 @@ class RunTest(unittest.TestCase):
         with open(os.path.join(self.top, "seen.txt")) as f:
             seen = f.read().split()
         self.assertEqual(len(seen), 3)
-        self.assertEqual(len(set(seen)), 3, seen)  # 실수 기록 경로도 모듈마다 다르다
+        self.assertEqual(len(set(seen)), 3, seen)  # helpers 가 만든 임시 폴더도 모듈마다 다르다
 
     def test_테스트_출력_안의_Ran_줄에_속지_않고_unittest_의_마지막_줄을_센다(self):
         # run.py 는 unittest 가 결과를 쓰는 stderr 에서 센다. 가짜 줄도 stderr 에, 진짜 Ran 줄보다 먼저 내보낸다

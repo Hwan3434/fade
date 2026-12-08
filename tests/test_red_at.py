@@ -405,7 +405,6 @@ class ReviewTest(unittest.TestCase):
         self.repo = git_repo()
         self.addCleanup(self.repo.cleanup)
         self.cwd = self.repo.name
-        self.env = dict(os.environ, FADE_MISTAKES=os.path.join(self.cwd, ".git", "mistakes.jsonl"))
         commit_and_switch(self.cwd, "feat/x")
         must(job(self.cwd, "start", "--base=main", "작업"))
         with open(os.path.join(self.cwd, "t.sh"), "w") as f:
@@ -414,7 +413,7 @@ class ReviewTest(unittest.TestCase):
         commit_file(self.cwd, "t.sh", "grep -q 'x = 1' impl.py\n", "테스트")
         commit_file(self.cwd, "impl.py", "x = 1\n", "구현")
         must(job(self.cwd, "green"))
-        must(job(self.cwd, "review", "2", "막는 지적 둘", env=self.env))
+        must(job(self.cwd, "review", "2", "막는 지적 둘"))
         self.reviewed = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.cwd, capture_output=True,
                                        text=True).stdout.strip()
         time.sleep(0.01)
@@ -430,13 +429,12 @@ class ReviewTest(unittest.TestCase):
         r = job(self.cwd, "red", "sh u.sh", "--at=" + self.reviewed, "--paths", "u.sh")
         self.assertEqual(r.returncode, 0, r.stderr)
         must(job(self.cwd, "green"))
-        r = job(self.cwd, "review", "1", "하나 고쳤다", env=self.env)
+        r = job(self.cwd, "review", "1", "하나 고쳤다")
         self.assertEqual(r.returncode, 0, r.stderr)
         # 그 뒤 새 red 없이 u.sh 를 또 바꾸면, red --at 이 적은 u.sh 로 검사가 막는다
         time.sleep(0.01)
         commit_file(self.cwd, "u.sh", "grep -q 'y = ' impl.py\n", "테스트를 바꿈")
-        must(job(self.cwd, "slip", "review", "고침", env=self.env))
-        r = job(self.cwd, "review", "0", "다 고쳤다", env=self.env)
+        r = job(self.cwd, "review", "0", "다 고쳤다")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("u.sh", r.stderr)
 
