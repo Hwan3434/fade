@@ -311,6 +311,16 @@ class OutputTest(Base):
             f.write(b"\xff\xfe broken\n")
         self.assertEqual([e["command"] for e in self.events()], ["rm -rf a"])
 
+    def test_세션_기록_파일_경로는_열_수_있다(self):
+        # Claude 는 프로젝트 폴더 이름을 경로의 글자를 - 로 바꿔 짓는다. 그 안의 홈까지 가리면 파일을 열 수 없다
+        project = "".join(c if c.isalnum() else "-" for c in self.home) + "-w"
+        s = Session()
+        s.hook_deny("t1", "rm -rf a", DESTRUCTIVE)
+        s.write(self.session(project=project))
+        path = self.events()[0]["file"]
+        self.assertTrue(path.startswith("~/"), path)
+        self.assertTrue(os.path.isfile(self.home + path[1:]), path)
+
     def test_CLAUDE_CONFIG_DIR_가_없으면_홈의_claude_를_읽는다(self):
         s = Session()
         s.hook_deny("t1", "rm -rf a", DESTRUCTIVE)
