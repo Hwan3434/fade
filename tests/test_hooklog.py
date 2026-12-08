@@ -203,7 +203,6 @@ class FindTest(Base):
                     "걸린다. git 의 전역 옵션이나 옵션 순서를 바꿔도 같은 명령이다. 형태를 바꿔 다시 시도하지 않는다.")
         s.hook_deny("t6", "gh pr merge 1 'x", "fade 병합 훅이 이 명령 줄을 해석하지 못했다. x")
         s.hook_deny("t7", "gh pr create", "fade job: 이 작업의 HEAD 가 origin/main 와 충돌한다(a.py). x")
-        s.hook_deny("t8", "job.py proposed 0 x", "작업 시작 뒤의 세션 기록에 `fade:hardener` 를 부른 흔적(오류 아닌 Agent 호출)이 없다. x")
         s.hook_deny("t9", "job.py review", "bug.patch 가 이 커밋(abc)에서 만든 것이 아니다. `job.py review-files <base>` 로 다시 "
                     "만들고, `fade:bug-reviewer` 가 x")
         s.hook_deny("t10", "job.py review", "앞 리뷰 뒤에 `fade:bug-reviewer` 를 부른 흔적(오류 아닌 Agent 호출 2개)은 있는데 그 "
@@ -211,7 +210,7 @@ class FindTest(Base):
         s.write(self.session())
         self.assertEqual([e["hook"] for e in self.events()], ["review_gate", "merge_gate", "stdin_gate", "review_gate",
                                                                "ask_gate", "merge_gate", "merge_gate", "review_gate",
-                                                               "review_gate", "review_gate"])
+                                                               "review_gate"])
 
 
 class NotFadeTest(Base):

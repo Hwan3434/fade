@@ -212,8 +212,9 @@ class GoneTraceTest(unittest.TestCase):
 
     def test_플러그인과_README_에_지운_개념이_없다(self):
         found = []
-        for rel in plugin_files() + list(READMES) + ["bin/job.py", "docs/overview.html", ".claude-plugin/plugin.json",
-                                                     ".claude-plugin/marketplace.json"]:
+        bins = subprocess.run(["git", "ls-files", "bin"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+        for rel in plugin_files() + list(READMES) + bins + ["docs/overview.html", ".claude-plugin/plugin.json",
+                                                            ".claude-plugin/marketplace.json"]:
             for n, line in enumerate(read(rel).splitlines(), 1):
                 found += ["%s:%d: %s" % (rel, n, w) for w in GONE_WORDS if w in line]
         self.assertEqual(found, [])
