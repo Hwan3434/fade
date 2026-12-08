@@ -177,11 +177,13 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
 import codecs
 import contextlib
 import datetime
+import errno
 import fcntl
 import hashlib
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -446,8 +448,9 @@ def uncommitted(cwd):
     """추적하는 파일에 커밋 전 변경(워크트리, 인덱스, 서브모듈이 가리키는 커밋, 서브모듈 안의 추적 파일)이 있는 경로(레포 기준)와,
     그 가운데 안의 추적 파일이 바뀐 서브모듈 경로. 스크린샷 같은 추적하지 않는 파일은 빼고, 서브모듈 안의 것도 보지 않는다."""
     # 레포가 .gitmodules 나 설정으로 서브모듈을 가려도(ignore=all 등) 본다. git 이 실패하면 변경이 없는 것으로 보지 않는다
+    # -z 라 경로가 따옴표로 감싸이지 않는다. 경로는 알리기만 하니 UTF-8 이 아닌 이름은 U+FFFD 로 읽는다
     r = subprocess.run(["git", "status", "--porcelain=v2", "-z", "--untracked-files=no", "--ignore-submodules=none"],
-                       cwd=cwd, capture_output=True, text=True)
+                       cwd=cwd, capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         sys.exit("커밋 전 변경을 보지 못했다(git status 실패): " + r.stderr.strip())
     paths, inner, rows = [], [], iter(r.stdout.split("\0"))
@@ -490,8 +493,10 @@ def run(cwd, command, mark=None):
         release()
     top = top_dir(cwd) if mark else None  # mark 는 최상위 기준으로 쓴다. 명령이 부른 폴더를 지워도 쓸 수 있게
     # stderr 를 stdout 에 합쳐 터미널에 찍힌 순서를 지킨다. 실패한 log 는 그 끝만 보이니 원인이 순서째 끝에 있어야 한다
+    # 명령 출력은 아무 바이트나 올 수 있다(bash 3.2 의 unbound variable 메시지는 한글을 바이트 중간에서 자른다).
+    # 깨진 바이트 하나로 죽지 않고 U+FFFD 로 남긴다
     p = subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                         start_new_session=bool(mark))
+                         errors="replace", start_new_session=bool(mark))
     try:
         if mark:
             write_mark(top, dict(mark, group=p.pid, started=started_at(p.pid)))
@@ -500,7 +505,7 @@ def run(cwd, command, mark=None):
         if mark:
             # 셸이 출력을 닫거나 돌리면(exec >log) 출력이 셸보다 먼저 끝난다. 셸이 끝날 때까지 기다리되 거두지는 않는다.
             # 거두기 전이라 그룹 번호가 아직 우리 것이다
-            os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOWAIT)
+            wait_unreaped(p.pid)
     except BaseException:
         if not mark:
             p.kill()
@@ -516,6 +521,25 @@ def run(cwd, command, mark=None):
     if held:
         hold(cwd)
     return p.returncode, redact(out)  # 기록 파일, 로그 파일, 세션에 찍는 출력 끝이 모두 여기서 받은 글이다
+
+
+def wait_unreaped(pid):
+    """자식 pid 가 끝날 때까지 기다리되 거두지 않는다. os.waitid 는 macOS 에서 Python 3.13 부터 있어, 없으면 kqueue 로
+    기다린다(macOS 기본 Python 3.9 에도 있다)."""
+    if hasattr(os, "waitid"):
+        os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+        return
+    kq = select.kqueue()  # 3.9 의 kqueue 는 with 를 받지 않는다
+    try:
+        # 등록과 기다리기를 한 번에 한다. 이미 끝나 거두지 않은 셸(출력이 끝난 직후라 보통 이렇다)은 예외 없이 EV_ERROR 와
+        # ESRCH 가 곧바로 온다. 등록만 따로 하면 ProcessLookupError 가 나고 그 뒤로 기다리면 알림이 오지 않는다
+        [event] = kq.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                            select.KQ_NOTE_EXIT)], 1, None)
+    finally:
+        kq.close()
+    # 다른 오류를 끝으로 보면 finally 가 살아 있는 셸을 죽이고, 그 종료 코드가 거짓 red 로 기록된다
+    if event.flags & select.KQ_EV_ERROR and event.data != errno.ESRCH:
+        raise OSError(event.data, os.strerror(event.data))
 
 
 def red_at_mark(cwd):
@@ -1562,7 +1586,7 @@ def rule_hits(spec, path, repo, base):
 def run_hook(command, timeout, repo, payload):
     """훅 명령을 돌린 판정: (ask|deny|훅 실패, 이유) 또는 None(통과)."""
     p = subprocess.Popen(command, shell=True, cwd=repo, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.PIPE, text=True, start_new_session=True,
+                         stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True,
                          env=dict(os.environ, CLAUDE_PROJECT_DIR=repo))
     try:
         out, err = p.communicate(json.dumps(payload), timeout=timeout)
@@ -1875,9 +1899,10 @@ def review_files(cwd, state, given):
     base, label, fetch_note = compared_base(top, given)
     # 줄 수도 base 의 표시로 센다(이 브랜치가 더한 -diff 로 줄 수에서 빠지지 않게). 옛 git 이면 작업 트리의 표시로 센다
     numstat = ["git", "-c", "core.quotePath=false", "--attr-source=" + base, "diff", "--numstat", base + "...HEAD", "--"]
-    stat = subprocess.run(numstat, cwd=top, capture_output=True, text=True)
+    # quotePath=false 라 경로가 날것으로 온다. 줄 수만 세니 UTF-8 이 아닌 이름은 U+FFFD 로 읽는다
+    stat = subprocess.run(numstat, cwd=top, capture_output=True, text=True, errors="replace")
     if stat.returncode != 0 and "attr-source" in stat.stderr:
-        stat = subprocess.run(numstat[:3] + numstat[4:], cwd=top, capture_output=True, text=True)
+        stat = subprocess.run(numstat[:3] + numstat[4:], cwd=top, capture_output=True, text=True, errors="replace")
     if stat.returncode != 0:
         sys.exit("base 와의 diff 를 만들지 못했다: " + stat.stderr.strip())
     rows = [row.split("\t", 2) for row in stat.stdout.split("\n") if row]

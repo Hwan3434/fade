@@ -108,6 +108,16 @@ class HooksCheckTest(unittest.TestCase):
         self.assertEqual(verdict, "deny")
         self.assertIn("종료 2 이유", line)
 
+    def test_훅이_깨진_UTF8_을_내도_그_판정을_읽는다(self):
+        # 설정을 읽지 못한 것이 아니라 훅이 낸 deny 다
+        self.hook_settings(".claude/settings.local.json", self.script(
+            "sys.stderr.buffer.write(b'a\\xec\\x9a b \\xeb\\xa7\\x89\\xeb\\x8a\\x94\\xeb\\x8b\\xa4\\n')\nsys.exit(2)\n"))
+        r = self.check("src/a.py")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        [(verdict, line)] = self.verdicts(r, "src/a.py")
+        self.assertEqual(verdict, "deny")
+        self.assertIn("a\ufffd b 막는다", line)
+
     def test_사용자_설정의_훅도_본다(self):
         self.hook_settings("~/.claude/settings.json", self.script(self.ASK_GITHOOKS), matcher="")
         r = self.check(".githooks/pre-commit")

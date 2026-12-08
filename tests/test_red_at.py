@@ -101,6 +101,20 @@ class RedAtTest(Base):
         self.assertEqual(self.snapshot(), before)
         self.assertIsNone(self.state()["red"])
 
+    def test_커밋_전_변경의_이름이_UTF8_이_아니어도_죽지_않고_거부한다(self):
+        # 인덱스에만 올린 깨진 이름(\xec\x9a). 그런 이름을 받지 않는 파일 시스템에서도 만들 수 있다
+        self.implement_and_test()
+        blob = self.git("hash-object", "-w", "impl.py")
+        subprocess.run([b"git", b"update-index", b"--add", b"--cacheinfo", b"100644," + blob.encode() + b",a\xec\x9a"],
+                       cwd=self.cwd, check=True)
+        before = self.snapshot()
+        r = job(self.cwd, "red", TEST, "--at=" + self.base, "--paths", "t.sh")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("커밋 전 변경", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(self.snapshot(), before)
+        self.assertIsNone(self.state()["red"])
+
     def test_없는_커밋과_조상이_아닌_커밋과_빈_테스트_목록을_거부한다(self):
         self.implement_and_test()
         other = self.git("commit-tree", "-m", "옆", self.git("rev-parse", "HEAD^{tree}"))  # HEAD 의 조상이 아닌 커밋
@@ -180,6 +194,25 @@ class RedAtTest(Base):
         self.assertIn("실패하지 않는다", r.stderr)
         self.assertIsNone(self.state()["red"])
         self.assertEqual(self.snapshot(), before)
+
+    def test_셸이_출력보다_먼저_끝나_거두지_않은_채_기다려도_멈추지_않고_red_를_찍는다(self):
+        # 셸은 곧 끝나고 백그라운드 sleep 이 출력을 1초 쥔다. 출력이 끝났을 때 셸은 이미 거두지 않은 채 끝나 있다.
+        # os.waitid 가 없는 Python(macOS 의 3.13 미만)과 있는 Python 이 모두 이 상태에서 기다리기를 시작한다
+        self.implement_and_test()
+        before = self.snapshot()
+        r = job(self.cwd, "red", "sleep 1 & " + TEST, "--at=" + self.base, "--paths", "t.sh")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.state()["red"]["head"], self.base)
+
+    def test_명령이_깨진_UTF8_을_내도_red_를_찍고_돌아온다(self):
+        self.implement_and_test()
+        before = self.snapshot()
+        r = job(self.cwd, "red", "printf 'a\\354\\232 b\\n'; " + TEST, "--at=" + self.base, "--paths", "t.sh")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.state()["red"]["head"], self.base)
+        self.assertIn("a\ufffd b", r.stdout)  # 실패 출력의 끝을 찍는다
 
     def test_테스트_명령이_추적_파일을_고쳐도_버리고_돌아온다(self):
         self.implement_and_test()

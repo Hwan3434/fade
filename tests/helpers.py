@@ -42,6 +42,13 @@ with open(os.path.join(_NO_GH.name, "gh"), "w", encoding="utf-8") as _f:
 os.chmod(os.path.join(_NO_GH.name, "gh"), 0o755)
 os.environ["PATH"] = _NO_GH.name + os.pathsep + os.environ["PATH"]
 
+# 커밋 뒤 git 이 띄우는 자동 정리(maintenance, gc)는 테스트 레포에서 뒤로 돌며 .git 안에 잠금 파일을 만들었다 지운다.
+# copied() 의 복사나 임시 폴더 정리와 겹치면 사라진 파일을 복사하려다 실패한다(macOS 러너에서 겪었다). 테스트에서는 끈다
+_count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+for _i, (_key, _value) in enumerate((("maintenance.auto", "false"), ("gc.auto", "0")), _count):
+    os.environ["GIT_CONFIG_KEY_%d" % _i], os.environ["GIT_CONFIG_VALUE_%d" % _i] = _key, _value
+os.environ["GIT_CONFIG_COUNT"] = str(_count + 2)
+
 
 def mistakes(path=None):
     """실수 기록의 줄들. 파일이 없으면 빈 목록."""
