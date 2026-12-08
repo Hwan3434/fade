@@ -88,6 +88,7 @@ flowchart TD
 | `harden` | AI 가 한 실수를 지침의 글이 아니라 검사(린트, 테스트, 훅, 권한 설정)로 막는다 |
 | `debug` | 실패하는 명령 하나부터 만들고 정해진 순서로 버그를 진단한다 |
 | `grill` | 실행 전에 남은 결정을 끝까지 묻는다 |
+| `hooklog` | 그 PC 에서 마지막으로 올린 뒤에 fade 훅이 불필요하게 막거나 오류로 죽은 일을 세션 기록 파일에서 모아, 사용자가 확인한 것만 fade 레포 이슈로 올린다. 여러 PC 의 고칠 거리가 한곳에 쌓인다 |
 
 자세한 순서는 각 스킬의 `SKILL.md` 에 있다.
 
@@ -114,7 +115,7 @@ flowchart TD
 | `hooks/ask_gate.py` | 설정의 `permissions.ask` 와 `permissions.deny` 에 있는 Bash 규칙을 git 전역 옵션(`-c`, `-C`, `--no-pager` 등)을 떼고 옵션 순서와 상관없이 다시 견줘, `git -c user.name=x rebase` 나 `git reset -q --hard` 처럼 글자 앞부분 비교를 비켜 간 명령에도 확인(ask)이나 거부(deny)를 낸다. 둘 다 걸리면 거부다. 규칙은 Claude Code 가 읽는 자리의 사용자 설정과 프로젝트 설정(공유, local)에서 읽고 따로 적지 않는다. 관리자 설정은 읽지 않는다. deny 규칙에서는 설정 규칙(allow, ask, deny)에 글자로 적힌 전역 옵션은 떼지 않는다. 그래서 `git push:*` 를 거부하고 `git -c credential.helper='!gh auth git-credential' push` 만 쓰게 하는 설정에서 그 push 는 지나가고 `git -c user.name=x push` 는 거부된다. 적힌 전역 옵션이 하나라도 붙은 명령은 그 옵션이 없는 deny 규칙에 걸리지 않아, 적히지 않은 옵션을 함께 붙이거나(`git -c credential.helper=… -c user.name=x push`) 다른 하위 명령에 붙인 꼴(`git -c credential.helper=… add -A`)은 거부되지 않는다. `job` 기록이 있는 워크트리에 닿거나 그 워크트리에서 띄운 세션에서는 ask 대신 거부하고, rebase 거부에는 base 를 merge 하는 길을 덧붙인다 |
 | `hooks/destructive_gate.py` | 홈 폴더 삭제, 기본 브랜치 force push 같은 되돌릴 수 없는 명령 몇 가지와, 세션의 현재 폴더가 든 워크트리를 지우는 명령을 막는다 |
 | `hooks/stdin_gate.py` | 읽을 파일도 입력 리다이렉트도 파이프도 없어 표준 입력만 읽는 `cat > 파일` 을 막고, heredoc 이나 Write 도구로 쓰라고 알린다. Bash 도구에서는 그 입력을 줄 수 없어 시간 초과까지 멈추거나 빈 파일만 남는다. heredoc 본문 밖에 괄호, 중괄호, 백틱이 든 명령과, 반복문이나 if 가 시작된 뒤는 판정하지 않는다 |
-| `bin/` | `job.py` 를 경로 없이 부르게 하는 입구 |
+| `bin/` | `job.py` 와 `hooklog.py` 를 경로 없이 부르게 하는 입구 |
 | `tests/` | 위 전부의 테스트. PR 마다 돈다. `python3 tests/run.py` 가 모듈마다 따로 프로세스를 띄워 나눠 돌린다(`-v` 는 자세한 출력) |
 
 - `merge_gate`, `review_gate`, `stash_gate`, `permission_gate`, `agent_report` 는 `job` 기록이 있는 워크트리에서만 판정한다. `job` 을 쓰지 않는 곳에서는 아무것도 하지 않는다.
