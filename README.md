@@ -89,7 +89,6 @@ flowchart TD
 | `harden` | AI 가 한 실수를 막을 곳을 고른다. 레포 코드의 규칙은 테스트, 린트, CI 로, Claude 의 행동 실수는 되돌릴 수 없는 것만 훅이나 권한으로 막고, 나머지는 실패할 때 할 일과 함께 지침 한 줄로 적는다 |
 | `debug` | 실패하는 명령 하나부터 만들고 정해진 순서로 버그를 진단한다 |
 | `grill` | 실행 전에 남은 결정을 끝까지 묻는다 |
-| `hooklog` | 그 PC 에서 마지막으로 올린 뒤에 fade 훅이 불필요하게 막거나 오류로 죽은 일을 세션 기록 파일에서 모아, 사용자가 확인한 것만 fade 레포 이슈로 올린다. 여러 PC 의 고칠 거리가 한곳에 쌓인다 |
 
 자세한 순서는 각 스킬의 `SKILL.md` 에 있다.
 
@@ -112,7 +111,7 @@ flowchart TD
 | `hooks/agent_report.py` | `reviewer`, `bug-reviewer`, `tester` 가 끝나며 낸 보고 글을 그 작업의 작업 폴더(`job.py folder reports`. 워크트리가 지워져도 남는다)에 남긴다. 토큰으로 보이는 꼴만 가리고 나머지는 그대로다. 막지 않는다 |
 | `hooks/permission_gate.py` | `job` 기록이 있는 워크트리에 닿는 일이나 그 워크트리에서 띄운 세션(`cd` 로 다른 폴더에 가 있어도)에서 승인 창이 뜨면 기다리지 않고 거부한다. 막힌 일이 꼭 필요하면 `job.py ask --stop` 으로 멈춘다. rebase 를 거부할 때는 base 를 merge 해 충돌을 푸는 길을 덧붙인다 |
 | `hooks/destructive_gate.py` | 홈 폴더 삭제, 기본 브랜치 force push 같은 되돌릴 수 없는 명령 몇 가지와, 세션이 깨지거나 job 기록이 사라지는 폴더 삭제를 막는다. 세션을 띄운 폴더(`CLAUDE_PROJECT_DIR`)나 그것을 담은 폴더의 삭제와, 세션의 현재 폴더가 든 워크트리에 job 기록이 있을 때 그 워크트리의 삭제다. job 기록 없는 시험용 레포는 현재 폴더라도 지울 수 있다. `CLAUDE_PROJECT_DIR` 가 없으면 현재 폴더가 든 워크트리의 삭제를 모두 막는다 |
-| `bin/` | `job.py` 와 `hooklog.py` 를 경로 없이 부르게 하는 입구 |
+| `bin/` | `job.py` 를 경로 없이 부르게 하는 입구 |
 | `tests/` | 위 전부의 테스트. PR 마다 돈다. `python3 tests/run.py` 가 모듈마다 따로 프로세스를 띄워 나눠 돌린다(`-v` 는 자세한 출력) |
 
 - `merge_gate` 의 병합 조건 판정, `permission_gate`, `agent_report` 는 `job` 기록이 있는 워크트리에서만 판정한다. `job` 을 쓰지 않는 곳에서는 아무것도 하지 않는다.

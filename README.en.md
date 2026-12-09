@@ -89,7 +89,6 @@ An explainer page that spells out the same structure is at [docs/overview.html](
 | `harden` | Picks where to stop a mistake the AI made. Rules for the repo's code go to its tests, lint and CI. Of Claude's behavior, only what cannot be undone is blocked with a hook or permission; the rest becomes one line of instructions, together with what to do when it fails |
 | `debug` | Starts from one failing command and diagnoses a bug in a fixed order |
 | `grill` | Asks every remaining decision before execution |
-| `hooklog` | Collects, from the session transcripts on that PC, the times since the last upload that a fade hook blocked needlessly or died with an error, and files only the ones the user confirms as issues in the fade repo. Fix-worthy items from every PC end up in one place |
 
 The detailed order is in each skill's `SKILL.md`.
 
@@ -112,7 +111,7 @@ Subagents the skills launch. None fixes its model; they follow the session model
 | `hooks/agent_report.py` | Saves the final report of `reviewer`, `bug-reviewer` and `tester` in that work's job folder (`job.py folder reports`, which outlives the worktree), as written except that anything shaped like a token is masked. Never blocks |
 | `hooks/permission_gate.py` | When the work touches a worktree with a `job` record, or the session was started in one (even after `cd` to another folder), refuses an approval prompt instead of waiting on it. If the blocked step is needed, the job stops with `job.py ask --stop`. When it refuses a rebase, it adds the way out: merge the base to resolve the conflict |
 | `hooks/destructive_gate.py` | Blocks a few irreversible commands, such as deleting the home folder or force-pushing to the default branch, and folder deletions that would break the session or lose a job record: deleting the folder the session was launched in (`CLAUDE_PROJECT_DIR`) or a folder containing it, and deleting the worktree holding the session's current folder when that worktree has a job record. A scratch repo without a job record can be deleted even when it is the current folder. Without `CLAUDE_PROJECT_DIR`, any deletion of the worktree holding the current folder is blocked |
-| `bin/` | The entry points that let `job.py` and `hooklog.py` be called without a path |
+| `bin/` | The entry point that lets `job.py` be called without a path |
 | `tests/` | Tests for all of the above. Run on every PR. `python3 tests/run.py` runs each module in its own process, in parallel (`-v` for verbose output) |
 
 - The merge conditions of `merge_gate`, `permission_gate` and `agent_report` act only in a worktree that has a `job` record. Where `job` is not used, they do nothing.

@@ -26,7 +26,7 @@ import job  # noqa: E402
 
 # 못 읽은 줄이나 훅 오류일 때 이 훅이 보는 낱말. 삭제 훅의 낱말과 겹치지 않아 한 줄을 두 훅이 함께 거부하지 않는다
 WORDS = re.compile(r"\bgh\s+pr\s+merge\b")
-UNREAD_HEAD = "fade merge_gate 훅이 이 명령 줄을 읽지 못했다."  # hooklog 가 이 머리로 이 훅의 거부를 가린다
+UNREAD_HEAD = "fade merge_gate 훅이 이 명령 줄을 읽지 못했다."
 UNREAD = (" 명령을 나눠 단순하게 다시 쓴다(이 경우는 형태를 바꿔 다시 써도 된다). 커밋 메시지나 PR 본문 같은 긴 글은 "
           "Write 도구로 파일에 써서 `-F` 나 `--body-file` 로 넘긴다. 그래도 막히면 멈추고 보고한다.")
 # 평소 거부 글에 붙인다. heredoc 본문도 명령으로 읽으니, 글이 명령으로 읽혀 막혔을 때 워커가 멈추지 않고 갈 길이다

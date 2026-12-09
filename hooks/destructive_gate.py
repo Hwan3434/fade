@@ -29,7 +29,7 @@ job = merge_gate.job
 WORDS = re.compile(r"(?<![\w./-])(?<!git )rm\s+(?:-\S+\s+)*(?:-\w*[rR]\w*|--recursive)\b|\bworktree\s+remove\b"
                    r"|\bpush\b[^\n;&|]*?\s(?:-\w*f|--force|--mirror|\+\S)|(?<![\w./-])dd(?![\w./-])"
                    r"|(?<![\w./-])mkfs(?![\w-])")
-UNREAD_HEAD = "fade destructive_gate 훅이 이 명령 줄을 읽지 못했다."  # hooklog 가 이 머리로 이 훅의 거부를 가린다
+UNREAD_HEAD = "fade destructive_gate 훅이 이 명령 줄을 읽지 못했다."
 SAFE_DEVICES = {"/dev/null", "/dev/stdout", "/dev/stderr"}
 UNKNOWN = "/<알 수 없는 폴더>/x"  # 폴더를 알 수 없을 때 상대 경로를 풀어 볼 자리
 PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
