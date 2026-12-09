@@ -222,7 +222,7 @@ class PermissionTest(Base):
 
     def test_병합된_기록이_있는_워크트리에서도_거부한다(self):
         job(self.cwd, "start", "--base=main", "작업")
-        job(self.cwd, "merged", "abc1234", "CI 통과")
+        self.assertEqual(job(self.cwd, "merged", "abc1234").returncode, 0)
         self.assertEqual(self.ask()["decision"]["behavior"], "deny")
 
 

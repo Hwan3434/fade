@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from helpers import JOB, ROOT, commit_and_switch, git_repo, job, saved
+from helpers import JOB, ROOT, commit_and_switch, git_repo, job, must, saved
 
 
 class JobTest(unittest.TestCase):
@@ -533,7 +533,7 @@ class JobTest(unittest.TestCase):
         self.start()
         self.complete()
         job(self.cwd, "pr", "https://github.com/o/r/pull/7")
-        job(self.cwd, "merged", "abc1234", "base CI 통과")
+        must(job(self.cwd, "merged", "abc1234"))
         out = job(self.cwd, "show").stdout
         for word in ("test -f done.txt", "기준 1", "화면에서 눌러 봄", "pull/7", "abc1234"):
             self.assertIn(word, out)

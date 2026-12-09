@@ -288,7 +288,7 @@ class SaidTest(Base):
     def test_사용자_글을_찍는_다른_확인_줄도_가린다(self):
         self.said("evidence", self.secret, try_file(self.cwd))
         for args in (("no-test", self.secret), ("drop", self.secret), ("try-na", self.secret),
-                     ("merged", self.secret, self.secret)):
+                     ("merged", self.secret)):
             self.said(*args)
 
     def test_start_의_확인_줄도_제목을_가린다(self):

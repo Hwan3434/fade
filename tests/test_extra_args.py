@@ -11,7 +11,7 @@ from helpers import commit_and_switch, commit_file, copied, git_repo, job, must
 FULL = {"start": ["제목"], "scope": ["merge"], "red": ["false"], "green": [], "no-test": ["이유"], "log": ["기준", "true"],
         "try-na": ["이유"], "review": ["0", "요약"], "review-files": ["main"], "door": ["two-way", "이유"],
         "ask": ["질문"], "answered": ["1", "답"], "pr": ["주소"],
-        "merged": ["abc", "CI 통과"], "show": [], "check": [], "drop": ["기준"],
+        "merged": ["abc"], "show": [], "check": [], "drop": ["기준"],
         "folder": ["try"]}
 
 

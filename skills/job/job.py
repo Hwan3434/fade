@@ -148,8 +148,8 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
   job.py check                           병합 조건을 본다. 빠진 것을 모두 찍고, 있으면 종료 코드 1. 병합 조건에 더해,
                                          start 와 같이 다른 PR 의 커밋이 섞였는지 본다(병합 훅은 이것을 보지 않는다).
                                          이 작업의 PR 은 head 브랜치가 지금 브랜치나 앞 이름이거나 주소가 기록한 PR 인 것이다
-  job.py merged  <병합 커밋> [<base CI 결과>]
-                                         병합을 적는다. 기록의 branch 칸은 지금 브랜치로 바꾸지 않는다
+  job.py merged  <병합 커밋>             병합을 적는다. 병합 뒤 base 의 CI 는 기다리지 않아 받지 않는다.
+                                         기록의 branch 칸은 지금 브랜치로 바꾸지 않는다
   job.py show [--save]                   기록의 요약. 첫 줄은 상태다. 완료 기준마다 한 줄(이름, 무엇으로 확인했는지, 종료 코드,
                                          커밋)이고 명령 출력과 파일 경로는 내지 않는다. PR 의 기록 댓글에는 이것만 단다.
                                          --save 는 명령 전문, 파일 경로, 로그 내용까지 붙인 기록 전문을 찍지 않고 작업 폴더의
@@ -186,7 +186,7 @@ VALUED = ("--dropped", "--from", "--base", "--at")  # --이름=값 꼴로 값을
 # 명령마다 받는 값 인자 수의 상한. 넘치면 말없이 버리지 않고 거부한다. 파일을 여러 개 받는 evidence, tried 와
 # parse 를 거치지 않는 hooks 는 상한이 없다(그 명령의 옵션으로 시작하지 않는 뭉친 인자는 「없는 파일」로 드러난다)
 MOST = {"start": 1, "scope": 1, "red": 1, "green": 0, "no-test": 1, "log": 2, "drop": 1, "try-na": 1,
-        "review-files": 1, "review": 2, "door": 2, "ask": 1, "answered": 2, "pr": 1, "check": 0, "merged": 2, "show": 0, "folder": 1}
+        "review-files": 1, "review": 2, "door": 2, "ask": 1, "answered": 2, "pr": 1, "check": 0, "merged": 1, "show": 0, "folder": 1}
 # 띄어쓰기가 든 글은 옵션이 아니다. 그 명령의 옵션 이름으로 시작하면 parse 가 뭉친 옵션으로 보고 거부한다(clumped)
 OPTION = re.compile(r"--\S+")
 COMMANDS = re.findall(r"^  job\.py (\S+)", __doc__, re.M)
@@ -2146,6 +2146,9 @@ def main(argv):
     # 빈 이유를 받으면 「기록했다」고 알리면서 check 와 review-files 는 기록이 없는 것으로 봐 말이 어긋난다
     if cmd in ("try-na", "no-test") and not args[0].strip():
         sys.exit("이유를 적어 다시 부른다. 빈 이유(공백만 든 것도)는 받지 않는다\n" + usage(cmd))
+    # 빈 커밋을 받으면 커밋 없는 병합 기록이 생기고 status 는 그것을 병합됨으로 본다
+    if cmd == "merged" and not args[0].strip():
+        sys.exit("병합 커밋을 적어 다시 부른다. 빈 커밋(공백만 든 것도)은 받지 않는다\n" + usage(cmd))
     if cmd == "show":
         if "--save" in options:
             path = os.path.join(work_folder(cwd, state), "report.md")
@@ -2395,8 +2398,8 @@ def main(argv):
         state["pr"] = args[0]
         said = "PR 을 기록했다: " + plain(args[0])
     elif cmd == "merged":
-        state["merged"] = {"commit": args[0], "ci": args[1] if len(args) > 1 else ""}
-        said = "병합을 기록했다: " + plain(args[0]) + (" · " + plain(args[1]) if len(args) > 1 else "")
+        state["merged"] = {"commit": args[0], "ci": ""}  # ci 칸은 옛 기록과 훅이 적는 LANDED 글을 위해 남긴다
+        said = "병합을 기록했다: " + plain(args[0])
     elif cmd == "review-files":
         folder = review_files(cwd, state, args[0])
         save(cwd, state)

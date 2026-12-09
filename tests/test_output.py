@@ -54,7 +54,7 @@ class RecordOutputTest(unittest.TestCase):
         self.assertIn("양쪽 문", self.short("door", "two-way", "revert 하면 돌아간다"))
         self.short("pr", "https://github.com/o/r/pull/7")
         self.short("ask", "--stop", "같은 실패를 두 번 고쳐도 남는다. 어떻게 할까")
-        self.assertIn("abc1234", self.short("merged", "abc1234", "base CI 통과"))
+        self.assertIn("abc1234", self.short("merged", "abc1234"))
 
     def test_start_는_범위를_한_줄에_알린다(self):
         out = self.short("start", "--base=main", "제목", "--pr-only")
