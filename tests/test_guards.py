@@ -24,10 +24,10 @@ def is_python(node):
 
 
 def is_job_py(node):
-    """훅이 아닌, 파이썬으로 불러도 되는 스크립트의 경로: helpers 의 JOB(job.py), HOOKLOG(hooklog.py 입구)와 RUN(tests/run.py), 또는 끝이
+    """훅이 아닌, 파이썬으로 불러도 되는 스크립트의 경로: helpers 의 JOB(job.py)와 RUN(tests/run.py), 또는 끝이
     "job.py" 인 os.path.join(...)."""
     if isinstance(node, ast.Name):
-        return node.id in ("JOB", "HOOKLOG", "RUN")
+        return node.id in ("JOB", "RUN")
     return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "join"
             and bool(node.args) and isinstance(node.args[-1], ast.Constant) and node.args[-1].value == "job.py")
 
@@ -92,7 +92,7 @@ class HookHelperTest(unittest.TestCase):
 class DirectHookCallTest(unittest.TestCase):
     """훅은 죽어도 종료 코드 0 으로 끝나니, 훅을 직접 부르는 테스트는 훅이 죽어도 통과할 수 있다. helpers.hook 만 그 죽음을
     잡는다. 훅을 부르는 테스트를 상수 이름으로만 찾다가 경로를 인자로 받는 도우미를 놓친 일이 있어, 상수가 아니라
-    파이썬을 부르는 목록 전부를 본다. helpers.py 밖에서 파이썬으로 부를 수 있는 것은 job.py, hooklog.py, 테스트 실행기
+    파이썬을 부르는 목록 전부를 본다. helpers.py 밖에서 파이썬으로 부를 수 있는 것은 job.py, 테스트 실행기
     tests/run.py, 그것이 모듈마다 부르는 `-m unittest` 뿐이다."""
 
     BAD = ("import subprocess, sys\n"
