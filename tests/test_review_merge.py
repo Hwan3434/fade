@@ -5,11 +5,9 @@ import os
 import shutil
 import subprocess
 import tempfile
-import time
 import unittest
 
-from helpers import ROOT, commit_file, git_repo, hook, job, must
-from test_review_runs import REVIEW_GATE, Transcript
+from helpers import commit_file, git_repo, job, must
 
 T_TEST = "import sys\n%s\n# 2\n# 3\n# 4\n%s\n"
 USER = ["-c", "user.name=fade-test", "-c", "user.email=fade-test@example.invalid"]
@@ -32,10 +30,9 @@ def state(cwd):
 class Base:
     """upstream(main) 을 클론한 작업 레포. 작업 브랜치 feat/x 에서 job 을 시작하고 첫 리뷰를 남긴다.
     base 쪽 변경은 upstream 의 main 에 커밋하고, 작업 레포는 fetch 한 origin/main 을 merge 한다(로컬 main 은 낡은 채 둔다)."""
-    where = None  # 리뷰 훅 테스트는 판정을 받으려고 이 체크아웃의 git 폴더 아래에 둔다
 
     def setUp(self):
-        self.up_dir = tempfile.TemporaryDirectory(dir=self.where)
+        self.up_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.up_dir.cleanup)
         self.up = os.path.join(self.up_dir.name, "up")
         subprocess.run(["git", "init", "-q", "-b", "main", self.up], check=True)
@@ -294,39 +291,6 @@ class MergeTestsChangedTest(Base, unittest.TestCase):
         r = job(self.cwd, "review", "0", "고친 부분이 작아 버그 축만")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("t_test.py", r.stderr)
-
-
-class MergeOnlyGateTest(Base, unittest.TestCase):
-    """리뷰 훅은 OS 임시 폴더의 레포를 판정하지 않으니 이 체크아웃의 git 폴더 아래에 둔다."""
-    where = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=ROOT,
-                           capture_output=True, text=True).stdout.strip()
-
-    def gate(self):
-        logs = tempfile.TemporaryDirectory()
-        self.addCleanup(logs.cleanup)
-        t = Transcript(logs.name)
-        time.sleep(0.01)
-        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": self.cwd, "transcript_path": t.path,
-                   "tool_input": {"command": "job.py review 0 \"merge 만 해서 입력이 비었다\""}}
-        r = hook(REVIEW_GATE, json.dumps(payload))
-        return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
-
-    def test_merge_만_해서_입력이_비면_리뷰어_없이_받는다(self):
-        self.review("0", "버그 축만 볼 크기", "--spec")
-        self.upstream("other.py", "다른_PR = 1\n")
-        self.merge()
-        self.review_files()
-        self.assertIsNone(self.gate())
-
-    def test_merge_와_함께_고친_것이_있으면_리뷰어_없이는_막는다(self):
-        self.review("0", "버그 축만 볼 크기", "--spec")
-        self.upstream("other.py", "다른_PR = 1\n")
-        self.merge()
-        commit_file(self.cwd, "fix.py", "고친 줄 = 1\n", "더 고침")
-        self.review_files()
-        out = self.gate()
-        self.assertIsNotNone(out)
-        self.assertEqual(out["permissionDecision"], "deny")
 
 
 if __name__ == "__main__":

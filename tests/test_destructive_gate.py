@@ -93,6 +93,17 @@ class DestructiveGateTest(unittest.TestCase):
         self.assertAllowed("cd " + self.cwd + " && rm -rf *")  # /tmp 는 CI 에서 가짜 홈의 위 폴더라 쓰지 않는다
         self.assertAllowed("cd ~/projects && rm -rf build")
 
+    def test_낱말_첫머리의_샵만_주석이다(self):
+        # bash 는 낱말 가운데의 # 를 글자로 읽는다. 뒤를 주석으로 버리면 ~/ 의 삭제로 읽거나 ; 뒤의 명령을 놓친다
+        self.assertAllowed("rm -rf ~/#notes#")
+        self.assertBlocked("echo a#b; rm -rf ~")
+        self.assertAllowed("ls # rm -rf ~")
+
+    def test_따옴표로_쓴_빈_인자는_명령을_나누지_않는다(self):
+        self.assertAllowed("echo '' rm -rf ~")
+        self.assertAllowed('printf "" rm -rf ~')
+        self.assertBlocked('rm -rf "" ~')
+
     def test_cd_에_리다이렉트가_붙어도_cd_의_첫_인자를_폴더로_본다(self):
         for command in ("cd ~ >/dev/null 2>&1 && rm -rf *", "cd ~ 2>/dev/null && rm -rf .", "cd ~ > /dev/null; rm -rf .",
                         "cd $HOME 2>&1 && rm -rf *", "cd ${HOME} >/dev/null && rm -rf .", "cd ~ 1>&2 && rm -rf *"):
@@ -120,13 +131,6 @@ class DestructiveGateTest(unittest.TestCase):
                         "cd /no/such/dir; rm -rf .*"):
             self.assertBlocked(command, cwd=self.home)
 
-    def test_현재_폴더_변수로_가리킨_홈_삭제도_막는다(self):
-        for command in ('rm -rf "$PWD"', "rm -rf ${PWD}/*", 'rm -rf "$(pwd)"'):
-            self.assertBlocked(command, cwd=self.home)
-        self.assertAllowed('rm -rf "$PWD/build"', cwd=self.home)
-        self.assertBlocked('cd "$X"; rm -rf "$PWD"', cwd=self.home)  # 폴더를 알 수 없으면 $PWD 도 알 수 없는 폴더다
-        self.assertBlocked("cat > n.md <<EOF\nEOF) it's\nEOF\nrm -rf ~")
-
     def test_감싸는_명령과_그_옵션_뒤의_삭제도_본다(self):
         for command in ("timeout 5 rm -rf ~", "sudo -u root rm -rf ~", "env -i rm -rf ~", "nice -n 10 rm -rf ~",
                         "time -p rm -rf ~", "sudo -E rm -rf /"):
@@ -151,7 +155,6 @@ class DestructiveGateTest(unittest.TestCase):
 
     def test_주석은_그_줄_끝까지만_뺀다(self):
         self.assertBlocked("cd /tmp  # 설명\nrm -rf ~")  # 주석 뒤 줄바꿈이 사라지면 다음 줄이 앞 명령에 붙는다
-        self.assertBlocked("echo a#b; rm -rf ~")  # 낱말 가운데의 # 는 주석이 아니다
         self.assertBlocked("echo '#'; rm -rf ~")
         self.assertAllowed("ls # ; rm -rf ~")
         self.assertAllowed("# rm -rf ~")
@@ -162,9 +165,8 @@ class DestructiveGateTest(unittest.TestCase):
                         "rm -rf " + os.path.join(self.home, "work")):
             self.assertAllowed(command)
 
-    def test_인용된_글자와_heredoc_본문은_명령이_아니다(self):
+    def test_따옴표_안의_글자는_명령이_아니다(self):
         for command in ('echo "rm -rf /"', "git commit -m 'rm -rf ~ 를 막는다'", "grep -n 'rm -rf' hooks/*.py",
-                        "cat > notes.md <<'EOF'\nrm -rf ~\nEOF",
                         'git commit -m "$(cat <<EOF\nrm -rf /\nEOF\n)"'):
             self.assertAllowed(command)
 
@@ -232,10 +234,15 @@ class DestructiveGateTest(unittest.TestCase):
         r = hook(DESTRUCTIVE, json.dumps(payload))
         self.assertEqual((r.returncode, r.stdout.strip()), (0, ""))
 
-    def test_입력이_깨지거나_명령을_해석하지_못하면_판정하지_않는다(self):
+    def test_입력이_깨지면_판정하지_않는다(self):
         r = hook(DESTRUCTIVE, "{깨진", crash=True)
         self.assertEqual((r.returncode, r.stdout.strip()), (0, ""))
-        self.assertIsNone(self.gate('rm -rf "/', crash=True))  # 닫히지 않은 따옴표
+
+    def test_heredoc_본문_줄이_위험한_명령으로_시작하면_막히고_파일로_넘기라고_알린다(self):
+        # 결정 3: heredoc 본문을 따로 읽지 않아 본문 줄도 명령으로 읽힌다. 그때 갈 길을 거부 글이 알린다
+        reason = self.assertBlocked("cat > notes.md <<'EOF'\nrm -rf ~\nEOF")
+        self.assertIn("Write", reason)
+        self.assertIn("--body-file", reason)
 
 
 if __name__ == "__main__":

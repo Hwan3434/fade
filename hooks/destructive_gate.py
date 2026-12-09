@@ -9,12 +9,14 @@ fade 를 깐 모든 세션의 Bash 호출에 걸린다. job 기록과 상관없�
 담은 폴더의 삭제: 그 job 기록이 사라진다. 둘 다 아니면 현재 폴더가 든 시험용 레포라도 막지 않는다.
 CLAUDE_PROJECT_DIR 가 없거나 비었으면 세션을 띄운 폴더를 모르니 현재 폴더가 든 워크트리의 삭제를 job 기록과 상관없이 막는다.
 세션의 현재 폴더는 훅 입력의 cwd 다. 같은 명령 줄의 cd 는 지울 경로를 푸는 데만 쓴다.
-명령 해석은 병합 훅과 같다. 인용된 글자와 heredoc 본문은 명령으로 치지 않는다.
-이 훅이 오류로 죽으면 판정하지 않고 평소 권한 흐름으로 넘긴다. 실수를 막는 난간이지 보안 경계가 아니다.
+명령 해석은 병합 훅의 located 를 그대로 쓴다. heredoc 본문도 명령으로 읽히고, 따옴표 묘기나 셸 변수, `bash -c` 로 감춘
+명령은 잡지 못하며 잡으려 하지도 않는다. 실수를 막는 난간이지 보안 경계가 아니다.
+못 읽은 줄과 이 훅이 예상하지 못한 오류로 죽은 줄은 병합 훅의 run 이 다룬다. 줄에 WORDS 가 있으면 「읽지 못했다」로 막고,
+없으면 판정하지 않는다.
 """
 import glob
-import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -22,17 +24,22 @@ import merge_gate  # noqa: E402
 
 job = merge_gate.job
 
+# 못 읽은 줄이나 훅 오류일 때 이 훅이 보는 낱말: 재귀 rm, 워크트리 삭제, force push, dd, mkfs. 병합 훅의 낱말과 겹치지 않는다
+# 명령 이름은 앞이 경로나 낱말 글자가 아니어야 한다(git rm, yyyy-mm-dd, /tmp/dd 는 아니다)
+WORDS = re.compile(r"(?<![\w./-])(?<!git )rm\s+(?:-\S+\s+)*(?:-\w*[rR]\w*|--recursive)\b|\bworktree\s+remove\b"
+                   r"|\bpush\b[^\n;&|]*?\s(?:-\w*f|--force|--mirror|\+\S)|(?<![\w./-])dd(?![\w./-])"
+                   r"|(?<![\w./-])mkfs(?![\w-])")
+UNREAD_HEAD = "fade destructive_gate 훅이 이 명령 줄을 읽지 못했다."  # hooklog 가 이 머리로 이 훅의 거부를 가린다
 SAFE_DEVICES = {"/dev/null", "/dev/stdout", "/dev/stderr"}
 UNKNOWN = "/<알 수 없는 폴더>/x"  # 폴더를 알 수 없을 때 상대 경로를 풀어 볼 자리
-PUSH_VALUE_OPTIONS = merge_gate.PUSH_VALUE_OPTIONS
+PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 git_out = merge_gate.git_out
 
 
 def resolve(arg, cwd, home):
     """인자를 셸이 펼칠 절대 경로로 바꾼다. 끝 이름이 글자 없이 글롭뿐이면(`*`, `.*`, `.[!.]*`) 그 폴더 안 전부라
     폴더를 돌려준다. `*.bak` 처럼 이름이 걸린 글롭은 폴더 전체가 아니다."""
-    # 폴더를 알 수 없으면 $PWD 도 그 알 수 없는 폴더다(UNKNOWN 으로 펼쳐 그 폴더째 지우기로 본다)
-    path = os.path.normpath(os.path.join(cwd, merge_gate.expand_home(arg, home, cwd)))
+    path = os.path.normpath(os.path.join(cwd, merge_gate.expand_home(arg, home)))
     if path.startswith("//"):
         path = "/" + path.lstrip("/")
     base = os.path.basename(path)
@@ -132,8 +139,8 @@ def removed(name, args, here, home):
     else:
         return []
     out = []
-    for t in targets:
-        t = merge_gate.expand_home(t, home, here)
+    for t in filter(None, targets):  # 따옴표로 쓴 빈 인자는 아무것도 가리키지 않는다(풀면 cwd 가 된다)
+        t = merge_gate.expand_home(t, home)
         if here is None and not os.path.isabs(t):
             continue
         path = resolve(t, here or "/", home)
@@ -173,9 +180,9 @@ def self_problem(real, cwd, own):
 def problem(command, cwd, home):
     """막을 명령이면 (무엇, 그 조각), 아니면 None. 명령 해석(cd 따라가기, git -C, 리다이렉트 떼기)은 병합 훅의
     located 를 그대로 쓴다. 글자로 적은 없는 폴더는 && 로 이을 때만 그 경로로 푼다(mkdir -p out && cd out && rm -rf *).
-    폴더를 알 수 없는 조각(셸 변수나 명령 치환으로 cd 한 뒤, && 가 아닌 것으로 이은 없는 폴더로의 cd 뒤)의 상대 경로는
-    그 폴더째나 그 위를 지우는 것(`.`, `*`, `..`)이면 막는다. 비어 있는 셸 변수로 cd 하면 홈으로 가고, 실패한 cd 뒤의
-    ; 는 앞 폴더에서 돌아서다."""
+    폴더를 알 수 없는 조각(셸 변수로 cd 한 뒤, && 가 아닌 것으로 이은 없는 폴더로의 cd 뒤)의 상대 경로는 판정하지 않되,
+    그 폴더째나 그 위를 지우는 것(`.`, `*`, `..`)이면 막는다. 비어 있는 셸 변수로 cd 하면 홈으로 가서다.
+    절대 경로, `~`, `$HOME` 은 늘 판정한다."""
     own = []  # 세션의 현재 폴더가 든 워크트리. 지우는 조각이 있을 때만 git 을 부른다
     for here, seg in merge_gate.located(command, cwd, lexical=True):
         name, args = os.path.basename(seg[0]), seg[1:]
@@ -200,24 +207,21 @@ def problem(command, cwd, home):
     return None
 
 
-def main():
-    data = json.load(sys.stdin)
-    if data.get("tool_name") != "Bash":
-        return
-    command = (data.get("tool_input") or {}).get("command")
-    if not command:
-        return
-    found = problem(command, data.get("cwd") or os.getcwd(), os.path.normpath(os.path.expanduser("~")))
+def reason(command, cwd):
+    """막을 명령이면 거부 글, 아니면 None."""
+    found = problem(command, cwd, os.path.normpath(os.path.expanduser("~")))
     if not found:
-        return
-    reason = ("fade 가 되돌릴 수 없는 명령을 막았다: %s (`%s`). 형태를 바꿔 다시 시도하지 않는다. "
-              "꼭 필요하면 사용자에게 이유를 말하고, 사용자가 터미널에서 직접 친다." % found)
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                             "permissionDecisionReason": reason}}, ensure_ascii=False))
+        return None
+    return ("fade 가 되돌릴 수 없는 명령을 막았다: %s (`%s`). 그 명령을 실제로 돌리려던 것이면 형태를 바꿔 다시 시도하지 "
+            "않는다. 꼭 필요하면 사용자에게 이유를 말하고, 사용자가 터미널에서 직접 친다." % found) + merge_gate.AS_FILE
+
+
+def main():
+    merge_gate.run("destructive_gate", UNREAD_HEAD, WORDS, lambda command, cwd: reason(command, cwd))
 
 
 if __name__ == "__main__":
     try:
         main()
-    except Exception as e:  # 훅이 죽으면 막지도 허용하지도 않는다
+    except Exception as e:  # 입력이 깨지는 등 명령을 읽기 전에 죽으면 막지도 허용하지도 않는다
         print("fade destructive_gate: %s" % e, file=sys.stderr)

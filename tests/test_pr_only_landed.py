@@ -1,7 +1,7 @@
 """「PR 까지만」 기록(PR 이 기록됐고 병합 기록은 없음)의 PR 이 GitHub 에서 MERGED 면 그 기록을 끝난 것으로 본다.
 
-사람이 GitHub 에서 병합하면 `job.py merged` 가 남지 않는다. 그 기록이 같은 폴더의 다음 start 와 병합 훅, 승인 창 훅,
-ask_gate 를 막지 않게, 막으려는 자리에서만 gh 로 PR 을 보고 MERGED 면 기록에 병합을 적는다(branch 칸은 그대로).
+사람이 GitHub 에서 병합하면 `job.py merged` 가 남지 않는다. 그 기록이 같은 폴더의 다음 start 와 병합 훅, 승인 창 훅을
+막지 않게, 막으려는 자리에서만 gh 로 PR 을 보고 MERGED 면 기록에 병합을 적는다(branch 칸은 그대로).
 묵은 기록은 링크된 워크트리(wt)에 두고, 메인 체크아웃(self.cwd)은 main 에 둔다.
 """
 import fcntl
@@ -13,7 +13,7 @@ import sys
 import tempfile
 import unittest
 
-from helpers import ASK, GATE, JOB, PERMISSION, fake_gh, gh_calls, git_repo, hook, job
+from helpers import GATE, JOB, PERMISSION, fake_gh, gh_calls, git_repo, hook, job
 
 OID = "0123456789abcdef0123456789abcdef01234567"
 MERGED = (0, json.dumps({"mergeCommit": {"oid": OID}, "state": "MERGED"}))
@@ -80,15 +80,6 @@ class Base(unittest.TestCase):
                    "tool_input": {"command": "git rebase origin/main"}}
         r = hook(PERMISSION, json.dumps(payload), env=env)
         return json.loads(r.stdout)["hookSpecificOutput"]["decision"]["behavior"] if r.stdout.strip() else None
-
-    def ask_env(self, pr_state):
-        home = tempfile.TemporaryDirectory()
-        self.addCleanup(home.cleanup)
-        config = os.path.join(home.name, "config")
-        os.makedirs(config)
-        with open(os.path.join(config, "settings.json"), "w", encoding="utf-8") as f:
-            json.dump({"permissions": {"ask": ["Bash(git rebase:*)"]}}, f)
-        return self.env(pr_state, HOME=home.name, CLAUDE_CONFIG_DIR=config, CLAUDE_PROJECT_DIR=self.wt)
 
 
 class StartTest(Base):
@@ -204,20 +195,16 @@ class MergeGateTest(Base):
         self.blocked("gh pr merge 9 --squash", branch="feat/gone", pr_state=FAILED)
         self.twice("gh pr merge 9 --squash", branch="feat/gone")
 
-    def test_해석하지_못한_gh_pr_merge_줄도_막지_않는다(self):
+    def test_못_읽은_gh_pr_merge_줄은_PR_이_병합됐어도_막고_gh_로_보지_않는다(self):
+        # 못 읽은 줄은 기록과 상관없이 낱말만 본다
         self.move()
-        self.blocked('gh pr merge 9 "x')
-        self.twice('gh pr merge 9 "x')
+        self.assertEqual(self.decision(GATE, 'gh pr merge 9 "x', self.env(MERGED)), "deny")
+        self.assertEqual(self.queries(), 0)
 
     def test_head_브랜치가_묵은_워크트리에_체크아웃된_PR_의_gh_pr_merge_를_막지_않는다(self):
         self.move()
         self.blocked("gh pr merge 9 --squash", cwd=self.cwd, branch="feat/other")
         self.twice("gh pr merge 9 --squash", cwd=self.cwd, branch="feat/other")
-
-    def test_묵은_워크트리에서_HEAD_를_main_으로_push_해도_막지_않는다(self):
-        self.move()
-        self.blocked("git push origin HEAD:main")
-        self.twice("git push origin HEAD:main")
 
     def test_메인_체크아웃에서_묵은_워크트리의_브랜치를_merge_해도_막지_않는다(self):
         self.move()
@@ -259,15 +246,6 @@ class PermissionTest(Base):
         self.assertEqual(self.permission(env), "deny")
         self.assertEqual(self.state()["merged"], {"commit": OID, "ci": CI_TEXT})
         self.assertEqual(self.permission(env), "deny")
-
-    def test_ask_gate_는_MERGED_면_deny_대신_ask_를_낸다(self):
-        self.move()
-        self.assertEqual(self.decision(ASK, "git -c a=b rebase origin/main", self.ask_env(OPEN)), "deny")
-        env, before = self.ask_env(MERGED), self.queries()
-        self.assertEqual(self.decision(ASK, "git -c a=b rebase origin/main", env), "ask")
-        self.assertEqual(self.decision(ASK, "git -c a=b rebase origin/main", env), "ask")
-        self.assertEqual(self.queries(), before + 1)
-
 
 class WriteGuardTest(Base):
     """훅은 잠금을 기다리지 않고, 써 보기 세션의 레포 밖 기록에는 쓰지 않는다. 그때도 그 판정에서는 끝난 것으로 본다."""

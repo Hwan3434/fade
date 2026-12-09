@@ -2,10 +2,10 @@
 
 리뷰에서 남은 막는 지적이 0 이 된 뒤에 연다.
 
-그 레포의 규칙이 PR 없이 base 에 바로 반영하라고 하거나 레포에 원격이 없으면 PR 을 열지 않는다. 반영 직전에 base 를 받아(원격이 없으면 받을 것이 없으니 건너뛴다) `job.py check` 를 돌리고, base 를 받으며 커밋이 바뀌었으면 green 과 리뷰, 그리고 `check` 가 낡았다고 알리는 증거와 써 보기를 다시 한 뒤 그 규칙대로 반영한다. 반영한 커밋은 병합 단계의 5번처럼 `job.py merged` 로 남긴다.
+그 레포의 규칙이 PR 없이 base 에 바로 반영하라고 하거나 레포에 원격이 없으면 PR 을 열지 않는다. 반영 직전에 base 를 받아(원격이 없으면 받을 것이 없으니 건너뛴다) `job.py check` 를 돌리고, base 를 받으며 커밋이 바뀌었으면 green 과 리뷰, 그리고 `check` 가 낡았다고 알리는 증거와 써 보기를 다시 한 뒤 그 규칙대로 반영한다. 반영은 base 를 체크아웃한 곳에서 `git merge <작업 브랜치>` 로 하고, 원격이 있으면 그 뒤에 base 를 push 한다. push, `fetch .`, `branch -f` 로 base 를 옮기지 않는다. fade 병합 훅은 `git merge` 의 길에서만 병합 조건을 본다. 반영한 커밋은 병합 단계의 5번처럼 `job.py merged` 로 남긴다.
 
 1. 되돌릴 수 있는가를 스스로 판정해 `job.py door one-way|two-way "<이유와 영향 범위>"` 로 남긴다. 한쪽 문(one-way)은 병합하면 되돌릴 수 없는 변경이다. 예: 데이터 삭제나 마이그레이션, 배포, 공개 API 나 저장 형식 변경. revert 로 돌아가는 변경은 양쪽 문(two-way)이다. 한쪽 문이면 `door` 가 「병합해도 되는가」 질문을 남긴다. PR 은 열고, 병합 직전에 멈춰 그 질문을 묻는다(`stages/merge.md`).
-2. push 하고, 브랜치에 PR 이 없으면 `gh pr create --base <base>` 로 연다. base 는 기록의 base(`job.py show` 의 base 줄)다. `--base` 를 빼면 GitHub 기본 브랜치로 열린다. HEAD 가 그 base 와 충돌하면 fade 병합 훅이 `gh pr create` 를 막고 충돌한 파일을 알린다. 충돌한 PR 에서는 GitHub 이 병합 ref 를 만들지 못해 CI 가 돌지 않아서다. 막히면 `git fetch origin <base>` 뒤 `git merge origin/<base>` 로 풀고, 바뀐 HEAD 에서 green 과 리뷰, 그리고 `job.py check` 가 낡았다고 알리는 증거와 써 보기를 다시 한 뒤 push 하고 PR 을 연다. 본문은 사람이 읽는 요약이다. 세부는 단계마다 나눈 커밋의 메시지가, 기록은 병합 직전에(PR 까지만이면 보고 단계에서) 다는 PR 의 요약 댓글이 맡으니, 본문에 명령 출력이나 기록을 붙이지 않는다. 본문에는 아래만 이 차례로 쓴다. 형식과 제목은 그 레포의 규칙을 따른다.
+2. push 하고, 브랜치에 PR 이 없으면 `gh pr create --base <base>` 로 연다. base 는 기록의 base(`job.py show` 의 base 줄)다. `--base` 를 빼면 GitHub 기본 브랜치로 열린다. 열기 전에 HEAD 가 그 base 와 충돌하는지 본다. `git fetch origin <base>` 뒤 `git merge-tree --write-tree HEAD origin/<base>` 가 1 로 끝나면 충돌이다. 충돌한 채로 열지 않는다. 충돌한 PR 에서는 GitHub 이 병합 ref 를 만들지 못해 CI 가 돌지 않는다. 충돌하면 `git merge origin/<base>` 로 풀고, 바뀐 HEAD 에서 green 과 리뷰, 그리고 `job.py check` 가 낡았다고 알리는 증거와 써 보기를 다시 한 뒤 push 하고 PR 을 연다. 본문은 사람이 읽는 요약이다. 세부는 단계마다 나눈 커밋의 메시지가, 기록은 병합 직전에(PR 까지만이면 보고 단계에서) 다는 PR 의 요약 댓글이 맡으니, 본문에 명령 출력이나 기록을 붙이지 않는다. 본문에는 아래만 이 차례로 쓴다. 형식과 제목은 그 레포의 규칙을 따른다.
    - 이슈: 계획서 특이사항의 「이슈:」 주소. 없으면 이 줄을 뺀다. 여러 레포 대조가 이 줄로 PR 을 찾는다.
    - 결과: 무엇이 바뀌었나. 중요한 것부터 몇 줄로 쓴다.
    - 되돌릴 수 있는가: 한쪽 문·양쪽 문과 영향 범위.

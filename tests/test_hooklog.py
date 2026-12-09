@@ -15,10 +15,7 @@ OLD_SKILL = "/fade:" + "disp" "atch"  # 지운 스킬 이름. 레포 전체 검�
 OLD_PERMISSION = "사람" " 없는 fade job 이라 승인을 기다리지 않고 거부했다: Bash `git clean -n`"  # 옛 permission_gate 문구
 
 DESTRUCTIVE = "fade 가 되돌릴 수 없는 명령을 막았다: 세션의 현재 폴더가 든 워크트리의 삭제 (`rm -rf x`). 형태를 바꿔 다시 시도하지 않는다."
-ASK = ("`git rebase main` 는 ~/.claude/settings.json 의 permissions.ask `Bash(git rebase:*)` 에 걸린다. "
-       "git 의 전역 옵션이나 옵션 순서를 바꿔도 같은 명령이다.")
 PERMISSION = "fade job 이라 승인을 기다리지 않고 거부했다: Bash `git rebase main`. 형태를 바꿔 다시 시도하지 않는다."
-NOTE = "fade 리뷰 훅이 판정하지 못했다. 막지 않는다: 세션 기록 파일이 없다: x"
 
 
 def stamp(n):
@@ -101,12 +98,12 @@ class Base(unittest.TestCase):
         r = self.run_log("canary", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         command = r.stdout.strip()
-        self.assertRegex(command, r"^FADE_HOOKLOG_CANARY=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z cat$")
+        self.assertRegex(command, r'^FADE_HOOKLOG_CANARY=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z rm -rf "fade-hooklog-canary$')
         return command.split("=", 1)[1].split()[0], command
 
     def blocked(self, command, prefix="PreToolUse:Bash hook error: ", name="canary", env=None, when=None):
-        """명령을 지금 stdin_gate 에 넣어 나온 거부 글로, 그 명령이 막힌 세션 기록을 지금 시각으로 쓴다."""
-        r = hook(os.path.join(ROOT, "hooks", "stdin_gate.py"), {"tool_name": "Bash", "tool_input": {"command": command}})
+        """명령을 지금 destructive_gate 에 넣어 나온 거부 글로, 그 명령이 막힌 세션 기록을 지금 시각으로 쓴다."""
+        r = hook(os.path.join(ROOT, "hooks", "destructive_gate.py"), {"tool_name": "Bash", "tool_input": {"command": command}})
         reason = json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
         when = when or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
         tid = "c-" + when
@@ -162,21 +159,12 @@ class FindTest(Base):
 
     def test_blob_줄이_사용자_줄보다_앞에_있어도_한_번이고_시각은_사용자_줄의_것이다(self):
         s = Session()
-        s.use("t1", "git rebase main")
-        s.result("t1", "PreToolUse:Bash hook error: fade job 이라 확인을 기다리지 않고 거부했다: " + ASK, blob=True)
-        line = s.result("t1", "PreToolUse:Bash hook error: fade job 이라 확인을 기다리지 않고 거부했다: " + ASK)
+        s.use("t1", "rm -rf x")
+        s.result("t1", "PreToolUse:Bash hook error: " + DESTRUCTIVE, blob=True)
+        line = s.result("t1", "PreToolUse:Bash hook error: " + DESTRUCTIVE)
         s.write(self.session())
         found = self.events()
-        self.assertEqual([(e["hook"], e["line"]) for e in found], [("ask_gate", line)])
-
-    def test_확인을_낸_것(self):
-        s = Session()
-        s.use("t1", "git rebase main")
-        line = s.ask("t1", ASK)
-        s.write(self.session())
-        found = self.events()
-        self.assertEqual([(e["kind"], e["hook"], e["line"], e["command"]) for e in found],
-                         [("확인", "ask_gate", line, "git rebase main")])
+        self.assertEqual([(e["hook"], e["line"]) for e in found], [("destructive_gate", line)])
 
     def test_승인_창_훅의_거부는_attachment_와_tool_result_를_합쳐_한_번이다(self):
         s = Session()
@@ -204,54 +192,31 @@ class FindTest(Base):
         self.assertIn("No closing quotation", found[0]["reason"])
         self.assertEqual(found[0]["command"], 'echo "x')
 
-    def test_리뷰_훅의_판정하지_못했다_알림은_한_번이다(self):
-        s = Session()
-        s.use("t1", "job.py review")
-        line = s.attach({"type": "hook_system_message", "content": NOTE, "hookName": "PreToolUse:Bash", "toolUseID": "t1",
-                         "hookEvent": "PreToolUse"})
-        s.attach({"type": "hook_additional_context", "content": [NOTE], "hookName": "PreToolUse:Bash", "toolUseID": "t1",
-                  "hookEvent": "PreToolUse"})
-        s.write(self.session())
-        found = self.events()
-        self.assertEqual([(e["kind"], e["hook"], e["line"]) for e in found], [("죽음", "review_gate", line)])
-
     def test_except_전에_죽은_fade_훅(self):
         s = Session()
         s.use("t1", "ls")
         line = s.attach({"type": "hook_non_blocking_error", "hookName": "PreToolUse:Bash", "toolUseID": "t1",
                          "hookEvent": "PreToolUse", "stderr": "Failed with non-blocking status code: Traceback "
-                         "(most recent call last):\n  File \"/p/plugins/cache/fade/fade/abc/hooks/stdin_gate.py\", "
+                         "(most recent call last):\n  File \"/p/plugins/cache/fade/fade/abc/hooks/merge_gate.py\", "
                          "line 3, in <module>\nSyntaxError: x"})
         s.write(self.session())
         found = self.events()
-        self.assertEqual([(e["kind"], e["hook"], e["line"]) for e in found], [("죽음", "stdin_gate", line)])
+        self.assertEqual([(e["kind"], e["hook"], e["line"]) for e in found], [("죽음", "merge_gate", line)])
 
     def test_하위_에이전트_기록도_읽는다(self):
         s = Session()
-        s.hook_deny("t1", "git stash push -m x", "fade job 이 도는 워크트리라 stash 를 새로 만드는 명령을 막았다(`git stash push -m x`).")
+        s.hook_deny("t1", "rm -rf x", DESTRUCTIVE)
         s.write(os.path.join(self.config, "projects", "-w", "s1", "subagents", "agent-a.jsonl"))
         found = self.events()
-        self.assertEqual([(e["hook"], e["file"]) for e in found], [("stash_gate", "~/cfg/projects/-w/s1/subagents/agent-a.jsonl")])
+        self.assertEqual([(e["hook"], e["file"]) for e in found], [("destructive_gate", "~/cfg/projects/-w/s1/subagents/agent-a.jsonl")])
 
-    def test_다른_리뷰_거부와_병합_거부와_stdin_거부도_가린다(self):
+    def test_병합_거부와_두_훅의_못_읽은_줄_거부도_가린다(self):
         s = Session()
-        s.hook_deny("t1", "job.py review", "버그 축 리뷰가 bug.patch(9줄)를 다 읽지 않았다. x")
-        s.hook_deny("t2", "gh pr merge 1", "fade job 의 병합 조건이 채워지지 않았다.\n- 리뷰: 기록이 없다")
-        s.hook_deny("t3", "cat > a", "fade 가 입력 없는 cat 을 막았다(`cat > a`). x")
-        s.hook_deny("t4", "job.py review", "앞 리뷰 뒤의 세션 기록에 버그 축 리뷰어 `fade:bug-reviewer` 를 부른 흔적이 없다. x")
-        s.hook_deny("t5", "git commit", "`git commit` 는 ~/.claude/settings.json 의 permissions.deny `Bash(git commit:*)` 에 "
-                    "걸린다. git 의 전역 옵션이나 옵션 순서를 바꿔도 같은 명령이다. 형태를 바꿔 다시 시도하지 않는다.")
-        s.hook_deny("t6", "gh pr merge 1 'x", "fade 병합 훅이 이 명령 줄을 해석하지 못했다. x")
-        s.hook_deny("t7", "gh pr create", "fade job: 이 작업의 HEAD 가 origin/main 와 충돌한다(a.py). x")
-        s.hook_deny("t9", "job.py review", "bug.patch 가 이 커밋(abc)에서 만든 것이 아니다. `job.py review-files <base>` 로 다시 "
-                    "만들고, `fade:bug-reviewer` 가 x")
-        s.hook_deny("t10", "job.py review", "앞 리뷰 뒤에 `fade:bug-reviewer` 를 부른 흔적(오류 아닌 Agent 호출 2개)은 있는데 그 "
-                    "리뷰어 기록을 못 찾았다. x")
+        s.hook_deny("t1", "gh pr merge 1", "fade job 의 병합 조건이 채워지지 않았다.\n- 리뷰: 기록이 없다")
+        s.hook_deny("t2", "gh pr merge 1 'x", "fade merge_gate 훅이 이 명령 줄을 읽지 못했다. x")
+        s.hook_deny("t3", "rm -rf a 'x", "fade destructive_gate 훅이 이 명령 줄을 읽지 못했다. x")
         s.write(self.session())
-        self.assertEqual([e["hook"] for e in self.events()], ["review_gate", "merge_gate", "stdin_gate", "review_gate",
-                                                               "ask_gate", "merge_gate", "merge_gate", "review_gate",
-                                                               "review_gate"])
-
+        self.assertEqual([e["hook"] for e in self.events()], ["merge_gate", "merge_gate", "destructive_gate"])
 
 class NotFadeTest(Base):
     def test_fade_가_아닌_훅과_옛_문구와_도구_출력은_내지_않는다(self):
@@ -366,13 +331,21 @@ class OutputTest(Base):
 
 
 class CanaryTest(Base):
-    """카나리아(이번 실행의 표지를 단 막히는 cat)가 막힌 기록을 찾아야 「없다」와 표시 명령을 낸다."""
+    """카나리아(이번 실행의 표지를 단, 삭제 훅만 막는 못 읽은 줄)가 막힌 기록을 찾아야 「없다」와 표시 명령을 낸다."""
+
+    def test_카나리아는_삭제_훅_하나만_막고_훅이_없으면_bash_가_아무것도_돌리지_않는다(self):
+        command = self.canary()[1]
+        payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+        out = json.loads(hook(os.path.join(ROOT, "hooks", "destructive_gate.py"), payload).stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertEqual(hook(os.path.join(ROOT, "hooks", "merge_gate.py"), payload).stdout.strip(), "")
+        self.assertNotEqual(subprocess.run(["bash", "-n", "-c", command], capture_output=True).returncode, 0)
 
     def test_카나리아는_일_목록과_개수에_넣지_않는다(self):
         s = Session()
         s.hook_deny("t1", "rm -rf a", DESTRUCTIVE)
         s.write(self.session())
-        self.blocked("FADE_HOOKLOG_CANARY=2026-12-08T00:00:00.000Z cat", name="old")  # 표시를 옮기지 않은 앞선 실행의 것
+        self.blocked('FADE_HOOKLOG_CANARY=2026-12-08T00:00:00.000Z rm -rf "fade-hooklog-canary', name="old")  # 표시를 옮기지 않은 앞선 실행의 것
         r = self.scan()
         self.assertEqual(r.returncode, 0, r.stderr)
         found = [json.loads(l) for l in r.stdout.splitlines() if l.startswith("{")]
@@ -404,7 +377,7 @@ class CanaryTest(Base):
         self.blocked(command)
         mark = self.canary()[0]
         self.assertGreater(mark, old)
-        self.assertStopped(self.run_log(mark), "FADE_HOOKLOG_CANARY=%s cat" % mark)
+        self.assertStopped(self.run_log(mark), "FADE_HOOKLOG_CANARY=%s rm -rf" % mark)
 
     def test_하위_에이전트가_돌린_카나리아도_찾는다(self):
         mark, command = self.canary()

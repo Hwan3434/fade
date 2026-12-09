@@ -109,8 +109,7 @@ show 로 내보낼 때와 기록 명령이 확인 줄에 찍을 때만 가린다
                                          구현이 이미 있으면 red --at). 어느 red 에도 적히지 않은 새 테스트 파일은 가르지 못하고,
                                          앞 리뷰 커밋의 객체가 지워졌으면 테스트 파일 검사는 하지 않고 커밋이 바뀌었는지만 본다. 오탐이나
                                          계획서의 결정과 어긋나 고치지 않고 수에서 뺀 막는 지적은 --dropped=<수> 로 적는다
-                                         (줄어든 수가 뺀 수 이하면 흔적이 없어도 받는다). fade 훅(review_gate)은 버그 축이
-                                         diff 를 실제로 읽었는지 세션 기록에서 본다
+                                         (줄어든 수가 뺀 수 이하면 흔적이 없어도 받는다)
                                          --spec 은 이 커밋에서 만든 review-files 의 입력으로 명세 리뷰어도 봤다는 뜻이다.
                                          --spec 도 --minor 도 없으면 명세 리뷰어를 띄우지 않은 이유를 요약에 적어야 받는다
                                          --minor 는 막는 지적이 0 이 된 뒤 사소한 지적을 한 커밋으로 고치고, 그 커밋의 diff 만
@@ -339,7 +338,7 @@ def pr_landed(cwd, pr):
 
 def landed(cwd, state, locked=False):
     """「PR 까지만」 기록의 PR 이 GitHub 에서 병합됐는가. 이 기록이 끝났나를 가르는 한 곳으로, 그 기록 때문에 막으려는
-    자리(start 의 거부, 병합 훅과 승인 창 훅, ask_gate 가 거부하기 직전)에서만 부른다. PR 이 있고 병합 기록이 없는 「PR 까지만」
+    자리(start 의 거부, 병합 훅과 승인 창 훅이 거부하기 직전)에서만 부른다. PR 이 있고 병합 기록이 없는 「PR 까지만」
     기록에서만 gh 를 부르고, 그 밖은 (False, None) 이다. MERGED 면 state 와 기록 파일에 병합을 적고 (True, None),
     아니면 (False, 지금 상태 글). 적힌 뒤로는 모든 훅이 gh 없이 병합이 기록된 작업으로 본다. branch 칸은 건드리지 않는다.
     locked 는 기록 잠금을 쥔 job.py 다. 훅은 잠금을 기다리지 않고(note_merged), 못 쓰면 그 판정에서만 끝난 것으로 본다."""
@@ -1502,7 +1501,7 @@ def changed(cwd, *revs):
 
 
 def patch_file(header):
-    """`diff --git a/<옛 경로> b/<새 경로>` 머리의 새 경로. 리뷰 훅도 이것으로 bug.patch 의 줄이 든 파일을 가른다."""
+    """`diff --git a/<옛 경로> b/<새 경로>` 머리의 새 경로."""
     rest = header[len("diff --git "):]
     if rest.endswith('"') and ' "b/' in rest:  # git 이 따옴표로 싼 경로(탭, 따옴표, 백슬래시가 든 이름)
         quoted = rest[rest.rindex(' "b/') + 2:-1]
@@ -1754,7 +1753,7 @@ def review_files(cwd, state, given):
     counts = dict(line_counts(top, bug_range, [p for p in texts if p not in counts]), **counts)
     excluded = [[p, counts.get(p), skip[p]] for p in sorted(skip)]
     emptied = not bug.strip() and bool(bug_names & set(skip))
-    # 앞 리뷰 뒤에 base 를 merge 한 것 말고 고친 것이 없다. 리뷰 훅이 리뷰어 없이 받는다
+    # 앞 리뷰 뒤에 base 를 merge 한 것 말고 고친 것이 없다. 버그 축 리뷰어 없이 리뷰를 남기라고 알린다
     merged_only = bool(bug_from and bug_side) and not bug_names
     # show.txt 가 이번에 뺀 파일을 보이도록 기록을 먼저 바꾼 뒤 쓴다
     state["review_files"] = {"head": now, "excluded": excluded, "emptied": emptied,
@@ -2313,15 +2312,12 @@ def main(argv):
                          "빼고)이 없다. 고쳤으면 고친 것을 커밋한 뒤 다시 남긴다. 오탐이나 계획서의 결정과 어긋나 수에서 뺐으면 "
                          "--dropped=<수> 로 적고 이유를 요약에 쓴다" % (prev["left"], short(prev["head"])))
         # spec_head 는 명세 리뷰어가 마지막으로 본 커밋이다. 다음 review-files 가 그 뒤의 diff 만 준다
-        # after 는 이 리뷰의 버그 축을 판정한 세션 기록의 시작이다. 같은 커밋에서 다시 남기면 앞 리뷰의 것을 물려받아,
-        # 리뷰 훅이 앞 리뷰가 본 리뷰어 기록으로 판정한다
         # bug_from 은 이 리뷰의 bug.patch 가 시작한 커밋(없으면 base 와의 전체)이다. 같은 커밋에서 다시 만든 bug.patch 가
         # 비지 않고 앞 리뷰가 본 것과 같게 한다
         same = bool(prev) and prev.get("head") == now
-        after = prev.get("after", since) if same else since
         bug_from = prev.get("bug_from") if same else prev.get("head")
         state["review"] = {"left": int(args[0]), "note": note, "spec_head": spec_head, "minor": minor, "spec": spec,
-                           "dropped": dropped, "at": time.time(), "after": after, "bug_from": bug_from, **where(cwd)}
+                           "dropped": dropped, "at": time.time(), "bug_from": bug_from, **where(cwd)}
         said = "리뷰를 기록했다: 남은 막는 지적 %d개 (커밋 %s%s)" % (
             int(args[0]), at(state["review"]), ", 사소한 지적을 모아 고친 커밋의 버그 축" if minor else
             ", 명세 리뷰어도 봄" if spec else "")

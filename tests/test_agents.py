@@ -48,16 +48,6 @@ class AgentsTest(unittest.TestCase):
         meta, _ = self.agent("bug-reviewer")
         self.assertEqual(tool_set(meta["tools"]), {"Read", "Grep", "Glob"})
 
-    def test_리뷰_훅이_찾는_표식이_bug_reviewer_본문에_있다(self):
-        # 훅은 하위 에이전트 기록의 prompt_snapshot(에이전트 본문)에서 이 표식으로 리뷰어 기록을 찾는다.
-        # frontmatter 의 description 은 다른 에이전트의 에이전트 목록에도 들어가니 표식이 거기 있으면 안 된다
-        sys.path.insert(0, os.path.join(ROOT, "hooks"))
-        import review_gate
-        meta, body = self.agent("bug-reviewer")
-        self.assertIn(review_gate.MARKER, body)
-        self.assertNotIn(review_gate.MARKER, meta["description"])
-        self.assertEqual(review_gate.REVIEWER, "fade:" + meta["name"])
-
     def test_tester_는_편집_도구가_없다(self):
         meta, _ = self.agent("tester")
         self.assertNotIn("tools", meta)  # 브라우저·시뮬레이터 도구를 물려받아야 써 볼 수 있다
@@ -76,22 +66,22 @@ class AgentsTest(unittest.TestCase):
 
 
 class HooksTest(unittest.TestCase):
-    def test_훅_여덟이_제_사건과_도구에_등록되어_있다(self):
+    def test_남는_훅_넷이_제_사건과_도구에_등록되어_있다(self):
         with open(os.path.join(ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
             hooks = json.load(f)["hooks"]
         found = {event: [(entry.get("matcher"), [h["command"] for h in entry["hooks"] if h["type"] == "command"])
                          for entry in entries] for event, entries in hooks.items()}
         run = 'python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/%s.py"'
         self.assertEqual(found, {
-            "PreToolUse": [("Bash", [run % name for name in ("merge_gate", "review_gate", "stash_gate", "ask_gate",
-                                                              "destructive_gate", "stdin_gate")])],
+            "PreToolUse": [("Bash", [run % "merge_gate", run % "destructive_gate"])],
             "PostToolUse": [("Agent|SubagentHandback", [run % "agent_report"])],
             "PermissionRequest": [(None, [run % "permission_gate"])],  # matcher 가 없어 모든 도구의 승인 창에 걸린다
         })
-        for name in ("merge_gate", "review_gate", "stash_gate", "ask_gate", "destructive_gate", "stdin_gate", "agent_report",
-                     "permission_gate"):
-            self.assertTrue(os.path.isfile(os.path.join(ROOT, "hooks", name + ".py")), name)
-
+        # .DS_Store 나 편집기의 임시 파일은 세지 않는다
+        self.assertEqual(sorted(n for n in os.listdir(os.path.join(ROOT, "hooks")) if n.endswith((".py", ".json"))),
+                         ["agent_report.py", "destructive_gate.py", "hooks.json", "merge_gate.py", "permission_gate.py"])
+        gone = ("review_gate", "ask_gate", "stash_gate", "stdin_gate")
+        self.assertEqual([n for n in os.listdir(os.path.join(ROOT, "tests")) if any(g in n for g in gone)], [])
 
 if __name__ == "__main__":
     unittest.main()
