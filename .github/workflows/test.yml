@@ -18,6 +18,7 @@ jobs:
   # 사용자가 겪는 macOS 기본 Python 으로 돈다. PATH 에 먼저 잡히는 python3 는 Homebrew 의 새 판이라 경로를 적는다.
   # 테스트는 job.py 를 sys.executable 로 부르니 job.py 도 이 Python 으로 돈다
   test-macos-system-python:
+    if: github.event_name == 'push'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
