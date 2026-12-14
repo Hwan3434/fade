@@ -143,3 +143,5 @@ claude plugin install fade@fade
 ## 라이선스
 
 [MIT](LICENSE)
+
+<!-- 클라우드 작업에서 PR 이 올라가는지 시험하는 줄. 머지하지 않는다. -->
