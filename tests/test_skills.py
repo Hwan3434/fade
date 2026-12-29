@@ -125,15 +125,19 @@ class TakeLaunchTest(unittest.TestCase):
     def setUp(self):
         self.text = read("skills/take/SKILL.md")
 
-    def first_directive(self):
-        body = section(self.text, "워커 띄우기")
-        m = re.search(r"첫 지시문은 아래뿐이다.*?```markdown\n(.*?)```", body, re.S)
-        self.assertIsNotNone(m)
-        return m.group(1)
+    def directives(self):
+        """첫 지시문 절의 코드 블록 둘: 실행 계획 댓글이 있을 때, 없을 때."""
+        blocks = re.findall(r"^```markdown\n(.*?)^```$", section(self.text, "첫 지시문"), re.S | re.M)
+        self.assertEqual(len(blocks), 2)
+        return blocks
 
-    def test_첫_지시문은_job_이_받는_첫_줄로_시작한다(self):
-        first = self.first_directive()
-        self.assertTrue(first.startswith(PLAN_FIRST_LINE + "\n"), first)
+    def test_실행_계획_댓글이_있으면_전문_없이_댓글_주소만_넘긴다(self):
+        first = self.directives()[0]
+        self.assertEqual(first, ADDRESS_FIRST_LINE + "\n\n실행 계획: <댓글 주소>\n")
+
+    def test_댓글이_없으면_계획서_전문을_넘긴다(self):
+        first = self.directives()[1]
+        self.assertEqual(first, PLAN_FIRST_LINE + "\n\n<계획서>\n")
 
     def test_띄운_뒤의_일은_job_이_한다(self):
         for word in ("완료 판단", "### 정리", "git worktree remove", "job.py tried", "job.py scope"):
@@ -149,6 +153,7 @@ def fenced(text, lead):
 
 
 PLAN_FIRST_LINE = "fade:job 스킬로 아래 계획서를 수행한다"
+ADDRESS_FIRST_LINE = "fade:job 스킬로 아래 실행 계획의 <owner/repo> 계획서를 수행한다"
 
 
 class TakeIntakeTest(unittest.TestCase):
@@ -183,6 +188,19 @@ class TakePlanTest(unittest.TestCase):
         self.assertIn(PLAN_FIRST_LINE, read("skills/job/SKILL.md"))
         self.assertIn("첫 줄이 「%s」" % PLAN_FIRST_LINE, self.text)  # 계획서가 그대로 들어오면 take 가 알아본다
 
+    def test_주소를_넘기는_첫_줄도_job_과_take_가_받는_문장과_같다(self):
+        head, body = read("skills/job/SKILL.md").split("\n---\n", 1)
+        for text in (head, body, section(body, "실행 계획의 주소로 받을 때")):
+            self.assertIn(ADDRESS_FIRST_LINE, text)
+        self.assertIn("첫 줄이 「%s」" % ADDRESS_FIRST_LINE, self.text)
+
+    def test_job_이_댓글에서_찾는_제목은_take_가_쓰는_제목이다(self):
+        comment = fenced(self.text, "### 실행 계획 댓글 모양")
+        given = section(read("skills/job/SKILL.md"), "실행 계획의 주소로 받을 때")
+        for title in ("# 실행 계획:", "## 레포: <owner/repo>"):
+            self.assertRegex(comment, r"(?m)^" + re.escape(title))
+            self.assertIn("`%s" % title, given)
+
 
 class CrossCheckTest(unittest.TestCase):
     """글이 다른 글을 파일 이름과 제목으로 가리킨다. 가리키는 쪽과 가리켜지는 쪽이 어긋나지 않는다."""
@@ -198,6 +216,10 @@ class CrossCheckTest(unittest.TestCase):
         self.assertIn("# 실행 계획:", cross)
         self.assertIn("# 대조:", cross)
         self.assertIn("# 대조:", read("skills/take/SKILL.md"))
+
+    def test_대조가_계획서를_찾는_줄을_PR_본문에_쓴다(self):
+        self.assertRegex(read("skills/job/stages/pr.md"), r"(?m)^   - 실행 계획: ")
+        self.assertIn("PR 본문의 「실행 계획:」 줄", read("skills/job/stages/crosscheck.md"))
 
 
 GONE_WORDS = ("lead" "_gate", "DISP" "ATCHED", "started" "_here", "human-done", "contrasted", "hardened", "attended",
