@@ -83,7 +83,7 @@ An explainer page that spells out the same structure is at [docs/overview.html](
 
 | Skill | What it does |
 |---|---|
-| `job` | The smallest unit of work. Takes one plan and carries it through test-first, implementation, evidence, trying it by hand, code review, PR, merge, the cross-repo check, and report, on its own. It settles open choices with the recommended option and records them in the PR body, and leaves a question only when it stops. If you narrow the scope ("up to the PR only"), it does only that much |
+| `job` | The smallest unit of work. Takes one plan and carries it through test-first, implementation, evidence, trying it by hand, code review, PR, filing issues for leftover work, merge, the cross-repo check, and report, on its own. It settles open choices with the recommended option and records them in the PR body, and leaves a question only when it stops. If you narrow the scope ("up to the PR only"), it does only that much |
 | `take` | Takes anything (a ticket, an error, a conversation, a planning doc), files an issue in each affected repo, reads the code to split it into one plan per repo, and starts a job session (a worker) in a worktree of each repo that runs through to merge. The job that merges last checks the whole cross-repo result |
 | `try` | Uses the result the way a user would and leaves screens and logs |
 | `harden` | Picks where to stop a mistake the AI made. Rules for the repo's code go to its tests, lint and CI. Of Claude's behavior, only what cannot be undone is blocked with a hook or permission; the rest becomes one line of instructions, together with what to do when it fails |
